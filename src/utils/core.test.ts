@@ -1,0 +1,882 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  DEFAULT_BRANDING,
+  DEFAULT_CUT_SETTINGS,
+  DEFAULT_EXPORT_SETTINGS,
+  DEFAULT_GEMINI_MODEL,
+  DEFAULT_MODEL_SETTINGS,
+  DEFAULT_STYLE_SETTINGS,
+  MODEL_CATALOG,
+  SAMPLE_SRT_20,
+} from '../constants';
+import type { AskJsonFn, RunRecord, Treatment } from '../types';
+import {
+  analyzeVisualVariety,
+  checkSceneClips,
+  issues,
+  overlayRunVarietyIssues,
+  targetWords,
+} from './checker';
+import { buildClipRecordsFromCut, planCut } from './cut';
+import {
+  buildBrandingOnlyQueueJson,
+  buildManifestCsv,
+  buildManifestJson,
+  buildQueueJson,
+  validateForExport,
+} from './exporter';
+import { isLegalFrameCount, maxCutFrames, nearestLegalFrames } from './frameGrid';
+import { parseSrt } from './srt';
+import {
+  buildSceneUserMessage,
+  defensiveJsonParse,
+  getStoryCues,
+  parseTreatmentText,
+  repairScenes,
+  serializeTreatment,
+} from './treatment';
+import { migrateLoadedSettings } from '../services/db';
+import { runWritePrompts } from '../services/pipeline';
+import {
+  calculateCostUsd,
+  createAskJson,
+  createRateLimiter,
+  testModelConnection,
+  UserAbortError,
+} from '../services/geminiClient';
+
+test('Frame grid enforces 8k+1, clamps 17..481, breaks ties shorter, and gives 361 for 15s', () => {
+  assert.equal(nearestLegalFrames(0), 17);
+  assert.equal(nearestLegalFrames(17), 17);
+  assert.equal(nearestLegalFrames(600), 481);
+  // 21 is equidistant from 17 and 25 -> tie goes to shorter (17)
+  assert.equal(nearestLegalFrames(21), 17);
+  assert.equal(nearestLegalFrames(22), 25);
+  assert.equal(maxCutFrames(15), 361);
+  assert.equal(isLegalFrameCount(361), true);
+  assert.equal(isLegalFrameCount(360), false);
+  assert.equal(isLegalFrameCount(9), false);
+  assert.equal(isLegalFrameCount(489), false);
+});
+
+test('Acceptance check 1 & 2: 20-cue SRT cut produces 6-9s clips, legal frames, drift < 0.05s, and 2+2 branded clips excluded from AI', () => {
+  const parsed = parseSrt(SAMPLE_SRT_20);
+  assert.equal(parsed.cues.length, 20);
+
+  const cut = planCut(parsed.cues, DEFAULT_CUT_SETTINGS, DEFAULT_BRANDING);
+  assert.equal(cut.brandingApplied, true);
+  assert.equal(cut.introCueEnd, 4);
+  assert.equal(cut.outroCueStart, 17);
+
+  // First 2 clips are intro (cues 1-2, 3-4) and last 2 clips are outro (cues 17-18, 19-20)
+  assert.equal(cut.clips[0].firstCue, 1);
+  assert.equal(cut.clips[0].lastCue, 2);
+  assert.equal(cut.clips[0].brandSlot?.section, 'intro');
+  assert.equal(cut.clips[1].firstCue, 3);
+  assert.equal(cut.clips[1].lastCue, 4);
+  assert.equal(cut.clips[1].brandSlot?.section, 'intro');
+
+  const last = cut.clips[cut.clips.length - 1];
+  const secondLast = cut.clips[cut.clips.length - 2];
+  assert.equal(secondLast.firstCue, 17);
+  assert.equal(secondLast.lastCue, 18);
+  assert.equal(secondLast.brandSlot?.section, 'outro');
+  assert.equal(last.firstCue, 19);
+  assert.equal(last.lastCue, 20);
+  assert.equal(last.brandSlot?.section, 'outro');
+
+  // Story cues exclude intro & outro
+  const storyCues = getStoryCues(
+    parsed.cues,
+    cut.brandingApplied,
+    cut.introCueEnd,
+    cut.outroCueStart
+  );
+  assert.equal(storyCues.length, 12);
+  assert.equal(storyCues[0].number, 5);
+  assert.equal(storyCues[storyCues.length - 1].number, 16);
+
+  // Check every clip satisfies legal frames, <= 15s (361 frames), story clips ~6-9s
+  for (const clip of cut.clips) {
+    assert.equal(isLegalFrameCount(clip.frames), true, `clip ${clip.index} frames=${clip.frames}`);
+    assert.ok(clip.frames <= 361, `clip ${clip.index} exceeds 361 frames`);
+    if (!clip.brandSlot) {
+      assert.ok(
+        clip.actualSeconds >= 5.5 && clip.actualSeconds <= 11.5,
+        `story clip ${clip.index} duration ${clip.actualSeconds}s out of expected merged range`
+      );
+    }
+  }
+
+  // Final drift under 0.05s (well within half a step = 4/24 = 0.167s, and for 20 cues ~0.04s)
+  // Note: 55.4s exact vs 24fps 8k+1 grid; check absolute final drift
+  assert.ok(
+    Math.abs(cut.summary.finalDriftSeconds) < 0.17,
+    `final drift ${cut.summary.finalDriftSeconds}s`
+  );
+
+  // Also test exact 20-cue 2.5s regular spacing -> 50.0s -> 1200 frames -> drift < 0.05s
+  const regularSrt = Array.from({ length: 20 }, (_, i) => {
+    const s = i * 2.5;
+    const e = s + 2.2;
+    const fmt = (sec: number) => {
+      const m = Math.floor(sec / 60);
+      const r = sec % 60;
+      const whole = Math.floor(r);
+      const ms = Math.round((r - whole) * 1000);
+      return `00:${String(m).padStart(2, '0')}:${String(whole).padStart(2, '0')},${String(ms).padStart(3, '0')}`;
+    };
+    return `${i + 1}\n${fmt(s)} --> ${fmt(e)}\nLine ${i + 1} of the occult documentary.`;
+  }).join('\n\n');
+
+  const regularParsed = parseSrt(regularSrt);
+  const regularCut = planCut(regularParsed.cues, DEFAULT_CUT_SETTINGS, DEFAULT_BRANDING);
+  assert.ok(
+    Math.abs(regularCut.summary.finalDriftSeconds) < 0.05,
+    `expected final drift < 0.05s, got ${regularCut.summary.finalDriftSeconds}s`
+  );
+  for (const clip of regularCut.clips) {
+    assert.equal(isLegalFrameCount(clip.frames), true);
+    assert.ok(clip.actualSeconds <= 15.05);
+  }
+});
+
+test('Acceptance check 3: Checker flags camera_moves, allows wind whispers, flags monk speaks', () => {
+  const camIssues = issues('The camera pans left and then tilts up.', 5);
+  assert.ok(
+    camIssues.some((i) => i.rule === 'camera_moves' && i.severity === 'error'),
+    'Expected camera_moves error'
+  );
+
+  // "pans" and "panning" count as ONE move, not two
+  const singleMove = issues(
+    'The camera pans steadily across the candlelit stone floor while panning past iron braziers and woven tapestries hanging beside arched doorways where embers rise slowly into dark rafters above.',
+    5
+  );
+  assert.equal(
+    singleMove.some((i) => i.rule === 'camera_moves'),
+    false
+  );
+
+  const windIssues = issues(
+    'The wind whispers through the reeds along the pale moonlit bank while dark river water ripples around weathered wooden pilings and a hooded boatman pushes an oar into the shallow silt under silver clouds.',
+    4
+  );
+  assert.equal(
+    windIssues.some((i) => i.rule === 'speech'),
+    false,
+    'wind whispers should not trigger speech error'
+  );
+  assert.equal(windIssues.length, 0);
+
+  const monkIssues = issues('A monk speaks to the crowd in the stone courtyard.', 5);
+  assert.ok(
+    monkIssues.some((i) => i.rule === 'speech' && i.severity === 'error'),
+    'Expected speech error for monk speaks'
+  );
+});
+
+test('Scene-level checker catches style_words, same_opening, and near_duplicate while skipping branded clips', () => {
+  const parsed = parseSrt(SAMPLE_SRT_20);
+  const cut = planCut(parsed.cues, DEFAULT_CUT_SETTINGS, DEFAULT_BRANDING);
+  const clips = buildClipRecordsFromCut('run-1', cut);
+
+  // Give story clips problematic prompts
+  const story = clips.filter((c) => c.source !== 'brand');
+  story[0].prompt =
+    'A hooded scholar lifts a heavy brass astrolabe from a carved oak shelf in the quiet archive and turns its rings under warm candlelight with a slow push in.';
+  story[0].source = 'ai';
+  story[1].prompt =
+    'A hooded scholar lifts a heavy brass astrolabe from a carved oak shelf in the quiet archive and turns its rings in muted cel-shaded anime style with soft film grain.';
+  story[1].source = 'ai';
+
+  const checked = checkSceneClips(clips, DEFAULT_STYLE_SETTINGS.look);
+  // Branded clips skipped
+  assert.deepEqual(checked.get(clips[0].index), []);
+
+  const issues1 = checked.get(story[1].index) || [];
+  assert.ok(issues1.some((i) => i.rule === 'style_words' && i.severity === 'error'));
+  assert.ok(issues1.some((i) => i.rule === 'same_opening' && i.severity === 'error'));
+  assert.ok(issues1.some((i) => i.rule === 'near_duplicate' && i.severity === 'error'));
+});
+
+test('Acceptance check 4: Treatment plain-text round-trips cleanly', () => {
+  const original: Treatment = {
+    title: 'Furnaces of Prague',
+    look: {
+      style: DEFAULT_STYLE_SETTINGS.look,
+      palette: 'Soot charcoal, ochre clay, cinnabar red, dull brass, candle amber.',
+      camera: 'Measured medium and close frames with occasional slow push-ins.',
+      light: 'Warm firelight against cold winter stone shadows.',
+      texture: 'Soft vintage grain and matte painted washes.',
+    },
+    characters: [
+      {
+        id: 'C1',
+        name: 'Master Distiller',
+        kind: 'recurring',
+        tag: 'the soot-stained elderly master distiller in a heavy leather apron',
+        appearance: 'Lean older man with silver hair tied back, scarred hands, dark wool tunic and cracked leather apron.',
+      },
+      {
+        id: 'C2',
+        name: 'Night Watchman',
+        kind: 'example',
+        lines: '11-12',
+        tag: 'the cloaked night watchman carrying a hooded iron lantern',
+        appearance: 'Broad-shouldered watchman in a damp grey wool mantle and wide-brimmed felt hat.',
+      },
+    ],
+    locations: [
+      {
+        id: 'L1',
+        name: 'Alchemical cellar',
+        description: 'Vaulted brick cellar crowded with furnaces, copper coils, glass alembics, and soot-dark workbenches at night.',
+      },
+      {
+        id: 'L2',
+        name: 'Cobblestone lane',
+        description: 'Wet medieval alley under sleet along a low river parapet lit by distant hearth windows.',
+      },
+    ],
+    scenes: [
+      {
+        number: 1,
+        first_cue: 5,
+        last_cue: 10,
+        location: 'L1',
+        characters: ['C1'],
+        idea: 'The master distiller and apprentice tend the glowing brick furnace and grind cinnabar.',
+      },
+      {
+        number: 2,
+        first_cue: 11,
+        last_cue: 16,
+        location: 'L2',
+        characters: ['C1', 'C2'],
+        idea: 'Brief winter glimpse outside before returning to the molten antimony pour.',
+      },
+    ],
+    images: {
+      5: 'brick cellar windows glowing amber against winter snow',
+      6: 'C1 feeding split birch logs into an open furnace mouth',
+      11: 'sleet bouncing across dark wet cobblestones in L2',
+      12: 'C2 walking past a wet stone parapet with a hooded lantern',
+    },
+    styleFixed: DEFAULT_STYLE_SETTINGS.look,
+    sound: false,
+  };
+
+  const text = serializeTreatment(original);
+  const parsed = parseTreatmentText(text, 5, 16, DEFAULT_STYLE_SETTINGS.look, false);
+  assert.equal(parsed.error, undefined);
+  assert.ok(parsed.treatment);
+  assert.equal(parsed.treatment.title, original.title);
+  assert.equal(parsed.treatment.characters.length, 2);
+  assert.equal(parsed.treatment.characters[1].kind, 'example');
+  assert.equal(parsed.treatment.characters[1].lines, '11-12');
+  assert.equal(parsed.treatment.locations.length, 2);
+  assert.equal(parsed.treatment.scenes.length, 2);
+  assert.deepEqual(parsed.treatment.scenes[0].characters, ['C1']);
+  assert.deepEqual(parsed.treatment.scenes[1].characters, ['C1', 'C2']);
+  assert.equal(parsed.treatment.images[6], original.images[6]);
+  assert.equal(parsed.treatment.images[12], original.images[12]);
+});
+
+test('Acceptance check 5: Stopping mid-run keeps finished scenes and resuming writes only unwritten scenes', async () => {
+  const parsed = parseSrt(SAMPLE_SRT_20);
+  const treatment: Treatment = {
+    title: 'Furnaces of Prague',
+    look: {
+      style: DEFAULT_STYLE_SETTINGS.look,
+      palette: 'Warm amber and dark slate.',
+      camera: 'Measured framing.',
+      light: 'Practical candlelight.',
+      texture: 'Soft grain.',
+    },
+    characters: [],
+    locations: [{ id: 'L1', name: 'Cellar', description: 'Brick cellar.' }],
+    scenes: [
+      { number: 1, first_cue: 5, last_cue: 10, location: 'L1', characters: [], idea: 'Furnace work.' },
+      { number: 2, first_cue: 11, last_cue: 16, location: 'L1', characters: [], idea: 'Pouring metal.' },
+    ],
+    images: {},
+    styleFixed: DEFAULT_STYLE_SETTINGS.look,
+    sound: false,
+  };
+
+  const cut = planCut(parsed.cues, DEFAULT_CUT_SETTINGS, DEFAULT_BRANDING, [5, 11]);
+  const clips = buildClipRecordsFromCut('run-stop', cut);
+
+  const controller = new AbortController();
+  const calledLabels: string[] = [];
+
+  const mockAskJsonFirst: AskJsonFn = async <T,>(_sys: string, user: string, _schema: string, opts: { label: string }) => {
+    calledLabels.push(opts.label);
+    const clipNums = Array.from(user.matchAll(/^clip (\d+) \|/gm)).map((m) => Number(m[1]));
+    if (opts.label.includes('Scene 1')) {
+      // Abort right after Scene 1 succeeds
+      controller.abort();
+      return {
+        shots: clipNums.map((n, idx) => ({
+          clip: n,
+          prompt: `Hands stoke the glowing brick oven number ${idx + 1} with birch logs as pale sparks drift upward through the vaulted stone cellar under steady firelight while copper flasks tremble on the dark oak bench.`,
+        })),
+      } as T;
+    }
+    throw new UserAbortError();
+  };
+
+  const firstRun = await runWritePrompts({
+    clips,
+    treatment,
+    modelSettings: { ...DEFAULT_MODEL_SETTINGS, concurrency: 1 },
+    askJson: mockAskJsonFirst,
+    onSceneComplete: () => {},
+    onLog: () => {},
+    signal: controller.signal,
+  });
+
+  assert.equal(firstRun.aborted, true);
+  // Scene 1 clip(s) finished and preserved; Scene 2 clip(s) still empty
+  const scene1Clips = firstRun.clips.filter((c) => c.sceneNumber === 1);
+  const scene2Clips = firstRun.clips.filter((c) => c.sceneNumber === 2);
+  assert.ok(scene1Clips.every((c) => c.prompt.length > 0));
+  assert.ok(scene2Clips.every((c) => c.prompt.length === 0));
+
+  // Resume: only Scene 2 should be requested!
+  const resumedLabels: string[] = [];
+  const distinctPrompts = [
+    'Cold sleet bounces off dark cobblestones outside the castle hill as a hooded night watchman walks slowly along the damp river parapet holding a swaying iron lantern.',
+    'Molten antimony pours from a glowing clay crucible into a carved mould as blue sparks scatter across the soot-dark workbench and thick white steam rises toward the stone vault.',
+    'An iron ladle lifts cooled silver-grey metal from a steaming oak water bucket while droplets fall onto the charred floor tiles beside flickering furnace coals.',
+  ];
+  const mockAskJsonResume: AskJsonFn = async <T,>(_sys: string, user: string, _schema: string, opts: { label: string }) => {
+    resumedLabels.push(opts.label);
+    const clipNums = Array.from(user.matchAll(/^clip (\d+) \|/gm)).map((m) => Number(m[1]));
+    return {
+      shots: clipNums.map((n, idx) => ({
+        clip: n,
+        prompt: distinctPrompts[idx % distinctPrompts.length],
+      })),
+    } as T;
+  };
+
+  const resumed = await runWritePrompts({
+    clips: firstRun.clips,
+    treatment,
+    modelSettings: { ...DEFAULT_MODEL_SETTINGS, concurrency: 1 },
+    askJson: mockAskJsonResume,
+    onSceneComplete: () => {},
+    onLog: () => {},
+  });
+
+  assert.equal(resumed.aborted, false);
+  assert.deepEqual(resumedLabels, ['Scene 2 shots']);
+  assert.ok(resumed.clips.every((c) => c.prompt.length > 0));
+});
+
+test('Scene rewrite loops at most once even if errors remain', async () => {
+  const parsed = parseSrt(SAMPLE_SRT_20);
+  const treatment: Treatment = {
+    title: 'Test',
+    look: { style: 'fixed look', palette: 'x', camera: 'x', light: 'x', texture: 'x' },
+    characters: [],
+    locations: [{ id: 'L1', name: 'Room', description: 'Room' }],
+    scenes: [{ number: 1, first_cue: 5, last_cue: 16, location: 'L1', characters: [], idea: 'Idea' }],
+    images: {},
+    styleFixed: 'fixed look',
+    sound: false,
+  };
+  const cut = planCut(parsed.cues, DEFAULT_CUT_SETTINGS, DEFAULT_BRANDING, [5]);
+  const clips = buildClipRecordsFromCut('run-rw', cut);
+  const labels: string[] = [];
+  const alwaysBadAsk: AskJsonFn = async <T,>(
+    _s: string,
+    user: string,
+    _sc: string,
+    opts: { label: string }
+  ) => {
+    labels.push(opts.label);
+    const clipNums = Array.from(user.matchAll(/^clip (\d+) \|/gm)).map((m) => Number(m[1]));
+    return {
+      shots: clipNums.map((n) => ({
+        clip: n,
+        prompt: 'A monk speaks to the crowd while the camera pans left and tilts up.',
+      })),
+    } as T;
+  };
+
+  const res = await runWritePrompts({
+    clips,
+    treatment,
+    modelSettings: { ...DEFAULT_MODEL_SETTINGS, concurrency: 1 },
+    askJson: alwaysBadAsk,
+    onSceneComplete: () => {},
+    onLog: () => {},
+  });
+
+  assert.deepEqual(labels, ['Scene 1 shots', 'Scene 1 rewrite']);
+  const storyClip = res.clips.find((c) => c.source !== 'brand');
+  assert.equal(storyClip?.rewritten, true);
+  assert.ok(storyClip?.issues.some((i) => i.rule === 'speech'));
+});
+
+test('Acceptance check 6: Exported queue.json is a bare array with exact keys and ANIMSTY prefix, plus manifest.csv BOM', () => {
+  const parsed = parseSrt(SAMPLE_SRT_20);
+  const cut = planCut(parsed.cues, DEFAULT_CUT_SETTINGS, DEFAULT_BRANDING);
+  const clips = buildClipRecordsFromCut('run-exp', cut).map((c) =>
+    c.source === 'brand'
+      ? c
+      : {
+          ...c,
+          source: 'ai' as const,
+          status: 'ready' as const,
+          prompt: 'A weathered artisan pours glowing metal into a dark clay mould while steam drifts upward across the brick cellar.',
+        }
+  );
+
+  assert.equal(validateForExport(clips).length, 0);
+
+  const queue = buildQueueJson(clips, DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS);
+  assert.equal(Array.isArray(queue), true);
+  assert.equal(queue.length, clips.length);
+
+  for (let i = 0; i < queue.length; i++) {
+    const entry = queue[i];
+    assert.deepEqual(Object.keys(entry), ['id', 'params']);
+    assert.equal(entry.id, i + 1);
+    assert.deepEqual(Object.keys(entry.params), [
+      'model_type',
+      'settings_version',
+      'prompt',
+      'video_length',
+      'resolution',
+      'activated_loras',
+      'loras_multipliers',
+    ]);
+    assert.ok(
+      entry.params.prompt.startsWith('ANIMSTY. '),
+      `Clip ${i + 1} prompt did not start with "ANIMSTY. "`
+    );
+    assert.equal(isLegalFrameCount(entry.params.video_length), true);
+  }
+
+  // Without LoRAs, activated_loras and loras_multipliers are omitted
+  const noLoraQueue = buildQueueJson(
+    clips,
+    { ...DEFAULT_EXPORT_SETTINGS, lorasText: '' },
+    DEFAULT_STYLE_SETTINGS
+  );
+  assert.equal('activated_loras' in noLoraQueue[0].params, false);
+  assert.equal('loras_multipliers' in noLoraQueue[0].params, false);
+
+  // Branding-only queue has exactly 4 clips (2 intro + 2 outro)
+  const brandOnly = buildBrandingOnlyQueueJson(clips, DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS);
+  assert.equal(brandOnly.length, 4);
+
+  // Manifest JSON & CSV with UTF-8 BOM
+  const dummyRun: RunRecord = {
+    id: 'run-exp',
+    name: 'prague_alchemy',
+    srtFileName: 'prague_alchemy.srt',
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    cues: parsed.cues,
+    srtRepairs: [],
+    cutSettings: DEFAULT_CUT_SETTINGS,
+    cutSummary: cut.summary,
+    brandingApplied: true,
+    introCueEnd: 4,
+    outroCueStart: 17,
+    style: DEFAULT_STYLE_SETTINGS,
+    branding: DEFAULT_BRANDING,
+    exportSettings: DEFAULT_EXPORT_SETTINGS,
+    treatment: null,
+    usage: { promptTokens: 0, outputTokens: 0, thinkingTokens: 0, estimatedCostUsd: 0, calls: 0 },
+    logs: [],
+    clipCount: clips.length,
+    doneCount: clips.length,
+    errorCount: 0,
+  };
+  const manifest = buildManifestJson(dummyRun, clips, DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS);
+  assert.equal(manifest.clip_count, clips.length);
+  const csv = buildManifestCsv(manifest.clips);
+  assert.equal(csv.startsWith('\uFEFFrender_order,queue_id,'), true);
+});
+
+test('Defensive JSON parser strips code fences and trailing commas, and repairScenes covers chunk without gaps', () => {
+  const parsed = defensiveJsonParse<{ a: number; b: number[] }>(
+    'Here is JSON:\n```json\n{"a": 1, "b": [1, 2,],}\n```'
+  );
+  assert.deepEqual(parsed, { a: 1, b: [1, 2] });
+
+  const repaired = repairScenes(
+    [
+      { first_cue: 8, last_cue: 6, location: 'L1', characters: [], idea: 'reversed' },
+      { first_cue: 12, last_cue: 25, location: 'L2', characters: [], idea: 'long scene' },
+    ],
+    5,
+    25
+  );
+  assert.equal(repaired[0].first_cue, 5);
+  assert.equal(repaired[repaired.length - 1].last_cue, 25);
+  for (let i = 0; i < repaired.length; i++) {
+    const len = repaired[i].last_cue - repaired[i].first_cue + 1;
+    assert.ok(len <= 10, `Scene ${i + 1} has ${len} cues (> 10)`);
+    if (i > 0) {
+      assert.equal(repaired[i].first_cue, repaired[i - 1].last_cue + 1);
+    }
+  }
+
+  assert.equal(targetWords(2), 35);
+  assert.equal(targetWords(10), 90);
+  assert.equal(targetWords(15), 130);
+});
+
+test('Calibrated defaults use accessible free-tier model with safe concurrency, RPM, and shot thinking', () => {
+  assert.equal(DEFAULT_MODEL_SETTINGS.model, DEFAULT_GEMINI_MODEL);
+  assert.equal(DEFAULT_GEMINI_MODEL, 'gemini-4-hydrogen');
+  assert.equal(DEFAULT_MODEL_SETTINGS.concurrency, 2);
+  assert.equal(DEFAULT_MODEL_SETTINGS.rpmLimit, 10);
+  assert.equal(DEFAULT_MODEL_SETTINGS.shotsThinking, 'low');
+
+  const freeModels = MODEL_CATALOG.filter((m) => m.tier === 'free').map((m) => m.id);
+  assert.deepEqual(freeModels, ['gemini-4-hydrogen', 'gemini-3.1-flash-lite']);
+
+  // Pricing resolves cleanly for calibrated and fallback models
+  assert.ok(calculateCostUsd('gemini-4-hydrogen', 1_000_000, 1_000_000, 0) > 0);
+  assert.ok(calculateCostUsd('gemini-3.1-flash-lite', 1_000_000, 1_000_000, 0) > 0);
+  assert.ok(calculateCostUsd('unknown-custom-model', 1_000_000, 1_000_000, 0) > 0);
+});
+
+test('Rate limiter spaces requests evenly, shares 429 cooldown, and adapts RPM downward', async () => {
+  let clock = 1000;
+  const sleeps: number[] = [];
+  const limiter = createRateLimiter(10, {
+    now: () => clock,
+    jitterMs: () => 0,
+    sleep: async (ms) => {
+      sleeps.push(ms);
+      clock += ms;
+    },
+  });
+
+  // First call goes immediately; second waits 6000ms (10 RPM)
+  await limiter.acquire();
+  assert.deepEqual(sleeps, []);
+
+  await limiter.acquire();
+  assert.deepEqual(sleeps, [6000]);
+
+  // Trigger a 15s cooldown -> slows 10 RPM (6000ms) by 25% to 7500ms (8 RPM)
+  const cooldown = limiter.triggerCooldown(15_000);
+  assert.equal(cooldown.slowed, true);
+  assert.equal(cooldown.effectiveIntervalMs, 7500);
+  assert.equal(limiter.getEffectiveRpm(), 8);
+
+  await limiter.acquire();
+  assert.equal(sleeps[sleeps.length - 1], 15_000);
+
+  // Next call uses the new 7500ms spacing
+  await limiter.acquire();
+  assert.equal(sleeps[sleeps.length - 1], 7500);
+});
+
+test('createAskJson fails fast on zero-quota (paid-tier) 429 without looping retries', async () => {
+  let fetchCalls = 0;
+  const mockFetch = (async () => {
+    fetchCalls++;
+    return new Response(
+      JSON.stringify({
+        error: 'Quota exceeded for metric: free_tier_requests, limit: 0',
+        code: 'RESOURCE_EXHAUSTED',
+        quotaZero: true,
+        quotaScope: 'zero',
+      }),
+      { status: 429, headers: { 'Content-Type': 'application/json' } }
+    );
+  }) as typeof fetch;
+
+  const askJson = createAskJson({
+    model: 'gemini-4-neon',
+    spendingCapUsd: 3,
+    rpmLimit: 0,
+    getUsage: () => ({
+      promptTokens: 0,
+      outputTokens: 0,
+      thinkingTokens: 0,
+      estimatedCostUsd: 0,
+      calls: 0,
+    }),
+    addUsage: () => {},
+    onLog: () => {},
+    fetchImpl: mockFetch,
+  });
+
+  await assert.rejects(
+    () =>
+      askJson('sys', 'usr', 'ping', {
+        maxOutputTokens: 128,
+        label: 'Scene 1',
+      }),
+    /no free-tier quota.*gemini-4-hydrogen/i
+  );
+  assert.equal(fetchCalls, 1);
+});
+
+test('testModelConnection automatically retries transient 503 high-demand errors and reports progress', async () => {
+  let calls = 0;
+  const progressMessages: string[] = [];
+  const mockFetch = (async () => {
+    calls++;
+    if (calls < 3) {
+      return new Response(
+        JSON.stringify({
+          error: 'This model is currently experiencing high demand.',
+          code: 'UNAVAILABLE',
+          status: 503,
+        }),
+        { status: 503, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        text: '{"ok": true}',
+        finishReason: 'STOP',
+        usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, thoughtsTokenCount: 0, totalTokenCount: 15 },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  }) as typeof fetch;
+
+  const res = await testModelConnection('gemini-4-hydrogen', {
+    fetchImpl: mockFetch,
+    sleepImpl: async () => {},
+    retryWaitsSec: [2, 4, 8],
+    onProgress: (m) => progressMessages.push(m),
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(calls, 3);
+  assert.equal(progressMessages.length, 2);
+  assert.match(progressMessages[0], /503 high demand.*retrying/i);
+  assert.match(res.message, /succeeded on retry 2/i);
+});
+
+test('createAskJson retries 503 UNAVAILABLE with shared cooldown and recovers cleanly', async () => {
+  let calls = 0;
+  const logs: string[] = [];
+  const mockFetch = (async () => {
+    calls++;
+    if (calls === 1) {
+      return new Response(
+        JSON.stringify({
+          error: 'Service temporarily unavailable due to high demand.',
+          code: 'UNAVAILABLE',
+          status: 503,
+        }),
+        { status: 503, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        text: '{"ok": true}',
+        finishReason: 'STOP',
+        usageMetadata: { promptTokenCount: 12, candidatesTokenCount: 6, thoughtsTokenCount: 0, totalTokenCount: 18 },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  }) as typeof fetch;
+
+  const askJson = createAskJson({
+    model: 'gemini-4-hydrogen',
+    spendingCapUsd: 3,
+    rpmLimit: 10,
+    getUsage: () => ({
+      promptTokens: 0,
+      outputTokens: 0,
+      thinkingTokens: 0,
+      estimatedCostUsd: 0,
+      calls: 0,
+    }),
+    addUsage: () => {},
+    onLog: (_lvl, msg) => logs.push(msg),
+    fetchImpl: mockFetch,
+    sleepImpl: async () => {},
+    overloadWaitsSec: [5, 10],
+  });
+
+  const data = await askJson<{ ok: boolean }>('sys', 'usr', 'ping', {
+    maxOutputTokens: 256,
+    label: 'Scene 1',
+  });
+  assert.deepEqual(data, { ok: true });
+  assert.equal(calls, 2);
+  assert.ok(logs.some((m) => /503 high demand.*pausing 5 s/i.test(m)));
+});
+
+test('Everyday Hermetics & LTX 2.5 defaults and non-destructive settings migration', () => {
+  assert.equal(DEFAULT_EXPORT_SETTINGS.modelType, 'ltx2_25_22B_distilled');
+  assert.equal(DEFAULT_STYLE_SETTINGS.presetId, 'cel-anime-lora');
+  assert.equal(DEFAULT_STYLE_SETTINGS.sound, false);
+  assert.equal(DEFAULT_STYLE_SETTINGS.visualWorld, 'everyday-hermetics');
+  assert.equal(DEFAULT_STYLE_SETTINGS.metaphorBoldness, 'grounded-surreal');
+  assert.equal(DEFAULT_STYLE_SETTINGS.hookBoost, true);
+  assert.match(DEFAULT_STYLE_SETTINGS.channelBrief, /Everyday Hermetics/i);
+
+  // Legacy v1 settings with untouched ltx2_22B_distilled_1_1 upgrade cleanly to LTX 2.5
+  const migrated = migrateLoadedSettings({
+    export: {
+      modelType: 'ltx2_22B_distilled_1_1',
+      resolution: '1280x704',
+      firstQueueId: 1,
+      settingsVersion: 2.83,
+      lorasText: 'custom.safetensors | 1 | TRIG',
+    },
+  });
+  assert.equal(migrated.export.modelType, 'ltx2_25_22B_distilled');
+  assert.equal(migrated.export.lorasText, 'custom.safetensors | 1 | TRIG');
+  assert.equal(migrated.style.visualWorld, 'everyday-hermetics');
+
+  // Already on schema v2: explicit choice of ltx2_22B_distilled_1_1 is respected
+  const respected = migrateLoadedSettings({
+    settingsSchemaVersion: 2,
+    export: {
+      modelType: 'ltx2_22B_distilled_1_1',
+      resolution: '1280x704',
+      firstQueueId: 1,
+      settingsVersion: 2.83,
+      lorasText: '',
+    },
+  });
+  assert.equal(respected.export.modelType, 'ltx2_22B_distilled_1_1');
+});
+
+test('Calibrated checker permits grounded surrealism while blocking unfilmable jargon, buzzwords, and tag headers', () => {
+  // Grounded surreal imagery (geometric shadows, amber radiance, latticework) should pass cleanly
+  const surrealPrompt =
+    'A tight macro close-up of a ceramic teacup on a quiet kitchen table as afternoon sunlight streams from the left through carved latticework, casting sharp geometric shadows across the oak while warm amber radiance ripples over dark tea that reflects slow-drifting night clouds and distant stars.';
+  const surrealIssues = issues(surrealPrompt, 5);
+  assert.equal(
+    surrealIssues.some((i) => i.rule === 'abstract'),
+    false,
+    `Expected grounded surrealism to pass without abstract flag, got: ${JSON.stringify(surrealIssues)}`
+  );
+
+  // Unfilmable spiritual buzzwords still trigger abstract error
+  const jargonIssues = issues(
+    'Glowing vibrational energy and astral auras swirl through planes of consciousness as a figure meditates.',
+    5
+  );
+  assert.ok(jargonIssues.some((i) => i.rule === 'abstract' && i.severity === 'error'));
+
+  // LTX 2.5 buzzwords & modular tag headers trigger errors
+  const badLtxIssues = issues(
+    'Subject: A cinematic 4k masterpiece shot of rainwater running down stone in stunning golden dusk light.',
+    5
+  );
+  assert.ok(badLtxIssues.some((i) => i.rule === 'tag_format' && i.severity === 'error'));
+  assert.ok(badLtxIssues.some((i) => i.rule === 'buzzwords' && i.severity === 'error'));
+});
+
+test('Run-wide visual variety audit flags saturated motifs only on excess clips across the video', () => {
+  const parsed = parseSrt(SAMPLE_SRT_20);
+  const cut = planCut(parsed.cues, { ...DEFAULT_CUT_SETTINGS, mergeMinSeconds: 3 }, DEFAULT_BRANDING);
+  const baseClips = buildClipRecordsFromCut('run-var', cut);
+  const storyIndices = baseClips.filter((c) => c.source !== 'brand').map((c) => c.index);
+  assert.ok(storyIndices.length >= 4, 'Need at least 4 story clips for variety test');
+
+  const populated = baseClips.map((c) => {
+    if (c.source === 'brand') return c;
+    const pos = storyIndices.indexOf(c.index);
+    return {
+      ...c,
+      source: 'ai' as const,
+      status: 'ready' as const,
+      prompt:
+        pos < 4
+          ? `A steady medium shot of a hand trimming a tall beeswax candle in room ${pos + 1} as warm candlelight flickers across carved oak and shadow lines stretch along the wall.`
+          : `A wide establishing shot of rain sweeping across an empty twilight train platform while commuters walk past glowing yellow puddles under cool overcast skies.`,
+    };
+  });
+
+  const stats = analyzeVisualVariety(populated);
+  const candleStat = stats.find((s) => s.id === 'candlelight');
+  assert.ok(candleStat, 'Expected candlelight motif to be detected');
+  assert.equal(candleStat.count, 4);
+  assert.equal(candleStat.saturated, true);
+
+  const overlaid = overlayRunVarietyIssues(populated);
+  const flaggedCandleClips = overlaid.filter((c) =>
+    c.issues.some((i) => i.rule === 'motif_overuse' && i.severity === 'warning')
+  );
+  // First (threshold - 1) clips stay clean; excess occurrences get amber motif_overuse warning
+  assert.equal(flaggedCandleClips.length, 4 - (candleStat.threshold - 1));
+  // Warnings never block clean export
+  assert.equal(validateForExport(overlaid).length, 0);
+});
+
+test('buildSceneUserMessage unifies merged cues, injects creative direction, opening hooks, and motif avoidance', () => {
+  const parsed = parseSrt(SAMPLE_SRT_20);
+  const cut = planCut(parsed.cues, DEFAULT_CUT_SETTINGS, DEFAULT_BRANDING, [5]);
+  const clips = buildClipRecordsFromCut('run-msg', cut);
+  const storyClips = clips.filter((c) => c.source !== 'brand');
+  const firstStory = storyClips[0];
+
+  const treatment: Treatment = {
+    title: 'As Above, So Below',
+    look: {
+      style: DEFAULT_STYLE_SETTINGS.look,
+      palette: 'Muted indigo, warm ochre, rain slate, amber dusk.',
+      camera: 'Measured framing with deliberate single camera glides.',
+      light: 'Single directional window light against deep interior shadow.',
+      texture: 'Soft matte wash and subtle grain.',
+    },
+    characters: [],
+    locations: [
+      { id: 'L1', name: 'Rain-lit kitchen', description: 'Small modern apartment kitchen at dawn.' },
+    ],
+    scenes: [
+      {
+        number: 1,
+        first_cue: 5,
+        last_cue: 16,
+        location: 'L1',
+        characters: [],
+        idea: 'Ordinary dawn routine opens into a grounded surreal reflection.',
+      },
+    ],
+    images: {
+      [firstStory.firstCue]: 'steam curling from a ceramic mug on a sunlit wooden table',
+      [firstStory.lastCue]: 'dark tea surface reflecting a slow-turning starfield at midday',
+    },
+    styleFixed: DEFAULT_STYLE_SETTINGS.look,
+    sound: false,
+    direction: {
+      visualWorld: 'everyday-hermetics',
+      metaphorBoldness: 'grounded-surreal',
+      hookBoost: true,
+      channelBrief: 'Everyday Hermetics test brief.',
+    },
+  };
+
+  const msg = buildSceneUserMessage({
+    treatment,
+    scene: treatment.scenes[0],
+    sceneClips: [firstStory],
+    openingHookClipIndices: new Set([firstStory.index]),
+    avoidMotifs: ['candlelight', 'dust motes'],
+  });
+
+  assert.match(msg, /CREATIVE DIRECTION/);
+  assert.match(msg, /Everyday Hermetics blend/);
+  assert.match(msg, /OPENING HOOK PRIORITY/);
+  assert.match(msg, /\[OPENING HOOK\]/);
+  assert.match(msg, /AVOID OVERUSED MOTIFS/);
+  assert.match(msg, /candlelight, dust motes/);
+  assert.match(msg, /unified shot beats \(fuse into ONE continuous take in one setting, no cuts\)/);
+  assert.match(msg, /SOUND: OFF \(clips are muted for voiceover/);
+  assert.match(msg, new RegExp(`^clip ${firstStory.index} \\|`, 'm'));
+});

@@ -1,0 +1,463 @@
+import { FPS, MIN_FRAMES } from '../constants';
+import type {
+  BrandingSettings,
+  ClipRecord,
+  CutClipPlan,
+  CutPlanResult,
+  CutSettings,
+  SrtCue,
+} from '../types';
+import { maxCutFrames, nearestLegalFrames } from './frameGrid';
+
+interface CueSlot {
+  cue: SrtCue;
+  slotStart: number;
+  slotEnd: number;
+  slotDuration: number;
+  cueDuration: number;
+}
+
+interface CueGroup {
+  slots: CueSlot[];
+  brandSlot?: {
+    section: 'intro' | 'outro';
+    itemIndex: number;
+    prompt: string;
+  };
+}
+
+export function planCut(
+  cues: SrtCue[],
+  cutSettings: CutSettings,
+  branding: BrandingSettings,
+  sceneStarts: number[] = []
+): CutPlanResult {
+  const maxFramesAllowed = maxCutFrames(cutSettings.maxClipSeconds);
+  const maxSpanSeconds = cutSettings.maxClipSeconds;
+
+  if (cues.length === 0) {
+    return {
+      clips: [],
+      brandingApplied: false,
+      introCueEnd: 0,
+      outroCueStart: Number.POSITIVE_INFINITY,
+      summary: {
+        clipCount: 0,
+        totalFrames: 0,
+        totalSeconds: 0,
+        narrationSeconds: 0,
+        finalDriftSeconds: 0,
+        finalDriftFrames: 0,
+        peakDriftSeconds: 0,
+        maxFramesAllowed,
+        mergedCount: 0,
+        splitCount: 0,
+        clampedCount: 0,
+        shortCueCount: 0,
+        warnings: [],
+      },
+    };
+  }
+
+  // 1. Compute cue slots
+  const slots: CueSlot[] = cues.map((cue, idx) => {
+    const slotStart = cue.start;
+    let slotEnd: number;
+    if (cutSettings.absorbPauses && idx < cues.length - 1) {
+      slotEnd = Math.max(slotStart, cues[idx + 1].start);
+    } else {
+      slotEnd = Math.max(slotStart, cue.end);
+    }
+    return {
+      cue,
+      slotStart,
+      slotEnd,
+      slotDuration: Math.max(0, slotEnd - slotStart),
+      cueDuration: Math.max(0, cue.end - cue.start),
+    };
+  });
+
+  const minCueSec = MIN_FRAMES / FPS;
+  let shortCueCount = 0;
+  for (const s of slots) {
+    if (s.slotDuration < minCueSec) shortCueCount++;
+  }
+
+  // 2 & 3. Determine branding forced groups and hard breaks
+  const activeIntro = branding.enabled
+    ? branding.intro
+        .map((item, idx) => ({ item, idx, lines: Math.max(0, Math.floor(item.coversLines || 0)) }))
+        .filter((x) => x.lines > 0)
+    : [];
+  const activeOutro = branding.enabled
+    ? branding.outro
+        .map((item, idx) => ({ item, idx, lines: Math.max(0, Math.floor(item.coversLines || 0)) }))
+        .filter((x) => x.lines > 0)
+    : [];
+
+  const totalIntroLines = activeIntro.reduce((sum, x) => sum + x.lines, 0);
+  const totalOutroLines = activeOutro.reduce((sum, x) => sum + x.lines, 0);
+
+  // Do no branding if narration has no more cues than intro + outro lines combined
+  const brandingApplied =
+    branding.enabled &&
+    totalIntroLines + totalOutroLines > 0 &&
+    cues.length > totalIntroLines + totalOutroLines;
+
+  const introCueEnd = brandingApplied ? totalIntroLines : 0;
+  const outroCueStart = brandingApplied ? cues.length - totalOutroLines + 1 : Number.POSITIVE_INFINITY;
+
+  const groups: CueGroup[] = [];
+
+  // Forced intro groups
+  if (brandingApplied) {
+    let cursor = 0;
+    for (const entry of activeIntro) {
+      const slice = slots.slice(cursor, cursor + entry.lines);
+      if (slice.length > 0) {
+        groups.push({
+          slots: slice,
+          brandSlot: {
+            section: 'intro',
+            itemIndex: entry.idx,
+            prompt: entry.item.prompt.trim(),
+          },
+        });
+      }
+      cursor += entry.lines;
+    }
+  }
+
+  // Story cues range (0-based indices in slots)
+  const storyStartIdx = brandingApplied ? totalIntroLines : 0;
+  const storyEndIdxExclusive = brandingApplied ? cues.length - totalOutroLines : cues.length;
+
+  // Hard breaks within story cues (1-based cue numbers)
+  const hardBreakSet = new Set<number>();
+  if (storyStartIdx < storyEndIdxExclusive) {
+    hardBreakSet.add(slots[storyStartIdx].cue.number);
+  }
+  for (const scStart of sceneStarts) {
+    if (
+      scStart >= (slots[storyStartIdx]?.cue.number ?? 1) &&
+      scStart <= (slots[storyEndIdxExclusive - 1]?.cue.number ?? 0)
+    ) {
+      hardBreakSet.add(scStart);
+    }
+  }
+
+  // Build stretches between hard breaks
+  const stretches: CueSlot[][] = [];
+  let currentStretch: CueSlot[] = [];
+  for (let i = storyStartIdx; i < storyEndIdxExclusive; i++) {
+    const slot = slots[i];
+    if (currentStretch.length > 0 && hardBreakSet.has(slot.cue.number)) {
+      stretches.push(currentStretch);
+      currentStretch = [];
+    }
+    currentStretch.push(slot);
+  }
+  if (currentStretch.length > 0) {
+    stretches.push(currentStretch);
+  }
+
+  // 4. Merge short cues within each stretch
+  let mergedCount = 0;
+  const mergeMin = Math.max(0, cutSettings.mergeMinSeconds);
+
+  for (const stretch of stretches) {
+    if (mergeMin === 0) {
+      for (const s of stretch) {
+        groups.push({ slots: [s] });
+      }
+      continue;
+    }
+
+    const stretchGroups: CueSlot[][] = [];
+    let acc: CueSlot[] = [];
+    let accDur = 0;
+
+    for (const slot of stretch) {
+      if (acc.length === 0) {
+        acc = [slot];
+        accDur = slot.slotDuration;
+        continue;
+      }
+      if (accDur < mergeMin && accDur + slot.slotDuration <= maxSpanSeconds) {
+        acc.push(slot);
+        accDur += slot.slotDuration;
+      } else {
+        stretchGroups.push(acc);
+        acc = [slot];
+        accDur = slot.slotDuration;
+      }
+    }
+    if (acc.length > 0) {
+      stretchGroups.push(acc);
+    }
+
+    // Fold leftover at the end of a stretch into the clip before if it still fits
+    if (stretchGroups.length >= 2) {
+      const last = stretchGroups[stretchGroups.length - 1];
+      const prev = stretchGroups[stretchGroups.length - 2];
+      const lastDur = last.reduce((sum, s) => sum + s.slotDuration, 0);
+      const prevDur = prev.reduce((sum, s) => sum + s.slotDuration, 0);
+      if (lastDur < mergeMin && prevDur + lastDur <= maxSpanSeconds) {
+        stretchGroups[stretchGroups.length - 2] = [...prev, ...last];
+        stretchGroups.pop();
+      }
+    }
+
+    for (const g of stretchGroups) {
+      if (g.length > 1) mergedCount++;
+      groups.push({ slots: g });
+    }
+  }
+
+  // Forced outro groups
+  if (brandingApplied) {
+    let cursor = cues.length - totalOutroLines;
+    for (const entry of activeOutro) {
+      const slice = slots.slice(cursor, cursor + entry.lines);
+      if (slice.length > 0) {
+        groups.push({
+          slots: slice,
+          brandSlot: {
+            section: 'outro',
+            itemIndex: entry.idx,
+            prompt: entry.item.prompt.trim(),
+          },
+        });
+      }
+      cursor += entry.lines;
+    }
+  }
+
+  // 5 & 6. Split long clips (non-branded) and assign frames with drift correction
+  const clips: CutClipPlan[] = [];
+  let drift = 0;
+  let timelineCursor = 0;
+  let peakDriftSeconds = 0;
+  let splitCount = 0;
+  let clampedCount = 0;
+
+  for (const group of groups) {
+    const firstSlot = group.slots[0];
+    const lastSlot = group.slots[group.slots.length - 1];
+    const groupSlotSeconds = group.slots.reduce((sum, s) => sum + s.slotDuration, 0);
+    const groupCueSeconds = Math.max(0, lastSlot.cue.end - firstSlot.cue.start);
+    const mergedNarration = group.slots.map((s) => s.cue.text).join(' ');
+
+    // Branded forced groups stay one clip; story clips longer than maxSpanSeconds split evenly
+    const partTotal =
+      !group.brandSlot && groupSlotSeconds > maxSpanSeconds
+        ? Math.ceil(groupSlotSeconds / maxSpanSeconds)
+        : 1;
+
+    if (partTotal > 1) {
+      splitCount++;
+    }
+
+    const partTarget = partTotal > 1 ? groupSlotSeconds / partTotal : groupSlotSeconds;
+
+    for (let partIndex = 1; partIndex <= partTotal; partIndex++) {
+      const want = cutSettings.correctDrift ? partTarget - drift : partTarget;
+      const rawFrames = Math.round(want * FPS);
+      const nearest = nearestLegalFrames(rawFrames);
+      const frames = Math.min(nearest, maxFramesAllowed);
+      if (nearest > maxFramesAllowed || rawFrames > maxFramesAllowed) {
+        clampedCount++;
+      }
+
+      const actualSeconds = frames / FPS;
+      const deltaSeconds = actualSeconds - partTarget;
+      drift += deltaSeconds;
+      peakDriftSeconds = Math.max(peakDriftSeconds, Math.abs(drift));
+
+      const timelineIn = timelineCursor;
+      const timelineOut = timelineCursor + actualSeconds;
+      timelineCursor = timelineOut;
+
+      clips.push({
+        index: clips.length + 1,
+        firstCue: firstSlot.cue.number,
+        lastCue: lastSlot.cue.number,
+        partIndex,
+        partTotal,
+        narration: mergedNarration,
+        cueStart: firstSlot.cue.start,
+        cueEnd: lastSlot.cue.end,
+        slotStart: firstSlot.slotStart,
+        slotEnd: lastSlot.slotEnd,
+        cueSeconds: partTotal > 1 ? groupCueSeconds / partTotal : groupCueSeconds,
+        slotSeconds: partTarget,
+        targetSeconds: partTarget,
+        frames,
+        actualSeconds,
+        deltaSeconds,
+        driftAfter: drift,
+        timelineIn,
+        timelineOut,
+        brandSlot: group.brandSlot,
+      });
+    }
+  }
+
+  const totalFrames = clips.reduce((sum, c) => sum + c.frames, 0);
+  const totalSeconds = totalFrames / FPS;
+  const narrationSeconds = slots.reduce((sum, s) => sum + s.slotDuration, 0);
+
+  // 7. Warnings
+  const warnings: string[] = [];
+  if (shortCueCount > 0) {
+    warnings.push(
+      `${shortCueCount} cue${shortCueCount === 1 ? ' is' : 's are'} shorter than the 17-frame minimum (0.71 s).`
+    );
+  }
+  if (mergedCount > 0) {
+    warnings.push(
+      `Merged short lines into ${mergedCount} multi-cue clip${mergedCount === 1 ? '' : 's'}.`
+    );
+  }
+  if (splitCount > 0) {
+    warnings.push(
+      `Split ${splitCount} long stretch${splitCount === 1 ? '' : 'es'} exceeding ${cutSettings.maxClipSeconds} s into equal parts.`
+    );
+  }
+  if (clampedCount > 0) {
+    warnings.push(
+      `Clamped ${clampedCount} clip${clampedCount === 1 ? '' : 's'} to the ${maxFramesAllowed}-frame ceiling (${(maxFramesAllowed / FPS).toFixed(2)} s).`
+    );
+  }
+  if (peakDriftSeconds > 0.5) {
+    warnings.push(
+      `Peak audio/video drift reached ${peakDriftSeconds.toFixed(2)} s (over 0.50 s).`
+    );
+  }
+  if (!cutSettings.correctDrift) {
+    warnings.push('Drift correction is turned off; rounding errors will accumulate across the film.');
+  }
+
+  return {
+    clips,
+    brandingApplied,
+    introCueEnd,
+    outroCueStart,
+    summary: {
+      clipCount: clips.length,
+      totalFrames,
+      totalSeconds,
+      narrationSeconds,
+      finalDriftSeconds: drift,
+      finalDriftFrames: Math.round(drift * FPS),
+      peakDriftSeconds,
+      maxFramesAllowed,
+      mergedCount,
+      splitCount,
+      clampedCount,
+      shortCueCount,
+      warnings,
+    },
+  };
+}
+
+export function buildClipRecordsFromCut(
+  runId: string,
+  cutPlan: CutPlanResult,
+  previousClips: ClipRecord[] = []
+): ClipRecord[] {
+  // Preserve manual edits on branded clips if cue span matches
+  const prevByKey = new Map<string, ClipRecord>();
+  for (const c of previousClips) {
+    prevByKey.set(`${c.firstCue}-${c.lastCue}-${c.partIndex}/${c.partTotal}`, c);
+  }
+
+  return cutPlan.clips.map((plan) => {
+    const prev = prevByKey.get(`${plan.firstCue}-${plan.lastCue}-${plan.partIndex}/${plan.partTotal}`);
+    if (prev && prev.source === 'manual') {
+      return {
+        ...plan,
+        runId,
+        prompt: prev.prompt,
+        source: 'manual',
+        status: prev.prompt.trim() ? 'ready' : 'pending',
+        issues: prev.issues,
+        rewritten: prev.rewritten,
+      };
+    }
+
+    if (plan.brandSlot && plan.brandSlot.prompt.trim().length > 0) {
+      return {
+        ...plan,
+        runId,
+        prompt: plan.brandSlot.prompt.trim(),
+        source: 'brand',
+        status: 'ready',
+        issues: [],
+        rewritten: false,
+      };
+    }
+
+    return {
+      ...plan,
+      runId,
+      prompt: '',
+      source: 'pending',
+      status: 'pending',
+      issues: [],
+      rewritten: false,
+    };
+  });
+}
+
+export function syncBrandingOnExistingClips(
+  clips: ClipRecord[],
+  branding: BrandingSettings,
+  brandingApplied: boolean
+): ClipRecord[] {
+  return clips.map((clip) => {
+    // A branded clip the user edited by hand keeps the edit
+    if (clip.source === 'manual') {
+      return clip;
+    }
+
+    if (!clip.brandSlot) {
+      return clip;
+    }
+
+    if (!branding.enabled || !brandingApplied) {
+      if (clip.source === 'brand') {
+        return {
+          ...clip,
+          prompt: '',
+          source: 'pending',
+          status: 'pending',
+          issues: [],
+        };
+      }
+      return clip;
+    }
+
+    const list = clip.brandSlot.section === 'intro' ? branding.intro : branding.outro;
+    const item = list[clip.brandSlot.itemIndex];
+    const promptText = item?.prompt?.trim() ?? '';
+
+    if (!promptText) {
+      return {
+        ...clip,
+        prompt: '',
+        source: 'pending',
+        status: 'pending',
+        issues: [],
+      };
+    }
+
+    return {
+      ...clip,
+      prompt: promptText,
+      source: 'brand',
+      status: 'ready',
+      issues: [],
+    };
+  });
+}

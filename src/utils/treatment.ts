@@ -1,0 +1,733 @@
+import {
+  COVERAGE,
+  DEFAULT_CREATIVE_DIRECTION,
+  HOOK_COVERAGE,
+  METAPHOR_BOLDNESS_OPTIONS,
+  SHORT,
+  VISUAL_WORLD_OPTIONS,
+} from '../constants';
+import type {
+  ClipRecord,
+  CreativeDirectionSettings,
+  SrtCue,
+  StyleSettings,
+  Treatment,
+  TreatmentCharacter,
+  TreatmentLocation,
+  TreatmentLook,
+  TreatmentScene,
+} from '../types';
+import { targetWords } from './checker';
+
+export function resolveCreativeDirection(
+  source?: Partial<CreativeDirectionSettings> | Partial<StyleSettings> | null
+): CreativeDirectionSettings {
+  const validWorld = VISUAL_WORLD_OPTIONS.some((o) => o.id === source?.visualWorld)
+    ? (source!.visualWorld as CreativeDirectionSettings['visualWorld'])
+    : DEFAULT_CREATIVE_DIRECTION.visualWorld;
+  const validBoldness = METAPHOR_BOLDNESS_OPTIONS.some((o) => o.id === source?.metaphorBoldness)
+    ? (source!.metaphorBoldness as CreativeDirectionSettings['metaphorBoldness'])
+    : DEFAULT_CREATIVE_DIRECTION.metaphorBoldness;
+  return {
+    visualWorld: validWorld,
+    metaphorBoldness: validBoldness,
+    hookBoost:
+      typeof source?.hookBoost === 'boolean'
+        ? source.hookBoost
+        : DEFAULT_CREATIVE_DIRECTION.hookBoost,
+    channelBrief:
+      typeof source?.channelBrief === 'string'
+        ? source.channelBrief
+        : DEFAULT_CREATIVE_DIRECTION.channelBrief,
+  };
+}
+
+export const getCreativeDirectionFromStyle = resolveCreativeDirection;
+
+export function buildCreativeDirectionBlock(
+  direction?: Partial<CreativeDirectionSettings> | null
+): string {
+  const dir = resolveCreativeDirection(direction);
+  const worldOpt =
+    VISUAL_WORLD_OPTIONS.find((w) => w.id === dir.visualWorld) ?? VISUAL_WORLD_OPTIONS[0];
+  const boldnessOpt =
+    METAPHOR_BOLDNESS_OPTIONS.find((m) => m.id === dir.metaphorBoldness) ??
+    METAPHOR_BOLDNESS_OPTIONS[0];
+
+  const lines = [
+    'CREATIVE DIRECTION',
+    `Visual world (${worldOpt.label}): ${worldOpt.guidance}`,
+    `Metaphor boldness (${boldnessOpt.label}): ${boldnessOpt.guidance}`,
+  ];
+  if (dir.hookBoost) {
+    lines.push(
+      'YouTube opening hook: prioritize high-curiosity, visually arresting imagery, crisp light contrast, and immediate physical motion across the opening 30–45 seconds of story narration.'
+    );
+  }
+  const brief = dir.channelBrief.trim();
+  if (brief) {
+    lines.push(`Channel brief: ${brief}`);
+  }
+  return lines.join('\n');
+}
+
+export function defensiveJsonParse<T>(rawText: string): T {
+  let cleaned = (rawText || '').trim();
+  // Strip markdown code fences
+  cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  // Slice from first { to last }
+  const firstBrace = cleaned.indexOf('{');
+  const lastBrace = cleaned.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
+    cleaned = cleaned.slice(firstBrace, lastBrace + 1);
+  }
+  // Remove trailing commas before } or ]
+  cleaned = cleaned.replace(/,\s*([}\]])/g, '$1');
+  return JSON.parse(cleaned) as T;
+}
+
+export function normalizeCharacterKind(kind: string | undefined): 'recurring' | 'example' {
+  return (kind || '').trim().toLowerCase().startsWith('ex') ? 'example' : 'recurring';
+}
+
+export function parseLineRanges(linesSpec: string | undefined): Array<[number, number]> | null {
+  if (!linesSpec || !linesSpec.trim()) return null;
+  const parts = linesSpec.split(',');
+  const ranges: Array<[number, number]> = [];
+  for (const part of parts) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const rangeMatch = trimmed.match(/(\d+)\s*[-–—]\s*(\d+)/);
+    if (rangeMatch) {
+      let a = parseInt(rangeMatch[1], 10);
+      let b = parseInt(rangeMatch[2], 10);
+      if (a > b) [a, b] = [b, a];
+      ranges.push([a, b]);
+      continue;
+    }
+    const singleMatch = trimmed.match(/(\d+)/);
+    if (singleMatch) {
+      const n = parseInt(singleMatch[1], 10);
+      ranges.push([n, n]);
+      continue;
+    }
+    return null;
+  }
+  return ranges.length > 0 ? ranges : null;
+}
+
+export function getAllowedCharacters(
+  characters: TreatmentCharacter[],
+  firstCue: number,
+  lastCue: number
+): TreatmentCharacter[] {
+  return characters.filter((c) => {
+    if (c.kind !== 'example') return true;
+    const ranges = parseLineRanges(c.lines);
+    // An example character with unreadable lines is allowed everywhere
+    if (!ranges) return true;
+    return ranges.some(([a, b]) => a <= lastCue && b >= firstCue);
+  });
+}
+
+export function buildCastBlock(
+  look: TreatmentLook,
+  characters: TreatmentCharacter[],
+  locations: TreatmentLocation[]
+): string {
+  const lookLines = [
+    'LOOK',
+    `Style: ${look.style}`,
+    `Palette: ${look.palette}`,
+    `Camera: ${look.camera}`,
+    `Light: ${look.light}`,
+    `Texture: ${look.texture}`,
+  ].join('\n');
+
+  const charLines = [
+    'CHARACTERS',
+    ...characters.map((c) => {
+      const exampleTag =
+        c.kind === 'example' && c.lines ? ` [example: lines ${c.lines} only]` : '';
+      return `${c.id}: ${c.name} (${c.tag})${exampleTag}: ${c.appearance}`;
+    }),
+  ].join('\n');
+
+  const locLines = [
+    'LOCATIONS',
+    ...locations.map((l) => `${l.id}: ${l.name}: ${l.description}`),
+  ].join('\n');
+
+  return `${lookLines}\n\n${charLines}\n\n${locLines}`;
+}
+
+export interface RawSceneInput {
+  first_cue: number | string;
+  last_cue: number | string;
+  location?: string;
+  characters?: string[];
+  idea?: string;
+}
+
+export function repairScenes(
+  rawScenes: RawSceneInput[],
+  chunkFirstCue: number,
+  chunkLastCue: number,
+  fallbackLocation = 'L1'
+): TreatmentScene[] {
+  if (chunkLastCue < chunkFirstCue) return [];
+
+  // 1. Parse first_cue and last_cue as integers, drop failures, swap reversed, sort by first_cue
+  interface ParsedScene {
+    first_cue: number;
+    last_cue: number;
+    location: string;
+    characters: string[];
+    idea: string;
+  }
+
+  const parsed: ParsedScene[] = [];
+  for (const s of rawScenes || []) {
+    const a = typeof s.first_cue === 'number' ? Math.trunc(s.first_cue) : parseInt(String(s.first_cue), 10);
+    const b = typeof s.last_cue === 'number' ? Math.trunc(s.last_cue) : parseInt(String(s.last_cue), 10);
+    if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+    const first = Math.min(a, b);
+    const last = Math.max(a, b);
+    parsed.push({
+      first_cue: first,
+      last_cue: last,
+      location: (s.location || fallbackLocation).trim() || fallbackLocation,
+      characters: Array.isArray(s.characters)
+        ? s.characters.map((x) => String(x).trim()).filter(Boolean)
+        : [],
+      idea: (s.idea || '').trim() || 'Visual sequence following the narration.',
+    });
+  }
+
+  parsed.sort((x, y) => x.first_cue - y.first_cue);
+
+  // 2. Walk with cursor from chunkFirstCue to chunkLastCue
+  const walked: ParsedScene[] = [];
+  let cursor = chunkFirstCue;
+
+  for (const scene of parsed) {
+    if (cursor > chunkLastCue) break;
+    if (scene.last_cue < cursor) continue;
+    const first_cue = cursor;
+    const last_cue = Math.min(Math.max(scene.last_cue, cursor), chunkLastCue);
+    walked.push({
+      ...scene,
+      first_cue,
+      last_cue,
+    });
+    cursor = last_cue + 1;
+  }
+
+  // 3. If nothing valid came back, use one scene covering the whole chunk; otherwise extend last scene
+  if (walked.length === 0) {
+    walked.push({
+      first_cue: chunkFirstCue,
+      last_cue: chunkLastCue,
+      location: fallbackLocation,
+      characters: [],
+      idea: 'Visual sequence following this stretch of the narration.',
+    });
+  } else if (walked[walked.length - 1].last_cue < chunkLastCue) {
+    walked[walked.length - 1].last_cue = chunkLastCue;
+  }
+
+  // 4. Split any scene over 10 cues into even pieces keeping the same idea
+  const finalScenes: TreatmentScene[] = [];
+  for (const sc of walked) {
+    const len = sc.last_cue - sc.first_cue + 1;
+    if (len <= 10) {
+      finalScenes.push({
+        number: finalScenes.length + 1,
+        ...sc,
+      });
+    } else {
+      const pieces = Math.ceil(len / 10);
+      const baseSize = Math.floor(len / pieces);
+      const remainder = len % pieces;
+      let start = sc.first_cue;
+      for (let p = 0; p < pieces; p++) {
+        const size = baseSize + (p < remainder ? 1 : 0);
+        const end = start + size - 1;
+        finalScenes.push({
+          number: finalScenes.length + 1,
+          first_cue: start,
+          last_cue: end,
+          location: sc.location,
+          characters: [...sc.characters],
+          idea: sc.idea,
+        });
+        start = end + 1;
+      }
+    }
+  }
+
+  return finalScenes;
+}
+
+export function filterSceneCharactersByAllowed(
+  scenes: TreatmentScene[],
+  characters: TreatmentCharacter[]
+): TreatmentScene[] {
+  return scenes.map((sc, idx) => {
+    const allowedIds = new Set(
+      getAllowedCharacters(characters, sc.first_cue, sc.last_cue).map((c) => c.id)
+    );
+    return {
+      ...sc,
+      number: idx + 1,
+      characters: sc.characters.filter((id) => allowedIds.has(id)),
+    };
+  });
+}
+
+export function serializeTreatment(treatment: Treatment): string {
+  const lines: string[] = [];
+  lines.push(`TITLE: ${treatment.title}`);
+  lines.push('');
+  lines.push('LOOK');
+  lines.push(`Style: ${treatment.look.style}`);
+  lines.push(`Palette: ${treatment.look.palette}`);
+  lines.push(`Camera: ${treatment.look.camera}`);
+  lines.push(`Light: ${treatment.look.light}`);
+  lines.push(`Texture: ${treatment.look.texture}`);
+  lines.push('');
+  lines.push(
+    'CHARACTERS  (id | name | role: recurring, or example with its lines | short tag | full appearance)'
+  );
+  for (const c of treatment.characters) {
+    const role = c.kind === 'example' ? `example ${c.lines || ''}`.trim() : 'recurring';
+    lines.push(`${c.id} | ${c.name} | ${role} | ${c.tag} | ${c.appearance}`);
+  }
+  lines.push('');
+  lines.push('LOCATIONS  (id | name | description)');
+  for (const l of treatment.locations) {
+    lines.push(`${l.id} | ${l.name} | ${l.description}`);
+  }
+  lines.push('');
+  lines.push('SCENES  (number | cues | location | characters | idea)');
+  for (const s of treatment.scenes) {
+    const chars = s.characters.join(', ');
+    lines.push(`${s.number} | cues ${s.first_cue}-${s.last_cue} | ${s.location} | ${chars} | ${s.idea}`);
+  }
+  lines.push('');
+  lines.push('IMAGES  (line | what the screen shows while it is heard)');
+  const imageCues = Object.keys(treatment.images)
+    .map((k) => Number(k))
+    .filter((n) => Number.isFinite(n))
+    .sort((a, b) => a - b);
+  for (const cueNum of imageCues) {
+    lines.push(`${cueNum} | ${treatment.images[cueNum]}`);
+  }
+  return lines.join('\n');
+}
+
+export function parseTreatmentText(
+  text: string,
+  storyFirstCue: number,
+  storyLastCue: number,
+  styleFixed: string,
+  sound: boolean
+): { treatment?: Treatment; error?: string } {
+  const normalized = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const lines = normalized.split('\n');
+
+  let title = 'Untitled Documentary';
+  const look: TreatmentLook = {
+    style: '',
+    palette: '',
+    camera: '',
+    light: '',
+    texture: '',
+  };
+  const characters: TreatmentCharacter[] = [];
+  const locations: TreatmentLocation[] = [];
+  const rawScenes: RawSceneInput[] = [];
+  const images: Record<number, string> = {};
+
+  type Section = 'none' | 'look' | 'characters' | 'locations' | 'scenes' | 'images';
+  let section: Section = 'none';
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    if (/^TITLE\s*:/i.test(line)) {
+      title = line.replace(/^TITLE\s*:/i, '').trim() || title;
+      section = 'none';
+      continue;
+    }
+    if (/^LOOK\b/i.test(line) && !line.includes(':')) {
+      section = 'look';
+      continue;
+    }
+    if (/^CHARACTERS\b/i.test(line)) {
+      section = 'characters';
+      continue;
+    }
+    if (/^LOCATIONS\b/i.test(line)) {
+      section = 'locations';
+      continue;
+    }
+    if (/^SCENES\b/i.test(line)) {
+      section = 'scenes';
+      continue;
+    }
+    if (/^IMAGES\b/i.test(line)) {
+      section = 'images';
+      continue;
+    }
+
+    if (section === 'look') {
+      const m = line.match(/^(Style|Palette|Camera|Light|Texture)\s*:\s*(.*)$/i);
+      if (m) {
+        const key = m[1].toLowerCase() as keyof TreatmentLook;
+        look[key] = m[2].trim();
+      }
+    } else if (section === 'characters') {
+      const parts = line.split('|').map((p) => p.trim());
+      if (parts.length >= 4) {
+        const id = parts[0];
+        const name = parts[1];
+        const rolePart = parts[2];
+        const kind = normalizeCharacterKind(rolePart);
+        const linesVal =
+          kind === 'example'
+            ? rolePart.replace(/^ex\w*\s*:?\s*/i, '').trim()
+            : undefined;
+        const tag = parts[3];
+        const appearance = parts.slice(4).join(' | ').trim();
+        characters.push({
+          id,
+          name,
+          kind,
+          ...(linesVal ? { lines: linesVal } : {}),
+          tag,
+          appearance,
+        });
+      }
+    } else if (section === 'locations') {
+      const parts = line.split('|').map((p) => p.trim());
+      if (parts.length >= 2) {
+        locations.push({
+          id: parts[0],
+          name: parts[1],
+          description: parts.slice(2).join(' | ').trim(),
+        });
+      }
+    } else if (section === 'scenes') {
+      const parts = line.split('|').map((p) => p.trim());
+      if (parts.length >= 5) {
+        const cueRangeMatch = parts[1].match(/(\d+)\s*[-–—]\s*(\d+)/);
+        const singleCueMatch = parts[1].match(/(\d+)/);
+        let first_cue: number | undefined;
+        let last_cue: number | undefined;
+        if (cueRangeMatch) {
+          first_cue = parseInt(cueRangeMatch[1], 10);
+          last_cue = parseInt(cueRangeMatch[2], 10);
+        } else if (singleCueMatch) {
+          first_cue = parseInt(singleCueMatch[1], 10);
+          last_cue = first_cue;
+        }
+        if (first_cue !== undefined && last_cue !== undefined) {
+          const location = parts[2];
+          const chars = parts[3]
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+          const idea = parts.slice(4).join(' | ').trim();
+          rawScenes.push({
+            first_cue,
+            last_cue,
+            location,
+            characters: chars,
+            idea,
+          });
+        }
+      }
+    } else if (section === 'images') {
+      const pipeIdx = line.indexOf('|');
+      if (pipeIdx !== -1) {
+        const cueNum = parseInt(line.slice(0, pipeIdx).trim(), 10);
+        const imgText = line.slice(pipeIdx + 1).trim();
+        if (Number.isFinite(cueNum) && imgText) {
+          images[cueNum] = imgText;
+        }
+      }
+    }
+  }
+
+  if (rawScenes.length === 0) {
+    return {
+      error:
+        'SCENES is empty. Include at least one scene row in the format "1 | cues 5-12 | L1 | C1 | idea".',
+    };
+  }
+
+  const fallbackLoc = locations[0]?.id || 'L1';
+  const repaired = repairScenes(rawScenes, storyFirstCue, storyLastCue, fallbackLoc);
+  const cleanedScenes = filterSceneCharactersByAllowed(repaired, characters);
+
+  return {
+    treatment: {
+      title,
+      look: {
+        ...look,
+        style: styleFixed ? styleFixed : look.style,
+      },
+      characters,
+      locations,
+      scenes: cleanedScenes,
+      images,
+      styleFixed,
+      sound,
+    },
+  };
+}
+
+export function getSuggestedShot(
+  posInScene: number,
+  sceneNumber: number,
+  seconds: number,
+  options?: { isOpeningHook?: boolean }
+): string {
+  if (options?.isOpeningHook) {
+    return HOOK_COVERAGE[(posInScene + sceneNumber - 1) % HOOK_COVERAGE.length];
+  }
+  if (posInScene === 0) return COVERAGE[0];
+  if (seconds < 2) {
+    return SHORT[(posInScene + sceneNumber) % 3];
+  }
+  return COVERAGE[1 + ((posInScene - 1 + sceneNumber) % 7)];
+}
+
+export function expandIdsInImage(
+  imageText: string,
+  characters: TreatmentCharacter[],
+  locations: TreatmentLocation[]
+): string {
+  const charById = new Map(characters.map((c) => [c.id.toUpperCase(), c]));
+  const locById = new Map(locations.map((l) => [l.id.toUpperCase(), l]));
+
+  return imageText
+    .replace(/\bC\d+\b/gi, (match) => {
+      const c = charById.get(match.toUpperCase());
+      return c ? c.tag : match;
+    })
+    .replace(/\bL\d+\b/gi, (match) => {
+      const l = locById.get(match.toUpperCase());
+      return l ? `the ${l.name}` : match;
+    });
+}
+
+function isDrawnOrAnimeStyle(styleFixed: string): boolean {
+  return /\b(anime|cel|hand[- ]drawn|watercolou?r|sumi[- ]e|engraving|shadow[- ]puppet|painted)\b/i.test(
+    styleFixed
+  );
+}
+
+export function buildSceneUserMessage(params: {
+  treatment: Treatment;
+  scene: TreatmentScene;
+  prevScene?: TreatmentScene;
+  nextScene?: TreatmentScene;
+  sceneClips: ClipRecord[];
+  rewriteProblems?: Map<number, string[]>;
+  direction?: CreativeDirectionSettings;
+  openingHookClipIndices?: Set<number>;
+  avoidMotifs?: string[];
+}): string {
+  const {
+    treatment,
+    scene,
+    prevScene,
+    nextScene,
+    sceneClips,
+    rewriteProblems,
+    direction,
+    openingHookClipIndices,
+    avoidMotifs,
+  } = params;
+  const sections: string[] = [];
+
+  // 1. THE FILM'S LOOK
+  sections.push(
+    [
+      "THE FILM'S LOOK",
+      `Style: ${treatment.look.style}`,
+      `Palette: ${treatment.look.palette}`,
+      `Camera: ${treatment.look.camera}`,
+      `Light: ${treatment.look.light}`,
+      `Texture: ${treatment.look.texture}`,
+    ].join('\n')
+  );
+
+  // 2. CREATIVE DIRECTION
+  const activeDirection = resolveCreativeDirection(direction ?? treatment.direction);
+  sections.push(buildCreativeDirectionBlock(activeDirection));
+
+  // 3. Fixed style block (with cel-anime LTX 2.5 staging cues when applicable)
+  if (treatment.styleFixed && treatment.styleFixed.trim()) {
+    const fixed = treatment.styleFixed.trim();
+    const drawnGuidance = isDrawnOrAnimeStyle(fixed)
+      ? ' Favor bold silhouettes, directional light shafts, flowing cloth/hair/water/rain, reflections, and clean foreground-midground-background depth rather than fine photoreal skin pores.'
+      : '';
+    sections.push(
+      `STYLE, FIXED FOR EVERY CLIP: ${fixed}.\nChoose staging, motion, and detail this medium renders cleanly, and never contradict it (no photorealistic, live-action, or realistic-skin wording when drawn or painted).${drawnGuidance} Do not name style words inside the prompts: the style and LoRA are applied automatically.`
+    );
+  }
+
+  // 4. LOCATION
+  const loc = treatment.locations.find(
+    (l) => l.id.toUpperCase() === scene.location.toUpperCase()
+  );
+  if (loc) {
+    sections.push(`LOCATION\n${loc.name}: ${loc.description}`);
+  } else {
+    sections.push(`LOCATION\n${scene.location}: primary setting for this scene`);
+  }
+
+  // 5 & 6. CHARACTERS and OTHER CHARACTERS
+  const allowed = getAllowedCharacters(treatment.characters, scene.first_cue, scene.last_cue);
+  const sceneCharIdSet = new Set(scene.characters.map((id) => id.toUpperCase()));
+  const sceneChars = allowed.filter((c) => sceneCharIdSet.has(c.id.toUpperCase()));
+  const otherChars = allowed.filter((c) => !sceneCharIdSet.has(c.id.toUpperCase()));
+
+  if (sceneChars.length > 0) {
+    sections.push(
+      [
+        'CHARACTERS (name them by their tag; full appearance at most once, for their first close shot in this scene)',
+        ...sceneChars.map((c) => `${c.name} | tag: ${c.tag} | full appearance: ${c.appearance}`),
+      ].join('\n')
+    );
+  }
+
+  if (otherChars.length > 0) {
+    sections.push(
+      [
+        "OTHER CHARACTERS YOU MAY USE, only if a line's image calls for one",
+        ...otherChars.map((c) => `${c.name} | tag: ${c.tag} | full appearance: ${c.appearance}`),
+      ].join('\n')
+    );
+  }
+
+  // 7. SOUND
+  sections.push(
+    treatment.sound
+      ? 'SOUND: ON (end each prompt with one short sentence beginning with "Audio:" describing ambient foley, ending with "no music, no speech.")'
+      : 'SOUND: OFF (clips are muted for voiceover — describe zero dialogue, zero lip movement, and no sound or audio sentences)'
+  );
+
+  // 8. Opening hook / visual variety notes
+  const hasHookClips =
+    openingHookClipIndices &&
+    sceneClips.some((c) => openingHookClipIndices.has(c.index));
+  if (hasHookClips) {
+    sections.push(
+      'OPENING HOOK PRIORITY\nClips marked [OPENING HOOK] play in the first 30–45 seconds of the video. Make their framing, directional light, depth, and opening physical motion immediately arresting and curious so viewers stay glued to the screen.'
+    );
+  }
+
+  if (avoidMotifs && avoidMotifs.length > 0) {
+    sections.push(
+      `AVOID OVERUSED MOTIFS\nThese visual motifs already appear heavily elsewhere in this video—do NOT rely on them here: ${avoidMotifs.join(', ')}. Choose fresher imagery, lighting, and physical motion.`
+    );
+  }
+
+  // 9. Scene context
+  const contextLines: string[] = [];
+  if (prevScene) contextLines.push(`Previous scene: ${prevScene.idea}`);
+  contextLines.push(`THIS SCENE: ${scene.idea}`);
+  if (nextScene) contextLines.push(`Next scene: ${nextScene.idea}`);
+  sections.push(contextLines.join('\n'));
+
+  // 10. CLIPS
+  const clipLines = ['CLIPS'];
+  sceneClips.forEach((clip, pos) => {
+    const words = targetWords(clip.actualSeconds);
+    const isHook = Boolean(openingHookClipIndices?.has(clip.index));
+    const suggested = getSuggestedShot(pos, scene.number, clip.actualSeconds, {
+      isOpeningHook: isHook,
+    });
+
+    const cueImages: string[] = [];
+    for (let cueNum = clip.firstCue; cueNum <= clip.lastCue; cueNum++) {
+      const rawImg = treatment.images[cueNum];
+      if (rawImg) {
+        const expanded = expandIdsInImage(rawImg, treatment.characters, treatment.locations);
+        if (cueImages[cueImages.length - 1] !== expanded) {
+          cueImages.push(expanded);
+        }
+      }
+    }
+
+    const lineCount = clip.lastCue - clip.firstCue + 1;
+    let showDirective: string;
+    if (cueImages.length === 0) {
+      showDirective = 'show: concrete moving visual matching the narration';
+    } else if (cueImages.length === 1) {
+      showDirective = `show: ${cueImages[0]}`;
+    } else {
+      const numberedBeats = cueImages.map((img, i) => `${i + 1}) ${img}`).join(' -> ');
+      showDirective = `unified shot beats (fuse into ONE continuous take in one setting, no cuts): ${numberedBeats}`;
+    }
+
+    const hookTag = isHook ? ' | [OPENING HOOK]' : '';
+    const partSuffix =
+      clip.partTotal > 1 ? ` | (part ${clip.partIndex} of ${clip.partTotal} of these lines)` : '';
+    const narrationLabel =
+      lineCount > 1
+        ? `narration (${lineCount} lines, one evolving take)`
+        : 'narration';
+
+    clipLines.push(
+      `clip ${clip.index} | ${clip.actualSeconds.toFixed(1)} s | about ${words} words${hookTag} | ${showDirective} | suggested framing: ${suggested}${partSuffix} | ${narrationLabel}: ${clip.narration}`
+    );
+  });
+  sections.push(clipLines.join('\n'));
+
+  // 11. Rewrite section
+  if (rewriteProblems && rewriteProblems.size > 0) {
+    const rewriteLines = ['REWRITE ONLY THESE CLIPS, fixing the problems listed, and return only them:'];
+    for (const [clipIdx, problems] of rewriteProblems.entries()) {
+      rewriteLines.push(`clip ${clipIdx}: ${problems.join('; ')}`);
+    }
+    sections.push(rewriteLines.join('\n'));
+  }
+
+  return sections.join('\n\n');
+}
+
+export function groupClipsByScene(
+  clips: ClipRecord[],
+  scenes: TreatmentScene[]
+): Map<number, ClipRecord[]> {
+  const map = new Map<number, ClipRecord[]>();
+  for (const s of scenes) {
+    map.set(s.number, []);
+  }
+  for (const clip of clips) {
+    if (clip.source === 'brand') continue;
+    const scene =
+      scenes.find((s) => clip.firstCue >= s.first_cue && clip.firstCue <= s.last_cue) ||
+      scenes[scenes.length - 1];
+    if (scene) {
+      map.get(scene.number)?.push(clip);
+    }
+  }
+  return map;
+}
+
+export function getStoryCues(
+  cues: SrtCue[],
+  brandingApplied: boolean,
+  introCueEnd: number,
+  outroCueStart: number
+): SrtCue[] {
+  if (!brandingApplied) return cues;
+  return cues.filter((c) => c.number > introCueEnd && c.number < outroCueStart);
+}

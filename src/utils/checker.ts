@@ -1,0 +1,496 @@
+import type { ClipIssue, ClipRecord, MotifUsageStat } from '../types';
+
+export function targetWords(seconds: number): number {
+  const raw = Math.round(10 + 8 * seconds);
+  return Math.max(35, Math.min(130, raw));
+}
+
+export function countWords(text: string): number {
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  return trimmed.split(/\s+/).filter(Boolean).length;
+}
+
+const RE_QUOTES = /["“”]/;
+
+const RE_CUT =
+  /\b(cut to|cuts to|cutting to|montage|transitions? to|dissolves? (?:to|into)|fades? (?:to|into|out)|the scene changes|smash cut|jump cut)\b/i;
+
+const RE_ON_SCREEN_TEXT =
+  /\b(captions?|subtitles?|title card|title page|on-screen text|text reads|which reads|that reads|the words|legible|lettering|printed (?:text|words|title|details|page|letters?)|lines? of (?:text|writing|script)|(?:the|its) text\b|writing notes|writes? (?:a|the|notes)|publication page|book title|signs? reading|letters?|typeset\w*|type case|movable type|lead type|inscri\w+|diagrams?|glyphs?|hieroglyph\w*|calligraph\w*|handwrit\w*|reads? the|reading the|columns? of print)\b/i;
+
+const RE_SPEECH =
+  /\b(says|said|speaks|speaking|whispers|whispering|shouts|chants|chanting|sings|singing|narrates|mouths|recites|reciting|murmurs|murmuring|lips (?:move|moving|part)|mouth (?:moves|moving|opens))\b/gi;
+
+const SOUND_LIKE_VERBS = new Set([
+  'whispers',
+  'whispering',
+  'murmurs',
+  'murmuring',
+  'sings',
+  'singing',
+]);
+
+const RE_NON_HUMAN_SUBJECT =
+  /\b(wind|winds|breeze|air|draft|draught|gust|water|stream|river|current|rain|sea|surf|waves?|leaves|reeds|grass|trees?|pines|flame|flames|fire|embers|sand|dust|smoke|steam|silk|cloth|linen|curtains?|pages?|paper|kettle|engine|machine|bells?|chimes?|strings|wires?|glass|surface|ocean|tide|storm|it)\b/i;
+
+const RE_META =
+  /\b((?:one|two|three|four|several|a few|few|quiet|slow|\d+)(?: \w+)? beats\b|beats? of (?:continuous )?(?:motion|action)|(?:one|a single) continuous (?:shot|take)|in continuous motion|from (?:a|another) new angle|another angle|the shot (?:then )?(?:shifts|changes|cuts|moves) to|then the shot|the view (?:then )?shifts|the same (?:\w+ )?(?:room|chamber|sea|hall|scene|shot|place|courtyard|archive|angle|crypt|shop|study|street|river|desert|temple|frame|speck|figure|man|woman)|as before|from the previous|than before)\b/i;
+
+// Calibrated for Everyday Hermetics: blocks unfilmable spiritual buzzwords while allowing
+// physically grounded surreal imagery (e.g. geometric shadows, prismatic light, lattice patterns).
+const RE_ABSTRACT =
+  /\b(frequenc\w+|polarit\w+|astral|auras?|ethereal|energ(?:y|ies)|transcend\w*|vibrational|chakras?|planes? of (?:light|existence|being|mind|matter|reality|consciousness)|pure light|infinite light|metaphysical|cosmic (?:energy|energies|vibration\w*|aura|consciousness|void)|mystical (?:energy|glow|light)|spiritual (?:energy|glow|aura))\b/gi;
+
+const RE_BUZZWORDS =
+  /\b(cinematic|stunning|breathtaking|masterpiece|hyperrealistic|photorealistic|ultra[- ]detailed|award[- ]winning|4k|8k)\b/i;
+
+const RE_TAG_FORMAT =
+  /(?:^|[.\n]\s*)(subject|camera|lighting|setting|scene|action|style|mood)\s*:/i;
+
+const RE_STATIC =
+  /\b(remains? (?:utterly |perfectly |completely |entirely )?(?:still|motionless|frozen)|motionless|stillness|unmoving|frozen in place|holds? (?:perfectly |utterly )?still|stands? (?:perfectly |utterly )?still|sits? (?:perfectly |utterly )?still|pauses?|stationary|without moving)\b/gi;
+
+const RE_CAMERA_MOVES =
+  /\b(push(?:es)? (?:in|forward|closer)|pull(?:s)? (?:back|away|out)|pans?|panning|tilts?|tilting|tracks? (?:forward|backward|back|alongside|left|right|with|along)|tracking|dolly|dollies|cranes? (?:up|down)|orbits?|arcs? around|zooms?|zooming|glides? (?:forward|back|along|across|toward|towards)|drifts? (?:forward|back|left|right|sideways|laterally|closer|toward|towards))\b/gi;
+
+const RE_STYLE_WORDS =
+  /\b(anime|cel[- ]shaded|cell[- ]shaded|cel|cells?(?= highlights| shading)|watercolou?r|ink outlines?|hand[- ]drawn|hand[- ]painted|two[- ]tone|flat shadows?|line[- ]art|painterly|desaturated|film grain|engraving|cross[- ]hatch(?:ed|ing)?|sumi[- ]e|ink wash|cut[- ]paper|live[- ]action)\b/i;
+
+interface MotifRule {
+  id: string;
+  label: string;
+  searchTerm: string;
+  pattern: RegExp;
+}
+
+const RUN_MOTIF_RULES: readonly MotifRule[] = [
+  {
+    id: 'candlelight',
+    label: 'candlelight',
+    searchTerm: 'candle',
+    pattern: /\b(candles?|candlelight|candlelit|taper flames?|melting wax)\b/i,
+  },
+  {
+    id: 'lanterns',
+    label: 'lanterns',
+    searchTerm: 'lantern',
+    pattern: /\b(lanterns?|brass lamp|oil lamp)\b/i,
+  },
+  {
+    id: 'dust_motes',
+    label: 'dust motes',
+    searchTerm: 'dust',
+    pattern: /\b(dust motes?|floating dust|motes? of dust|specks? of dust)\b/i,
+  },
+  {
+    id: 'window_gazing',
+    label: 'window light / glass',
+    searchTerm: 'window',
+    pattern: /\b(rain[- ]streaked window|staring out (?:a|the) window|gazing out (?:a|the) window|windowpane|windowsill|window sill)\b/i,
+  },
+  {
+    id: 'pendulums_clocks',
+    label: 'hourglasses / pendulums',
+    searchTerm: 'pendulum',
+    pattern: /\b(hourglasses?|sandglasses?|pendulums?|pocket watch)\b/i,
+  },
+  {
+    id: 'hooded_figures',
+    label: 'hooded / cloaked figures',
+    searchTerm: 'hooded',
+    pattern: /\b(hooded figures?|cloaked figures?|robed figures?|in a (?:dark |long |indigo )?cloak)\b/i,
+  },
+  {
+    id: 'tomes_scrolls',
+    label: 'tomes / scrolls',
+    searchTerm: 'tome',
+    pattern: /\b(leather[- ]bound (?:book|tome)|ancient scroll|open tome|turning pages?)\b/i,
+  },
+  {
+    id: 'incense_smoke',
+    label: 'incense / smoke curls',
+    searchTerm: 'smoke',
+    pattern: /\b(incense|curls? of smoke|wisps? of smoke|smoke rises?)\b/i,
+  },
+];
+
+function stemCameraVerb(matchText: string): string {
+  const firstWord = matchText.toLowerCase().trim().split(/\s+/)[0] || '';
+  if (firstWord === 'panning') return 'pan';
+  if (firstWord === 'dollies') return 'dolly';
+  if (firstWord.endsWith('ing')) {
+    const stripped = firstWord.slice(0, -3);
+    if (stripped.length >= 2 && stripped[stripped.length - 1] === stripped[stripped.length - 2]) {
+      return stripped.slice(0, -1);
+    }
+    return stripped;
+  }
+  if (firstWord.endsWith('es')) {
+    const base = firstWord.slice(0, -2);
+    if (base === 'cr' || base === 'glid' || base === 'cran') return firstWord.slice(0, -1);
+    if (firstWord === 'pushes') return 'push';
+    return firstWord.slice(0, -1);
+  }
+  if (firstWord.endsWith('s')) return firstWord.slice(0, -1);
+  return firstWord;
+}
+
+export function issues(prompt: string, seconds: number): ClipIssue[] {
+  const result: ClipIssue[] = [];
+  const trimmed = (prompt || '').trim();
+
+  if (!trimmed) {
+    return [{ rule: 'missing', severity: 'error', message: 'Prompt is empty.' }];
+  }
+
+  if (RE_QUOTES.test(trimmed)) {
+    result.push({
+      rule: 'quotation_marks',
+      severity: 'error',
+      message: 'Remove quotation marks from the prompt.',
+    });
+  }
+
+  const cutMatch = trimmed.match(RE_CUT);
+  if (cutMatch) {
+    result.push({
+      rule: 'cut',
+      severity: 'error',
+      message: `Avoid cuts or transitions ("${cutMatch[0]}"); describe one continuous shot.`,
+    });
+  }
+
+  const textMatch = trimmed.match(RE_ON_SCREEN_TEXT);
+  if (textMatch) {
+    result.push({
+      rule: 'on_screen_text',
+      severity: 'error',
+      message: `Avoid readable text or inscriptions ("${textMatch[0]}").`,
+    });
+  }
+
+  const tagMatch = trimmed.match(RE_TAG_FORMAT);
+  if (tagMatch) {
+    result.push({
+      rule: 'tag_format',
+      severity: 'error',
+      message: `Write LTX 2.5 prompts as flowing prose without label headers ("${tagMatch[1]}:").`,
+    });
+  }
+
+  const buzzMatch = trimmed.match(RE_BUZZWORDS);
+  if (buzzMatch) {
+    result.push({
+      rule: 'buzzwords',
+      severity: 'error',
+      message: `Remove AI quality buzzword ("${buzzMatch[0]}"); describe concrete light and motion instead.`,
+    });
+  }
+
+  // Speech check with 5-word non-human subject lookback for sound-like verbs
+  const speechHits: string[] = [];
+  RE_SPEECH.lastIndex = 0;
+  let sm: RegExpExecArray | null;
+  while ((sm = RE_SPEECH.exec(trimmed)) !== null) {
+    const matchedWord = sm[0].toLowerCase();
+    if (SOUND_LIKE_VERBS.has(matchedWord)) {
+      const before = trimmed.slice(0, sm.index).trim();
+      const prevWords = before.split(/\s+/).filter(Boolean).slice(-5).join(' ');
+      if (RE_NON_HUMAN_SUBJECT.test(prevWords)) {
+        continue;
+      }
+    }
+    speechHits.push(sm[0]);
+  }
+  if (speechHits.length > 0) {
+    result.push({
+      rule: 'speech',
+      severity: 'error',
+      message: `People act in silence; remove speech wording ("${speechHits[0]}").`,
+    });
+  }
+
+  const metaMatch = trimmed.match(RE_META);
+  if (metaMatch) {
+    result.push({
+      rule: 'meta',
+      severity: 'error',
+      message: `Describe only what is in this shot; remove film/structure wording ("${metaMatch[0]}").`,
+    });
+  }
+
+  // Abstract check: 2+ distinct => error, 1 => warning
+  const abstractSet = new Set<string>();
+  RE_ABSTRACT.lastIndex = 0;
+  let am: RegExpExecArray | null;
+  while ((am = RE_ABSTRACT.exec(trimmed)) !== null) {
+    abstractSet.add(am[0].toLowerCase());
+  }
+  if (abstractSet.size >= 2) {
+    result.push({
+      rule: 'abstract',
+      severity: 'error',
+      message: `Too many unfilmable abstract terms (${Array.from(abstractSet).join(', ')}); use physical metaphors or concrete surreal details.`,
+    });
+  } else if (abstractSet.size === 1) {
+    result.push({
+      rule: 'abstract',
+      severity: 'warning',
+      message: `Abstract term ("${Array.from(abstractSet)[0]}"); prefer a concrete physical metaphor.`,
+    });
+  }
+
+  // Static check: 2+ matches => error, 1 => warning
+  const staticMatches: string[] = [];
+  RE_STATIC.lastIndex = 0;
+  let stm: RegExpExecArray | null;
+  while ((stm = RE_STATIC.exec(trimmed)) !== null) {
+    staticMatches.push(stm[0].toLowerCase());
+  }
+  if (staticMatches.length >= 2) {
+    result.push({
+      rule: 'static',
+      severity: 'error',
+      message: `Multiple static descriptions (${staticMatches.slice(0, 3).join(', ')}); add visible movement.`,
+    });
+  } else if (staticMatches.length === 1) {
+    result.push({
+      rule: 'static',
+      severity: 'warning',
+      message: `Static wording ("${staticMatches[0]}"); make sure clear motion is present.`,
+    });
+  }
+
+  // Camera moves check: 2+ distinct stemmed moves => error
+  const moveStems = new Set<string>();
+  const moveLabels: string[] = [];
+  RE_CAMERA_MOVES.lastIndex = 0;
+  let cm: RegExpExecArray | null;
+  while ((cm = RE_CAMERA_MOVES.exec(trimmed)) !== null) {
+    const stem = stemCameraVerb(cm[0]);
+    if (!moveStems.has(stem)) {
+      moveStems.add(stem);
+      moveLabels.push(cm[0]);
+    }
+  }
+  if (moveStems.size >= 2) {
+    result.push({
+      rule: 'camera_moves',
+      severity: 'error',
+      message: `Use at most one camera move per clip (found ${moveLabels.join(' and ')}).`,
+    });
+  }
+
+  // Length check
+  const words = countWords(trimmed);
+  const target = targetWords(seconds);
+  if (words > 1.6 * target) {
+    result.push({
+      rule: 'too_long',
+      severity: 'error',
+      message: `Too long (${words} words vs ~${target} target); trim to fit ${seconds.toFixed(1)} s.`,
+    });
+  } else if (words > 1.25 * target) {
+    result.push({
+      rule: 'long',
+      severity: 'warning',
+      message: `Slightly long (${words} words vs ~${target} target).`,
+    });
+  } else if (words < 0.5 * target) {
+    result.push({
+      rule: 'too_thin',
+      severity: 'warning',
+      message: `Very brief (${words} words vs ~${target} target).`,
+    });
+  }
+
+  return result;
+}
+
+function extractWords(text: string): string[] {
+  return text.toLowerCase().match(/[a-z']+/g) ?? [];
+}
+
+function buildShingles(text: string): Set<string> {
+  const words = extractWords(text);
+  const shingles = new Set<string>();
+  for (let i = 0; i <= words.length - 3; i++) {
+    shingles.add(`${words[i]} ${words[i + 1]} ${words[i + 2]}`);
+  }
+  return shingles;
+}
+
+function jaccard(a: Set<string>, b: Set<string>): number {
+  if (a.size === 0 || b.size === 0) return 0;
+  let intersection = 0;
+  for (const item of a) {
+    if (b.has(item)) intersection++;
+  }
+  const union = a.size + b.size - intersection;
+  return union === 0 ? 0 : intersection / union;
+}
+
+export function checkSceneClips(
+  sceneClips: ClipRecord[],
+  styleFixed: string
+): Map<number, ClipIssue[]> {
+  const result = new Map<number, ClipIssue[]>();
+  const hasFixedStyle = Boolean(styleFixed && styleFixed.trim().length > 0);
+  const storyClips = sceneClips.filter((c) => c.source !== 'brand');
+
+  const shinglesByClip = new Map<number, Set<string>>();
+  const openingByClip = new Map<number, string>();
+
+  for (const clip of sceneClips) {
+    if (clip.source === 'brand') {
+      result.set(clip.index, []);
+    }
+  }
+
+  for (let i = 0; i < storyClips.length; i++) {
+    const clip = storyClips[i];
+    const clipIssues = issues(clip.prompt, clip.actualSeconds);
+    const trimmed = clip.prompt.trim();
+
+    if (trimmed) {
+      // Fixed style words check
+      if (hasFixedStyle) {
+        const styleMatch = trimmed.match(RE_STYLE_WORDS);
+        if (styleMatch) {
+          clipIssues.push({
+            rule: 'style_words',
+            severity: 'error',
+            message: `Style is fixed; do not name style words ("${styleMatch[0]}") inside the prompt.`,
+          });
+        }
+      }
+
+      const words = extractWords(trimmed);
+      const opening = words.slice(0, 3).join(' ');
+      openingByClip.set(clip.index, opening);
+
+      // Same opening as previous consecutive clip in the scene
+      if (i > 0 && words.length >= 3) {
+        const prevClip = storyClips[i - 1];
+        const prevOpening = openingByClip.get(prevClip.index);
+        if (prevOpening && prevOpening === opening) {
+          clipIssues.push({
+            rule: 'same_opening',
+            severity: 'error',
+            message: `opens the same way as clip ${prevClip.index}; begin with something else`,
+          });
+        }
+      }
+
+      // Near duplicates (Jaccard >= 0.35 on 3-word shingles against any earlier clip in the scene)
+      const shingles = buildShingles(trimmed);
+      shinglesByClip.set(clip.index, shingles);
+      if (shingles.size > 0) {
+        for (let j = 0; j < i; j++) {
+          const earlier = storyClips[j];
+          const earlierShingles = shinglesByClip.get(earlier.index);
+          if (earlierShingles && jaccard(shingles, earlierShingles) >= 0.35) {
+            clipIssues.push({
+              rule: 'near_duplicate',
+              severity: 'error',
+              message: `too similar to clip ${earlier.index}; change the shot size, angle and subject`,
+            });
+            break;
+          }
+        }
+      }
+    }
+
+    result.set(clip.index, clipIssues);
+  }
+
+  return result;
+}
+
+export function analyzeVisualVariety(
+  clips: ClipRecord[],
+  excludeClipIndex?: number
+): MotifUsageStat[] {
+  const storyClips = clips.filter(
+    (c) =>
+      c.source !== 'brand' &&
+      c.prompt.trim().length > 0 &&
+      (excludeClipIndex === undefined || c.index !== excludeClipIndex)
+  );
+  const totalWritten = storyClips.length;
+  if (totalWritten < 4) return [];
+
+  // Allow 2 occurrences in small runs and up to 6 in very long videos before warning on excess
+  const threshold = Math.min(7, Math.max(3, Math.ceil(totalWritten * 0.25)));
+
+  const stats: MotifUsageStat[] = [];
+  for (const rule of RUN_MOTIF_RULES) {
+    const matchedIndices: number[] = [];
+    for (const clip of storyClips) {
+      if (rule.pattern.test(clip.prompt)) {
+        matchedIndices.push(clip.index);
+      }
+    }
+    if (matchedIndices.length >= 2) {
+      stats.push({
+        id: rule.id,
+        label: rule.label,
+        searchTerm: rule.searchTerm,
+        count: matchedIndices.length,
+        threshold,
+        saturated: matchedIndices.length >= threshold,
+        clipIndices: matchedIndices,
+      });
+    }
+  }
+
+  return stats.sort((a, b) => b.count - a.count);
+}
+
+export function overlayRunVarietyIssues(clips: ClipRecord[]): ClipRecord[] {
+  const stats = analyzeVisualVariety(clips);
+  const warningsByClip = new Map<number, ClipIssue[]>();
+
+  for (const stat of stats) {
+    if (!stat.saturated) continue;
+    // Keep the first (threshold - 1) uses clean; flag excess repetitions across the video
+    const excessClipIndices = stat.clipIndices.slice(stat.threshold - 1);
+    for (const clipIdx of excessClipIndices) {
+      const list = warningsByClip.get(clipIdx) ?? [];
+      list.push({
+        rule: 'motif_overuse',
+        severity: 'warning',
+        message: `"${stat.label}" appears in ${stat.count} clips across this video; regenerate for fresher visual variety.`,
+      });
+      warningsByClip.set(clipIdx, list);
+    }
+  }
+
+  return clips.map((clip) => {
+    if (clip.source === 'brand') return clip;
+    const baseIssues = clip.issues.filter((i) => i.rule !== 'motif_overuse');
+    const extra = warningsByClip.get(clip.index);
+    if (!extra || extra.length === 0) {
+      return baseIssues.length === clip.issues.length ? clip : { ...clip, issues: baseIssues };
+    }
+    return {
+      ...clip,
+      issues: [...baseIssues, ...extra],
+    };
+  });
+}
+
+export function formatFlagsSummary(clipIssues: ClipIssue[]): string {
+  if (!clipIssues || clipIssues.length === 0) return '';
+  const errors = clipIssues.filter((i) => i.severity === 'error').map((i) => i.rule);
+  const warnings = clipIssues.filter((i) => i.severity === 'warning').map((i) => i.rule);
+  const parts: string[] = [];
+  if (errors.length > 0) {
+    parts.push(`${errors.length} error: ${errors.join(',')}`);
+  }
+  if (warnings.length > 0) {
+    parts.push(`${warnings.length} warning: ${warnings.join(',')}`);
+  }
+  return parts.join('; ');
+}

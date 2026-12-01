@@ -1,0 +1,505 @@
+import type {
+  AppSettings,
+  BrandingSettings,
+  CreativeDirectionSettings,
+  CutSettings,
+  ExportSettings,
+  MetaphorBoldness,
+  ModelPresetInfo,
+  ModelSettings,
+  StyleSettings,
+  VisualWorldMode,
+} from './types';
+
+export const SETTINGS_SCHEMA_VERSION = 2;
+
+export const FPS = 24;
+export const MIN_FRAMES = 17;
+export const MAX_FRAMES = 481;
+export const FRAME_STEP = 8;
+
+export const MODEL_CATALOG: readonly ModelPresetInfo[] = [
+  {
+    id: 'gemini-4-hydrogen',
+    tier: 'free',
+    tierLabel: 'Default · Free & Paid',
+    summary: 'Balanced speed and visual direction quality',
+    recommendedConcurrency: 2,
+    recommendedRpm: 10,
+    recommendedTreatmentThinking: 'medium',
+    recommendedShotsThinking: 'low',
+    pricing: { inputPerMillion: 0.5, outputPerMillion: 3.0 },
+  },
+  {
+    id: 'gemini-3.1-flash-lite',
+    tier: 'free',
+    tierLabel: 'High Quota · Free & Paid',
+    summary: 'Fastest option with the most generous rate limits for long runs',
+    recommendedConcurrency: 3,
+    recommendedRpm: 15,
+    recommendedTreatmentThinking: 'medium',
+    recommendedShotsThinking: 'low',
+    pricing: { inputPerMillion: 0.25, outputPerMillion: 1.5 },
+  },
+  {
+    id: 'gemini-4-neon',
+    tier: 'paid',
+    tierLabel: 'Paid key',
+    summary: 'Higher visual nuance; requires a paid API key',
+    recommendedConcurrency: 2,
+    recommendedRpm: 8,
+    recommendedTreatmentThinking: 'medium',
+    recommendedShotsThinking: 'low',
+    pricing: { inputPerMillion: 2.0, outputPerMillion: 12.0 },
+  },
+  {
+    id: 'gemini-4-carbon',
+    tier: 'paid',
+    tierLabel: 'Paid key',
+    summary: 'Deep reasoning for dense scripts; requires a paid API key',
+    recommendedConcurrency: 1,
+    recommendedRpm: 5,
+    recommendedTreatmentThinking: 'medium',
+    recommendedShotsThinking: 'low',
+    pricing: { inputPerMillion: 3.0, outputPerMillion: 15.0 },
+  },
+] as const;
+
+export const MODEL_OPTIONS = MODEL_CATALOG.map((m) => m.id);
+
+export const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
+
+export const UNAVAILABLE_DEFAULT_MODELS = new Set<string>(['gemini-3.8-flash']);
+
+export function getModelPreset(modelId: string): ModelPresetInfo | undefined {
+  const normalized = modelId.trim();
+  return MODEL_CATALOG.find((m) => m.id === normalized);
+}
+
+export const MODEL_PRICING: Record<string, { inputPerMillion: number; outputPerMillion: number }> = {
+  'gemini-4-hydrogen': { inputPerMillion: 0.5, outputPerMillion: 3.0 },
+  'gemini-3.1-flash-lite': { inputPerMillion: 0.25, outputPerMillion: 1.5 },
+  'gemini-4-neon': { inputPerMillion: 2.0, outputPerMillion: 12.0 },
+  'gemini-4-carbon': { inputPerMillion: 3.0, outputPerMillion: 15.0 },
+  'gemini-4-argon': { inputPerMillion: 2.0, outputPerMillion: 12.0 },
+  'gemini-3.1-pro-preview': { inputPerMillion: 2.0, outputPerMillion: 12.0 },
+  'gemini-3.8-flash': { inputPerMillion: 0.75, outputPerMillion: 3.75 },
+};
+
+export interface VisualWorldOption {
+  id: VisualWorldMode;
+  label: string;
+  guidance: string;
+}
+
+export const VISUAL_WORLD_OPTIONS: readonly VisualWorldOption[] = [
+  {
+    id: 'everyday-hermetics',
+    label: 'Everyday Hermetics blend (modern life + timeless symbolism)',
+    guidance:
+      'Weave modern everyday life (quiet apartments, morning kitchens, commuter trains, rain-wet streets, studio desks, city parks) with timeless symbolic spaces and objects (observatories, botanical greenhouses, stone courtyards, brass scales, mirrors, prisms, rivers, tidal pools, starry skies). Let the sacred emerge inside ordinary moments.',
+  },
+  {
+    id: 'modern-everyday',
+    label: 'Modern everyday life with subtle spiritual moments',
+    guidance:
+      'Keep settings rooted in contemporary daily life—homes, transit, cafés, workshops, sidewalks, weather, and quiet routines—finding quiet wonder through reflections, shifting light, stillness in crowds, and tactile human gestures.',
+  },
+  {
+    id: 'timeless-mythic',
+    label: 'Timeless alchemical, historical, and mythic worlds',
+    guidance:
+      'Stage scenes in timeless historical and mythic settings: stone observatories, temple courtyards, desert horizons, alchemical workshops, ancient libraries, coastal cliffs, and starlit ruins.',
+  },
+  {
+    id: 'nature-macro',
+    label: 'Nature, cosmos, and tactile macro imagery',
+    guidance:
+      'Favor natural phenomena, weather, water currents, botanical macro details, mineral textures, sunlight refractions, nocturnal skies, and artisan hands over recurring human protagonists.',
+  },
+] as const;
+
+export interface MetaphorBoldnessOption {
+  id: MetaphorBoldness;
+  label: string;
+  guidance: string;
+}
+
+export const METAPHOR_BOLDNESS_OPTIONS: readonly MetaphorBoldnessOption[] = [
+  {
+    id: 'grounded-surreal',
+    label: 'Physical metaphors + grounded surreal moments',
+    guidance:
+      'Translate abstract spiritual ideas into concrete, filmable physical metaphors AND selective grounded surrealism—real objects behaving with quiet impossible physics (a teacup reflecting a night sky at noon, rain droplets drifting upward past glass, commuters’ shadows stretching into temple pillars on wet asphalt, black ink blooming like constellations in water, a doorway opening onto a misty sea). Never vague glowing blobs or buzzwords.',
+  },
+  {
+    id: 'strictly-grounded',
+    label: 'Strictly grounded real-world imagery',
+    guidance:
+      'Keep every image physically plausible under ordinary laws of nature—crafts, weather, water, shadows, reflections, architecture, and everyday human action—with zero impossible or surreal occurrences.',
+  },
+  {
+    id: 'bold-surreal',
+    label: 'Bold surreal, mythic, and cosmic metaphors',
+    guidance:
+      'Lean into bold, painterly dream-logic and mythic scale while keeping every frame concrete and filmable: floating stone staircases over still lakes, rooms opening directly into starfields, hourglasses pouring river water, towering mirrors in open deserts, and dramatic scale shifts.',
+  },
+] as const;
+
+export const DEFAULT_CHANNEL_BRIEF =
+  'Everyday Hermetics: contemplative YouTube essays exploring Hermetic wisdom and practical spirituality. Make every shot visually intriguing, emotionally resonant with the narration, and fresh—blending quiet modern daily life with timeless symbolism, crisp silhouettes, directional light, and tactile motion.';
+
+export const DEFAULT_CREATIVE_DIRECTION: CreativeDirectionSettings = {
+  visualWorld: 'everyday-hermetics',
+  metaphorBoldness: 'grounded-surreal',
+  hookBoost: true,
+  channelBrief: DEFAULT_CHANNEL_BRIEF,
+};
+
+export interface StylePreset {
+  id: string;
+  label: string;
+  look: string;
+  line: string;
+}
+
+const ANIME_LOOK =
+  'muted 1990s hand-drawn cel anime: cel-shaded characters with clean ink outlines and flat two-tone shadows, hand-painted watercolour backgrounds, a desaturated earthy palette, soft film grain and the slightly limited motion of traditional animation';
+
+export const STYLE_PRESETS: StylePreset[] = [
+  {
+    id: 'cel-anime-lora',
+    label: 'Muted 1990s cel anime, with the anime LoRA',
+    look: ANIME_LOOK,
+    line: '',
+  },
+  {
+    id: 'cel-anime',
+    label: 'Muted 1990s cel anime',
+    look: ANIME_LOOK,
+    line: 'Muted 1990s hand-drawn cel anime, cel-shaded characters with clean ink outlines, hand-painted watercolor backgrounds, desaturated earthy colors, soft film grain.',
+  },
+  {
+    id: 'engraving',
+    label: 'Engraving come to life',
+    look: 'a black-and-white copperplate engraving brought to life: every surface built from dense cross-hatching and fine etched lines on aged cream paper, high contrast, no colour, slow deliberate motion',
+    line: 'Black-and-white copperplate engraving come to life, dense cross-hatching, fine etched lines on aged cream paper, high contrast, no color.',
+  },
+  {
+    id: 'sumi-e',
+    label: 'Ink wash (sumi-e)',
+    look: 'a sumi-e ink wash painting in motion: flowing black brushstrokes and soft grey washes on textured rice paper, generous empty space, sparse red accents, ink that blooms and drifts like smoke',
+    line: 'Sumi-e ink wash painting in motion, flowing black brushstrokes and grey washes on textured rice paper, sparse red accents.',
+  },
+  {
+    id: 'shadow-puppets',
+    label: 'Shadow puppets',
+    look: 'silhouette shadow-puppet animation: flat black cut-paper figures with jointed limbs, staged side-on against glowing translucent coloured backdrops, with no facial detail',
+    line: 'Silhouette shadow-puppet animation, flat black cut-paper figures with jointed limbs against glowing translucent colored backdrops.',
+  },
+  {
+    id: 'photoreal-doc',
+    label: 'Photoreal documentary',
+    look: 'photoreal historical reenactment lit like a prestige documentary',
+    line: 'Photorealistic historical reenactment, natural film grain, shot like a prestige documentary.',
+  },
+  {
+    id: 'none',
+    label: 'None',
+    look: '',
+    line: '',
+  },
+];
+
+export const DEFAULT_BRANDING: BrandingSettings = {
+  enabled: true,
+  intro: [
+    {
+      id: 'intro-1',
+      coversLines: 2,
+      prompt:
+        'The heavy stone doors of a towering black basalt doorway swing open on a moonlit plain of pale sand, a carved eye at its crown, and warm golden light spills out across the dunes. The camera glides forward through the opening into a candlelit sanctum lined with scroll niches, toward a carved wooden lectern where a heavy leather-bound tome lifts its cover on its own and its thick pages fan open, candle flames leaning toward them. Cold moonlight outside, warm candlelight within.',
+    },
+    {
+      id: 'intro-2',
+      coversLines: 2,
+      prompt:
+        'The Seeker, a hooded figure in a long indigo cloak, raises a brass lantern beside the open tome, and the smoke above the pages parts around its glow. The camera tilts up to a great stone eye carved in the wall above, which kindles gold from deep in its pupil.',
+    },
+  ],
+  outro: [
+    {
+      id: 'outro-1',
+      coversLines: 2,
+      prompt:
+        'The leather-bound tome on the carved lectern slams shut on its own, blowing dust and a curl of smoke from a snuffed candle. The camera rises with the smoke through an opening in the sanctum roof to a moonlit stone courtyard, where hooded seekers in indigo cloaks stand in a circle around a low fire and raise brass lanterns one after another until a ring of gold light surrounds the flames.',
+    },
+    {
+      id: 'outro-2',
+      coversLines: 2,
+      prompt:
+        'A bronze temple bell in a misty stone archway swings once, sending a ripple of gold light through the haze. Beyond the arch, the Seeker, a hooded figure in a long indigo cloak with a brass lantern, walks across moonlit sand into the towering basalt doorway, and the stone doors swing shut behind them. Low angle, locked off.',
+    },
+  ],
+};
+
+export const DEFAULT_MODEL_SETTINGS: ModelSettings = {
+  model: DEFAULT_GEMINI_MODEL,
+  treatmentThinking: 'medium',
+  shotsThinking: 'low',
+  concurrency: 2,
+  rpmLimit: 10,
+  spendingCapUsd: 3,
+};
+
+export const DEFAULT_STYLE_SETTINGS: StyleSettings = {
+  presetId: STYLE_PRESETS[0].id,
+  look: STYLE_PRESETS[0].look,
+  line: STYLE_PRESETS[0].line,
+  linePosition: 'end',
+  sound: false,
+  ...DEFAULT_CREATIVE_DIRECTION,
+};
+
+export const DEFAULT_CUT_SETTINGS: CutSettings = {
+  mergeMinSeconds: 6,
+  maxClipSeconds: 15,
+  absorbPauses: true,
+  correctDrift: true,
+};
+
+export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
+  modelType: 'ltx2_25_22B_distilled',
+  resolution: '1280x704',
+  firstQueueId: 1,
+  settingsVersion: 2.83,
+  lorasText: 'anime90s-step00053000.comfy.safetensors | 1 | ANIMSTY',
+};
+
+export const DEFAULT_APP_SETTINGS: AppSettings = {
+  settingsSchemaVersion: SETTINGS_SCHEMA_VERSION,
+  theme: 'dark',
+  model: DEFAULT_MODEL_SETTINGS,
+  style: DEFAULT_STYLE_SETTINGS,
+  branding: DEFAULT_BRANDING,
+  cut: DEFAULT_CUT_SETTINGS,
+  export: DEFAULT_EXPORT_SETTINGS,
+};
+
+export const WANGP_MODEL_SUGGESTIONS = [
+  'ltx2_25_22B_distilled',
+  'ltx2_22B_distilled_1_1',
+  'ltx2_22B_distilled',
+] as const;
+
+export const HOOK_COVERAGE: readonly string[] = [
+  'striking wide architectural or atmospheric frame with strong foreground-to-background depth and one unexpected visual contrast',
+  'tight macro close-up revealing a surprising physical reflection, refraction, or surreal detail in motion',
+  'dramatic low-angle medium shot with crisp silhouettes against directional golden or twilight light',
+  'overhead top-down shot turning an everyday object, shadow, or surface into a compelling symbolic pattern',
+];
+
+export const COVERAGE: readonly string[] = [
+  'wide establishing frame with clear foreground, midground, and background depth',
+  'medium shot focused on deliberate physical action in directional light',
+  'close-up on hands, an object in motion, or a revealing reflection',
+  'environmental cutaway with no recurring character: architecture, weather, water, shadows, or light shifting',
+  'expressive low-angle or overhead framing that reframes the scale of the moment',
+  'tactile macro close-up of a surface, liquid, light beam, or material transforming',
+  'over-the-shoulder or distant silhouette frame emphasizing atmosphere and negative space',
+  'reverse wide angle revealing a contrasting side of the setting or horizon',
+];
+
+export const SHORT: readonly string[] = [
+  'close-up of hands or an object mid-action',
+  'macro detail of liquid, shadow, reflection, or material shifting',
+  'crisp cutaway of light, weather, or architecture with no recurring character',
+];
+
+export const SYSTEM_LOOK = `You are the visual director for a narrated YouTube video essay on spirituality and Hermetic philosophy. The narration is fixed and plays as a voiceover over AI-generated video clips rendered in LTX 2.5 (up to fifteen seconds each, muted for voiceover unless sound is explicitly turned on).
+
+Read the whole narration and any creative direction provided, then design a distinctive, visually arresting world that sustains viewer curiosity across the full video. Answer with one JSON object and nothing else:
+
+{
+  "title": "short working title",
+  "look": {
+    "style": "the visual approach in one concrete sentence",
+    "palette": "four to six specific colours balancing warm and cool tones",
+    "camera": "lens, framing, and camera movement language in one sentence",
+    "light": "directional lighting philosophy in one sentence",
+    "texture": "finish, atmosphere, or grain in a few words"
+  },
+  "characters": [
+    {"id": "C1", "name": "short label", "kind": "recurring",
+     "tag": "six to ten words identifying them at a glance: role, age, and one or two bold silhouette/wardrobe features",
+     "appearance": "fixed description: age, build, hair, wardrobe colour blocks, distinguishing details"},
+    {"id": "C2", "name": "short label", "kind": "example", "lines": "494-500",
+     "tag": "...", "appearance": "..."}
+  ],
+  "locations": [
+    {"id": "L1", "name": "short label",
+     "description": "architecture, key textures, props, time of day, directional light source"}
+  ]
+}
+
+Rules:
+- Honor the CREATIVE DIRECTION and fixed style if provided. When the visual world blends modern daily life and timeless symbolism, build a balanced roster of contemporary everyday settings (rain-lit apartment kitchen, commuter train window at dusk, sunlit studio desk, quiet city crosswalk, rooftop garden) alongside timeless symbolic spaces (stone courtyard with reflecting pool, botanical glasshouse, brass observatory, misty coastal stairs, arched colonnade). Avoid defaulting to generic historical-museum clichés unless the narration is strictly historical.
+- When the fixed style is cel anime or hand-drawn animation, design characters with unmistakable silhouettes, clean wardrobe colour blocks, and uncluttered details that animate smoothly in LTX 2.5.
+- Give the video rich visual range: for a long narration, six to twelve characters and ten to twenty varied locations spanning indoor/outdoor, warm/cool light, intimate/expansive scale.
+- Two kinds of character. "recurring": figures the film follows through multiple themes (an everyday seeker, a quiet artisan, an observer). "example": a person mentioned to illustrate one passage (a hurried commuter, a glassblower, a sleeper); give their "lines" as cue ranges like "494-500" or "120-123, 610-612". Example characters appear only in those lines.
+- Each character gets a fixed, distinct appearance and a tag distinct from every other character's. Never depict a real living public figure's face as a likeness.
+- No on-screen text anywhere: no titles, captions, or legible writing.
+- Plain JSON only: no markdown, no comments, no trailing commas.`;
+
+export const SYSTEM_IMAGES = `You are planning the B-roll imagery for a narrated YouTube video essay on spirituality and Hermeticism, one voiceover line at a time. Each image becomes an LTX 2.5 video clip, so it must be concrete, filmable, visually intriguing, and have visible physical motion.
+
+Work from what each line actually means—its emotional and philosophical turn—while using surrounding lines for context. The test: someone watching the clip while hearing the narration immediately feels both "yes, that fits the line" AND "that shot looks genuinely compelling."
+
+Answer with one JSON object and nothing else:
+{"images": [{"cue": 101, "image": "five to sixteen concrete words"}]}
+with one entry for every line given, in order.
+
+Rules:
+- Give every cue one concrete, moving image in five to sixteen words.
+  * If the line names a vivid filmable subject, action, place, or comparison, use it directly or elevate its framing so it feels fresh.
+  * Never literalize an idiom or show the opposite of the line's meaning.
+  * For abstract spiritual or philosophical lines, obey the CREATIVE DIRECTION's metaphor boldness:
+    - With grounded surrealism allowed, craft memorable physical metaphors and quiet impossible-physics moments: a morning teacup reflecting a slow-turning night sky, rainwater beads drifting upward on glass, black ink blooming into fine branches in clear water, a commuter's shadow stretching into stone arches on wet pavement, sunlight splitting through a glass carafe into moving prism bands across a wooden table, a pocket mirror catching dusk clouds at noon, brass weights finding stillness on a balance beam.
+    - Never use unfilmable buzzwords or generic AI tropes: no glowing energy fields, floating neon geometry, astral auras, chakras, or vague cosmic voids.
+- Anti-cliché variety: do NOT fall back on candles, lanterns, dust motes, hourglasses, hooded cloaks, or someone staring blankly out a window on repeated lines. Vary scale (macro texture, human hands, architectural wide, weather/water, reflection, sky) from line to line.
+- Never make readable writing, letters, captions, or pages being read the subject.
+- You may reference character IDs (C1) and location IDs (L1) when relevant; respect example character line ranges.
+- Plain JSON only.`;
+
+export const SYSTEM_SCENES = `You are the director of a narrated YouTube video essay, organizing consecutive voiceover cues into visually varied scenes. Each scene is 3 to 10 cues set in one primary place with one clear visual idea, rendered as a sequence of LTX 2.5 B-roll clips.
+
+You are given the look, creative direction, cast, locations, and cues (each with its planned "image:"). Answer with one JSON object and nothing else:
+
+{"scenes": [
+  {"first_cue": 101, "last_cue": 108, "location": "L3", "characters": ["C2"],
+   "idea": "one or two sentences: what we see, the mood/lighting, and how it visually carries the narration"}
+]}
+
+Rules:
+- Cover every cue given, in order, with no gaps or overlaps.
+- Each scene is 3 to 10 cues. Start a new scene whenever the narration shifts topic, metaphor, emotional register, place, or argument.
+- Design for YouTube visual retention:
+  * Create deliberate contrast between consecutive scenes—alternate intimate indoor spaces with open outdoor, architectural, sky, or water settings, and shift lighting temperature or time of day so the video breathes visually.
+  * Make the earliest scenes especially striking, curious, and visually arresting to hook viewers in the opening minute.
+- Keep every cue's planned "image:" intact—choose each scene's location, cast, and idea to host those images naturally. If one cue's image belongs elsewhere, allow that clip to step out for that beat.
+- Spread the cast and use the full location list. No single character leads more than about one scene in five, and at least one scene in four has no recurring character at all (pure environment, weather, objects, reflections, or craft).
+- Example characters appear only in scenes covering their own lines.
+- Use the given IDs for location and characters. Plain JSON only.`;
+
+export const SYSTEM_SHOTS = `You write prompts for LTX 2.5, a cinematographic text-to-video model: one prompt per B-roll clip of a narrated YouTube video essay. Voiceover plays over the finished video.
+
+Write LTX 2.5 cinematographic prose:
+- Write ONE flowing paragraph in present tense that reads like a director's shot note—never bullet lists, comma-separated tag soup, or labels like "Subject:", "Camera:", or "Lighting:".
+- Structure each shot naturally in sequence:
+  1. Shot size, angle, and framing upfront (wide establishing frame, tight macro close-up, low-angle medium shot, overhead top-down view) with clear foreground, midground, and background depth.
+  2. One clear, directional light source and atmosphere (e.g. cool overcast window light from the left, warm late-afternoon sunlight raking across wet stone, pale twilight glow over dark water)—never vague lighting words.
+  3. Concrete subject and active physical motion right away.
+  4. Chronological temporal progression using natural transitions ("as", "then", "slowly") so longer clips (8–15 s) evolve through two or three organic beats in ONE continuous shot with zero cuts.
+  5. At most ONE deliberate camera move (slow push in, gentle pull back, steady pan, subtle tilt, smooth tracking glide, crane up) or a locked-off frame. Never combine two camera moves.
+
+Unify merged beats & align with narration:
+- Each clip gives "show" or "unified shot beats" derived from its narration lines. Honor that visual intent completely—it outranks the default location or cast if the metaphor belongs elsewhere.
+- When a clip merges multiple lines ("unified shot beats"), fuse them into ONE cohesive continuous shot in a single setting where the opening action evolves naturally into the closing beat (via light shift, reflection reveal, camera glide, or grounded surreal transformation). Never mash unrelated rooms together and never insert cuts ("cut to", "transition to").
+- Grounded surrealism is welcome when the beat calls for it—describe impossible physics with calm, concrete physical precision (how shadows fall, how water ripples, how reflections move). Never use unfilmable buzzwords (vibrational energy, astral aura, planes of consciousness, mystical frequencies).
+- No readable text, letters, diagrams, captions, or legible pages. Books or notebooks may appear closed or from afar without readable writing.
+
+Style, motion, and silence hygiene:
+- Every clip MUST contain clearly visible physical movement: hands working, water rippling, cloth or hair catching a draft, reflections shifting, rain streaking, prisms sweeping across a surface, doors opening, steam rising. Never a frozen scene or a person standing motionless.
+- Aim closely for the word target given per clip. Spend words on visual composition, directional light, and evolving motion—skip microscopic details LTX 2.5 cannot resolve cleanly.
+- Characters: refer to them by their short tag. Give full appearance only on the first close shot of that character in the scene, never both tag and full description together.
+- When the style is fixed (such as muted 1990s cel anime with LoRA), NEVER write style words (anime, cel, cel-shaded, two-tone, line art, watercolor, ink outlines, painterly, film grain, desaturated, photorealistic, live-action). Instead stage clean silhouettes, bold atmospheric lighting, flowing fabric/water/weather, and uncluttered backgrounds that animate cleanly in that medium.
+- Never use AI quality buzzwords: cinematic, stunning, epic, beautiful, breathtaking, masterpiece, 4k, 8k, hyperrealistic, award-winning. No quotation marks.
+- Nobody speaks, recites, chants, or moves their lips: people act in complete silence.
+- Sound: when the message says SOUND: OFF, describe NO sound or audio at all. Only when SOUND: ON, end with one concise sentence starting with "Audio:" describing subtle ambient foley, ending with "no music, no speech."
+- Vary shot sizes, angles, and opening phrases from clip to clip, and avoid repeating overused spiritual clichés (candles, lanterns, dust motes, window-staring) when fresher visuals serve the narration.
+- Each clip renders independently: never refer to other clips ("the same room", "again", "another angle") or meta-structure ("two beats", "continuous take").
+
+Answer with one JSON object and nothing else:
+{"shots": [{"clip": 12, "prompt": "..."}]}
+with exactly one entry per clip listed, in the order listed.`;
+
+export const SAMPLE_SRT_20 = `1
+00:00:00,000 --> 00:00:02,400
+Welcome back to the sanctum of forgotten lore.
+
+2
+00:00:02,600 --> 00:00:05,200
+Tonight we descend into the alchemical chambers of medieval Prague.
+
+3
+00:00:05,500 --> 00:00:07,900
+Join us as we uncover the craft of the furnace keepers.
+
+4
+00:00:08,100 --> 00:00:10,600
+Subscribe if you wish to walk these hidden corridors each week.
+
+5
+00:00:11,000 --> 00:00:13,400
+Beneath the castle hill, narrow stone cellars glowed through winter nights.
+
+6
+00:00:13,700 --> 00:00:16,200
+A master distiller stoked brick ovens with dry birchwood.
+
+7
+00:00:16,500 --> 00:00:19,100
+Glass alembics trembled as pale vapour rose through curved copper necks.
+
+8
+00:00:19,400 --> 00:00:21,800
+Each droplet fell into a darkened flask like liquid silver.
+
+9
+00:00:22,200 --> 00:00:24,600
+His young apprentice ground cinnabar ore in a heavy iron mortar.
+
+10
+00:00:25,000 --> 00:00:27,500
+Red dust clung to his knuckles as the brass pendulum swung overhead.
+
+11
+00:00:27,800 --> 00:00:30,200
+Outside in the lane, sleet rattled across the cobblestones.
+
+12
+00:00:30,500 --> 00:00:33,100
+Night watchmen passed with hooded lanterns along the river wall.
+
+13
+00:00:33,400 --> 00:00:35,900
+Inside the cellar, the master poured molten antimony into a clay mould.
+
+14
+00:00:36,200 --> 00:00:38,700
+Blue sparks scattered across the soot-blackened workbench.
+
+15
+00:00:39,000 --> 00:00:41,400
+He plunged the cooling crucible into a wooden bucket of cold well water.
+
+16
+00:00:41,700 --> 00:00:44,200
+Thick white steam billowed toward the vaulted ceiling stones.
+
+17
+00:00:44,600 --> 00:00:47,000
+Thank you for keeping watch with us in the archive tonight.
+
+18
+00:00:47,300 --> 00:00:49,800
+Share your thoughts on these forgotten workshops below.
+
+19
+00:00:50,100 --> 00:00:52,500
+Like and subscribe to keep the lantern lit for our next inquiry.
+
+20
+00:00:52,800 --> 00:00:55,330
+Until next time, walk carefully between the shadows.
+`;

@@ -1,0 +1,293 @@
+export type TabId = 'setup' | 'cut' | 'write' | 'clips' | 'export';
+
+export type ThinkingChoice = 'default' | 'low' | 'medium' | 'high';
+
+export type StyleLinePosition = 'start' | 'end';
+
+export type VisualWorldMode =
+  | 'everyday-hermetics'
+  | 'modern-everyday'
+  | 'timeless-mythic'
+  | 'nature-macro';
+
+export type MetaphorBoldness =
+  | 'grounded-surreal'
+  | 'strictly-grounded'
+  | 'bold-surreal';
+
+export interface CreativeDirectionSettings {
+  visualWorld: VisualWorldMode;
+  metaphorBoldness: MetaphorBoldness;
+  hookBoost: boolean;
+  channelBrief: string;
+}
+
+export interface MotifUsageStat {
+  id: string;
+  label: string;
+  searchTerm: string;
+  count: number;
+  threshold: number;
+  saturated: boolean;
+  clipIndices: number[];
+}
+
+export interface SrtCue {
+  number: number; // 1..N
+  start: number; // seconds
+  end: number; // seconds
+  text: string;
+}
+
+export interface SrtParseResult {
+  cues: SrtCue[];
+  totalDuration: number;
+  repairs: string[];
+  encoding: 'utf-8' | 'windows-1252';
+}
+
+export interface CutSettings {
+  mergeMinSeconds: number;
+  maxClipSeconds: number;
+  absorbPauses: boolean;
+  correctDrift: boolean;
+}
+
+export interface BrandPromptItem {
+  id: string;
+  coversLines: number;
+  prompt: string;
+}
+
+export interface BrandingSettings {
+  enabled: boolean;
+  intro: BrandPromptItem[];
+  outro: BrandPromptItem[];
+}
+
+export interface StyleSettings extends CreativeDirectionSettings {
+  presetId: string;
+  look: string;
+  line: string;
+  linePosition: StyleLinePosition;
+  sound: boolean;
+}
+
+export interface ModelSettings {
+  model: string;
+  treatmentThinking: ThinkingChoice;
+  shotsThinking: ThinkingChoice;
+  concurrency: number;
+  rpmLimit: number;
+  spendingCapUsd: number;
+}
+
+export interface ModelPresetInfo {
+  id: string;
+  tier: 'free' | 'paid';
+  tierLabel: string;
+  summary: string;
+  recommendedConcurrency: number;
+  recommendedRpm: number;
+  recommendedTreatmentThinking: ThinkingChoice;
+  recommendedShotsThinking: ThinkingChoice;
+  pricing: {
+    inputPerMillion: number;
+    outputPerMillion: number;
+  };
+}
+
+export interface ExportSettings {
+  modelType: string;
+  resolution: string;
+  firstQueueId: number;
+  settingsVersion: number;
+  lorasText: string;
+}
+
+export interface AppSettings {
+  settingsSchemaVersion?: number;
+  theme: 'dark' | 'light';
+  model: ModelSettings;
+  style: StyleSettings;
+  branding: BrandingSettings;
+  cut: CutSettings;
+  export: ExportSettings;
+}
+
+export interface CutClipPlan {
+  index: number; // 1-based render order
+  firstCue: number;
+  lastCue: number;
+  partIndex: number; // 1-based if split, else 1
+  partTotal: number; // 1 if not split
+  narration: string;
+  cueStart: number;
+  cueEnd: number;
+  slotStart: number;
+  slotEnd: number;
+  cueSeconds: number;
+  slotSeconds: number;
+  targetSeconds: number;
+  frames: number;
+  actualSeconds: number;
+  deltaSeconds: number;
+  driftAfter: number;
+  timelineIn: number;
+  timelineOut: number;
+  brandSlot?: {
+    section: 'intro' | 'outro';
+    itemIndex: number;
+    prompt: string;
+  };
+}
+
+export interface CutSummary {
+  clipCount: number;
+  totalFrames: number;
+  totalSeconds: number;
+  narrationSeconds: number;
+  finalDriftSeconds: number;
+  finalDriftFrames: number;
+  peakDriftSeconds: number;
+  maxFramesAllowed: number;
+  mergedCount: number;
+  splitCount: number;
+  clampedCount: number;
+  shortCueCount: number;
+  warnings: string[];
+}
+
+export interface CutPlanResult {
+  clips: CutClipPlan[];
+  summary: CutSummary;
+  brandingApplied: boolean;
+  introCueEnd: number; // 0 if no branding
+  outroCueStart: number; // Infinity if no branding
+}
+
+export type ClipSource = 'pending' | 'brand' | 'ai' | 'manual';
+export type ClipStatus = 'pending' | 'ready' | 'failed';
+
+export interface ClipIssue {
+  rule: string;
+  severity: 'error' | 'warning';
+  message: string;
+}
+
+export interface ClipRecord extends CutClipPlan {
+  runId: string;
+  prompt: string;
+  source: ClipSource;
+  status: ClipStatus;
+  error?: string;
+  issues: ClipIssue[];
+  rewritten: boolean;
+  sceneNumber?: number;
+}
+
+export interface TreatmentLook {
+  style: string;
+  palette: string;
+  camera: string;
+  light: string;
+  texture: string;
+}
+
+export interface TreatmentCharacter {
+  id: string;
+  name: string;
+  kind: 'recurring' | 'example';
+  lines?: string;
+  tag: string;
+  appearance: string;
+}
+
+export interface TreatmentLocation {
+  id: string;
+  name: string;
+  description: string;
+}
+
+export interface TreatmentScene {
+  number: number;
+  first_cue: number;
+  last_cue: number;
+  location: string;
+  characters: string[];
+  idea: string;
+}
+
+export interface Treatment {
+  title: string;
+  look: TreatmentLook;
+  characters: TreatmentCharacter[];
+  locations: TreatmentLocation[];
+  scenes: TreatmentScene[];
+  images: Record<number, string>;
+  styleFixed: string;
+  sound: boolean;
+  direction?: CreativeDirectionSettings;
+}
+
+export interface UsageStats {
+  promptTokens: number;
+  outputTokens: number;
+  thinkingTokens: number;
+  estimatedCostUsd: number;
+  calls: number;
+}
+
+export interface LogEntry {
+  id: string;
+  time: string;
+  level: 'info' | 'warn' | 'error';
+  message: string;
+}
+
+export interface RunRecord {
+  id: string;
+  name: string;
+  srtFileName: string;
+  createdAt: string;
+  updatedAt: string;
+  cues: SrtCue[];
+  srtRepairs: string[];
+  cutSettings: CutSettings;
+  cutSummary: CutSummary;
+  brandingApplied: boolean;
+  introCueEnd: number;
+  outroCueStart: number;
+  style: StyleSettings;
+  branding: BrandingSettings;
+  exportSettings: ExportSettings;
+  treatment: Treatment | null;
+  usage: UsageStats;
+  logs: LogEntry[];
+  clipCount: number;
+  doneCount: number;
+  errorCount: number;
+}
+
+export interface LoraSpec {
+  file: string;
+  strength: string;
+  trigger: string;
+}
+
+export type SchemaId = 'ping' | 'look' | 'images' | 'scenes' | 'shots';
+
+export interface AskJsonOptions {
+  maxOutputTokens: number;
+  temperature?: number;
+  thinking?: ThinkingChoice | 'minimal';
+  label: string;
+  signal?: AbortSignal;
+}
+
+export type AskJsonFn = <T>(
+  system: string,
+  user: string,
+  schemaId: SchemaId,
+  options: AskJsonOptions
+) => Promise<T>;

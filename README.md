@@ -1,0 +1,111 @@
+# LTX Prompt Queue
+
+Turn voiceover subtitle files (`.srt`) into frame-accurate **LTX 2.5** text-to-video B-roll prompt queues for **WanGP**—complete with drift-corrected 24 fps cutting, a four-stage Gemini visual director, automated prompt quality and visual variety checks, and one-click export bundles.
+
+Built and calibrated for long-form narrated YouTube video essays (including **Everyday Hermetics**) rendering muted voiceover B-roll with **LTX 2.5** (`ltx2_25_22B_distilled`) and 1990s cel anime LoRAs.
+
+---
+
+## Features
+
+- **Frame-Accurate 24 fps Cut Planner**
+  - Parses UTF-8 and Windows-1252 `.srt` files (auto-repairing BOMs, overlaps, and minor timestamp issues).
+  - Merges short narration lines into steady clips (configurable minimum/maximum seconds), absorbs pauses, and quantizes every clip to legal LTX 2.5 frame counts (`8k + 1`, between `17` and `481` frames).
+  - Running drift correction keeps long videos tightly synchronized to your voiceover timeline.
+  - Supports fixed **Intro & Outro branding** clips excluded from AI generation and rule checks.
+
+- **Four-Stage LTX 2.5 Director Pipeline**
+  1. **Look, Cast & Locations**: Designs a cohesive palette, directional lighting philosophy, recurring/example characters, and varied locations matched to your chosen style and creative direction.
+  2. **Cue Images**: Plans a concrete, moving, visually compelling image for every subtitle line in 100-cue chunks while avoiding repetitive spiritual B-roll clichés.
+  3. **Scenes**: Groups cues into 3–10 cue scenes with deliberate indoor/outdoor and lighting contrast, automatically re-cutting unwritten clips so no clip spans two scenes.
+  4. **LTX 2.5 Shot Prompts**: Writes single-paragraph present-tense cinematographic prose with explicit shot framing, depth, one directional light source, unified multi-cue beat progression, at most one camera move, and silent voiceover discipline.
+
+- **Everyday Hermetics Creative Direction Controls**
+  - **Visual world**: Blend of modern daily life & timeless symbolism (default), modern everyday life, timeless mythic & alchemical, or nature & tactile macro.
+  - **Metaphor boldness**: Physical metaphors + grounded surreal moments (default), strictly grounded realism, or bold surreal & cosmic metaphors.
+  - **Opening hook boost**: Elevates framing, light contrast, and intrigue across the opening 30–45 seconds to strengthen YouTube retention.
+  - **Channel brief & style presets**: Pre-configured for muted 1990s cel anime with LoRA, plus engraving, sumi-e ink wash, shadow puppets, photoreal documentary, or custom looks.
+
+- **Two-Tier Quality Checker & Visual Variety Audit**
+  - **Per-clip & per-scene rules**: Flags quotation marks, mid-clip cuts, readable on-screen text, modular tag labels (`Subject:`, `Camera:`), AI buzzwords (`cinematic`, `4k`, `masterpiece`), human speech/lip movement, multiple camera moves, fixed-style leakage, static framing, length bounds, repeated openings, and near-duplicates—with an automatic single-pass rewrite on blocking errors.
+  - **Calibrated for grounded surrealism**: Blocks vague unfilmable jargon (`vibrational energy`, `astral aura`, `planes of consciousness`) while allowing concrete physical-surreal descriptions.
+  - **Run-wide visual variety audit**: Tracks overused motifs across the entire video (candles, lanterns, dust motes, window-gazing, hourglasses, hooded cloaks, tomes, incense smoke), flags excess repetitions with non-blocking warnings, provides click-to-filter motif links in the Clips view, and steers single-clip regeneration away from saturated motifs.
+
+- **Resilient Long-Run Execution & Local Storage**
+  - All settings, runs, treatments, and clips persist locally in **IndexedDB** so multi-hundred-clip scripts survive reloads.
+  - Stop and resume any time without losing finished scenes; hand-edited clips are protected from bulk overwrites.
+  - Calibrated Gemini presets (`gemini-4-hydrogen` default, `gemini-3.1-flash-lite`, `gemini-4-neon`, `gemini-4-carbon`) with shared RPM pacing, automatic 429/503 retry backoff, live model health check, and configurable USD spending cap.
+
+- **WanGP Export Bundle**
+  - Defaults to `ltx2_25_22B_distilled` with LoRA trigger prepending (e.g. `ANIMSTY`), `1280x704` landscape or `704x1280` portrait resolutions (multiples of 64), and pre-export frame/error validation.
+  - Exports `queue.json`, `manifest.json`, `manifest.csv` (UTF-8 BOM), branding-only queues, or a combined `.zip` archive.
+
+---
+
+## Workflow
+
+1. **Setup**: Load or paste an `.srt` narration file (or try the built-in 20-cue sample), tune clip merge/max lengths, choose your style preset & creative direction, configure optional intro/outro branding, and select a Gemini model.
+2. **Cut**: Inspect every planned clip's cue span, frame count (`8k + 1`), duration, and cumulative timeline drift.
+3. **Write**: Generate and optionally edit the plain-text film treatment, then run bulk scene prompt writing with live token/cost tracking and stop/resume support.
+4. **Clips**: Filter by rule violations, flagged clips, unwritten, failed, or hand-edited clips; review the inline **Visual variety** strip to spot repeated motifs; edit prompts by hand or regenerate individual clips with scene and variety context.
+5. **Export**: Verify all clips pass frame-grid and error checks, then download `queue.json`, `manifest.json`, `manifest.csv`, or the full `.zip` bundle for WanGP.
+
+---
+
+## Getting Started
+
+### Prerequisites
+
+- **Node.js 20+** (recommended: Node 22)
+- A **Gemini API key** (server-side only—never exposed to the browser)
+
+### Installation
+
+```bash
+git clone <your-repo-url>
+cd <your-repo-folder>
+npm install
+```
+
+### Environment Variables
+
+Copy `.env.example` to `.env` and set your Gemini API key:
+
+```bash
+cp .env.example .env
+```
+
+```env
+GEMINI_API_KEY="your-gemini-api-key"
+APP_URL="http://localhost:3000"
+```
+
+### Running Locally
+
+Start the full-stack development server (Express API proxy + Vite frontend on port `3000`):
+
+```bash
+npm run dev
+```
+
+Open [http://localhost:3000](http://localhost:3000) in your browser.
+
+---
+
+## Scripts
+
+| Command | Description |
+| --- | --- |
+| `npm run dev` | Starts the Express + Vite development server on port `3000` |
+| `npm run build` | Builds the production frontend bundle into `dist/` |
+| `npm run start` | Runs the production server (`node server.ts`) |
+| `npm run lint` | Type-checks the entire codebase with `tsc --noEmit` |
+| `npx tsx --test src/utils/core.test.ts` | Runs the unit test suite (frame grid, SRT parser, cut drift, checker, variety audit, treatment round-trip, pipeline stop/resume, export, and rate-limit/retry logic) |
+
+---
+
+## Tech Stack & Architecture
+
+- **Frontend**: React 19, TypeScript, Vite, Tailwind CSS v4, Lucide icons, JSZip
+- **Backend Proxy**: Express + `@google/genai` SDK (`server.ts`) enforcing server-side API key isolation, structured JSON response schemas (`look`, `images`, `scenes`, `shots`, `ping`), and clean 429/503 error classification
+- **Persistence**: Client-side IndexedDB (`settings`, `runs`, `clipSets`) with non-destructive schema migrations

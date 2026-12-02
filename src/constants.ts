@@ -335,6 +335,8 @@ export const WANGP_MODEL_SUGGESTIONS = [
   'ltx2_22B_distilled',
   'minimax_h3_fl2va',
   'minimax_h3_fl2va_pruned',
+  'minimax_h3_fl2va_pdd',
+  'minimax_h3_fl2va_pruned_pdd',
 ] as const;
 
 export const HOOK_COVERAGE: readonly string[] = [

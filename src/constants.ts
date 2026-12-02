@@ -195,6 +195,8 @@ export interface StylePreset {
   line: string;
   /** When set, choosing this preset also replaces the Export tab's LoRA list. */
   lorasText?: string;
+  /** When set, choosing this preset also switches the frame grid (and the model type to match), for LoRAs made for one model. */
+  frameGrid?: FrameGridId;
 }
 
 const ANIME_LOOK =
@@ -214,6 +216,14 @@ export const STYLE_PRESETS: StylePreset[] = [
     look: 'cinematic high-fantasy anime illustration: hand-drawn linework, painted cel shading, expressive stylised faces, layered fantasy costumes, illustrated magical creatures, atmospheric magical lighting with deep environmental depth and vivid cinematic colour, like a scene from a modern high-end fantasy anime film',
     line: '',
     lorasText: 'Fantasy_Anime.safetensors | 1.5 | f4nt4sy4n1m6',
+  },
+  {
+    id: 'pencil-sketch-h3-lora',
+    label: 'Hand-drawn pencil-sketch animation, with the H3 sketch LoRA (MiniMax H3)',
+    look: 'hand-drawn pencil-sketch animation: loose graphite linework with visible construction lines, soft cross-hatched shading, smudged tonal gradients and pale paper texture, a mostly monochrome grey palette, with the slightly boiling, redrawn-each-frame lines of traditional pencil animation',
+    line: '',
+    lorasText: 'kreaalex_style_h3_ep50.safetensors | 1 | bradhamstyle',
+    frameGrid: 'minimax_h3',
   },
   {
     id: 'cel-anime',

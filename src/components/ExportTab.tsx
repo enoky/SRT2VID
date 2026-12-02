@@ -17,6 +17,7 @@ import {
   buildManifestJson,
   buildQueueJson,
   sanitizeFileStem,
+  checkModelGridMismatch,
   validateForExport,
   type WanGPQueueEntry,
 } from '../utils/exporter';
@@ -72,6 +73,8 @@ export function ExportTab({
 
   const grid = getFrameGrid(run?.cutSettings?.frameGrid);
   const problems = useMemo(() => validateForExport(clips, grid.id), [clips, grid.id]);
+  const gridMismatch = checkModelGridMismatch(exportSettings.modelType, grid.id);
+  const blocked = problems.length > 0 || gridMismatch !== null;
   const brandedCount = useMemo(
     () => clips.filter((c) => c.brandSlot !== undefined || c.source === 'brand').length,
     [clips]
@@ -102,6 +105,13 @@ export function ExportTab({
   const generateFiles = (force: boolean) => {
     if (clips.length === 0) {
       setExportMessage({ kind: 'error', text: 'There are no clips in this run to export.' });
+      return;
+    }
+    if (!force && gridMismatch) {
+      setExportMessage({
+        kind: 'error',
+        text: `Cannot write a clean export: ${gridMismatch}`,
+      });
       return;
     }
     if (!force && problems.length > 0) {
@@ -333,9 +343,19 @@ export function ExportTab({
           </div>
           <HelpPopover
             title="Pre-Export Check"
-            text="A clean export requires every clip to have a prompt, zero error flags, and a legal frame count for the run's frame grid (LTX 2.x or MiniMax H3, picked on the Setup tab). You can still export with flags using the override button."
+            text="A clean export requires every clip to have a prompt, zero error flags, a legal frame count for the run's frame grid (LTX 2.x or MiniMax H3, picked on the Setup tab), and a model type from the same family as that grid. You can still export with flags using the override button."
           />
         </div>
+
+        {gridMismatch && (
+          <div
+            role="alert"
+            className="flex items-start gap-2.5 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-700 dark:text-red-300"
+          >
+            <AlertCircle className="h-5 w-5 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>{gridMismatch}</span>
+          </div>
+        )}
 
         {problems.length === 0 ? (
           <div className="flex items-center gap-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-800 dark:text-emerald-300">
@@ -386,7 +406,7 @@ export function ExportTab({
             type="button"
             onClick={() => generateFiles(false)}
             className={`inline-flex min-h-[48px] items-center justify-center gap-2 rounded-lg px-5 py-2.5 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
-              problems.length > 0
+              blocked
                 ? 'bg-[#9A742B]/50 dark:bg-[#C5A059]/40 text-white/90 dark:text-[#141216]/80 cursor-not-allowed'
                 : 'bg-[#9A742B] hover:bg-[#826122] dark:bg-[#C5A059] dark:hover:bg-[#D4B06A] text-white dark:text-[#141216]'
             }`}

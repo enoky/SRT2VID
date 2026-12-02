@@ -20,6 +20,7 @@ import {
   validateForExport,
   type WanGPQueueEntry,
 } from '../utils/exporter';
+import { frameGridFormula, getFrameGrid } from '../utils/frameGrid';
 import { HelpPopover } from './HelpPopover';
 
 interface ExportTabProps {
@@ -69,7 +70,8 @@ export function ExportTab({
   }>({ kind: 'idle', text: '' });
   const [zipping, setZipping] = useState(false);
 
-  const problems = useMemo(() => validateForExport(clips), [clips]);
+  const grid = getFrameGrid(run?.cutSettings?.frameGrid);
+  const problems = useMemo(() => validateForExport(clips, grid.id), [clips, grid.id]);
   const brandedCount = useMemo(
     () => clips.filter((c) => c.brandSlot !== undefined || c.source === 'brand').length,
     [clips]
@@ -326,12 +328,12 @@ export function ExportTab({
               Pre-Export Check & Build
             </h2>
             <p className="text-sm text-[#6B655E] dark:text-[#A69F93] mt-0.5">
-              Verifies every clip&apos;s frame grid rule (8k+1, 17–481), prompt presence, and error flags.
+              Verifies every clip&apos;s {grid.label} frame grid rule ({frameGridFormula(grid)}, {grid.minFrames}–{grid.maxFrames}), prompt presence, and error flags.
             </p>
           </div>
           <HelpPopover
             title="Pre-Export Check"
-            text="A clean export requires every clip to have a prompt, zero error flags, and a legal LTX 2.5 frame count. You can still export with flags using the override button."
+            text="A clean export requires every clip to have a prompt, zero error flags, and a legal frame count for the run's frame grid (LTX 2.x or MiniMax H3, picked on the Setup tab). You can still export with flags using the override button."
           />
         </div>
 

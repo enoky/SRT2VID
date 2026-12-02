@@ -4,6 +4,8 @@ import type {
   CreativeDirectionSettings,
   CutSettings,
   ExportSettings,
+  FrameGridId,
+  FrameGridSpec,
   MetaphorBoldness,
   ModelPresetInfo,
   ModelSettings,
@@ -14,9 +16,39 @@ import type {
 export const SETTINGS_SCHEMA_VERSION = 2;
 
 export const FPS = 24;
-export const MIN_FRAMES = 17;
-export const MAX_FRAMES = 481;
-export const FRAME_STEP = 8;
+
+// Frame grids follow WanGP's model definitions (frames_minimum / frames_steps / frames_offset).
+// LTX-2: models/ltx2/ltx2_handler.py -> 8k+1, 17 minimum, 481 = WanGP's default sliding window.
+// MiniMax H3: models/minimax_h3/minimax_h3_handler.py -> 17k+5, 107 minimum (4.46 s),
+// capped at 362 frames (15.08 s) = the official 4-15 s window and WanGP's default H3 window.
+export const FRAME_GRIDS: Record<FrameGridId, FrameGridSpec> = {
+  ltx2: {
+    id: 'ltx2',
+    label: 'LTX 2.x',
+    step: 8,
+    offset: 1,
+    minFrames: 17,
+    maxFrames: 481,
+    defaultModelType: 'ltx2_25_22B_distilled',
+    modelFamilyPrefix: 'ltx2',
+  },
+  minimax_h3: {
+    id: 'minimax_h3',
+    label: 'MiniMax H3',
+    step: 17,
+    offset: 5,
+    minFrames: 107,
+    maxFrames: 362,
+    defaultModelType: 'minimax_h3_fl2va',
+    modelFamilyPrefix: 'minimax_h3',
+  },
+};
+
+export const DEFAULT_FRAME_GRID: FrameGridId = 'ltx2';
+
+export const MIN_FRAMES = FRAME_GRIDS.ltx2.minFrames;
+export const MAX_FRAMES = FRAME_GRIDS.ltx2.maxFrames;
+export const FRAME_STEP = FRAME_GRIDS.ltx2.step;
 
 export const MODEL_CATALOG: readonly ModelPresetInfo[] = [
   {
@@ -272,6 +304,7 @@ export const DEFAULT_STYLE_SETTINGS: StyleSettings = {
 };
 
 export const DEFAULT_CUT_SETTINGS: CutSettings = {
+  frameGrid: DEFAULT_FRAME_GRID,
   mergeMinSeconds: 6,
   maxClipSeconds: 15,
   absorbPauses: true,
@@ -300,6 +333,8 @@ export const WANGP_MODEL_SUGGESTIONS = [
   'ltx2_25_22B_distilled',
   'ltx2_22B_distilled_1_1',
   'ltx2_22B_distilled',
+  'minimax_h3_fl2va',
+  'minimax_h3_fl2va_pruned',
 ] as const;
 
 export const HOOK_COVERAGE: readonly string[] = [

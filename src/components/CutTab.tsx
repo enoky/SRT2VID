@@ -1,6 +1,6 @@
 import { AlertTriangle, ArrowRight } from 'lucide-react';
 import type { ClipRecord, RunRecord } from '../types';
-import { formatTimecode } from '../utils/frameGrid';
+import { formatTimecode, frameGridFormula, getFrameGrid } from '../utils/frameGrid';
 import { DriftChart } from './DriftChart';
 import { HelpPopover } from './HelpPopover';
 
@@ -34,6 +34,7 @@ export function CutTab({ run, clips, onGoToSetup, onGoToWrite }: CutTabProps) {
   }
 
   const s = run.cutSummary;
+  const grid = getFrameGrid(run.cutSettings?.frameGrid);
 
   return (
     <div className="space-y-6">
@@ -45,12 +46,12 @@ export function CutTab({ run, clips, onGoToSetup, onGoToWrite }: CutTabProps) {
               Cut Summary · {run.name}
             </h2>
             <p className="text-sm text-[#6B655E] dark:text-[#A69F93] mt-0.5">
-              24 fps · 8k+1 frame grid (17 to {s.maxFramesAllowed} frames max)
+              24 fps · {grid.label} {frameGridFormula(grid)} frame grid ({grid.minFrames} to {s.maxFramesAllowed} frames max)
             </p>
           </div>
           <HelpPopover
             title="Cut Summary"
-            text="Every clip length is quantized to LTX-2's legal 8k+1 frame grid at 24 fps. Running drift correction adjusts each clip slightly so your video timeline stays synchronized with the narration."
+            text="Every clip length is quantized to the legal frame grid of the model picked on the Setup tab (LTX 2.x: 8k+1, 17–481 frames; MiniMax H3: 17k+5, 107–362 frames) at 24 fps. Running drift correction adjusts each clip slightly so your video timeline stays synchronized with the narration."
           />
         </div>
 

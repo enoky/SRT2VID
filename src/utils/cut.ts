@@ -1,4 +1,4 @@
-import { FPS, MIN_FRAMES } from '../constants';
+import { FPS } from '../constants';
 import type {
   BrandingSettings,
   ClipRecord,
@@ -7,7 +7,7 @@ import type {
   CutSettings,
   SrtCue,
 } from '../types';
-import { maxCutFrames, nearestLegalFrames } from './frameGrid';
+import { getFrameGrid, maxCutFrames, nearestLegalFrames } from './frameGrid';
 
 interface CueSlot {
   cue: SrtCue;
@@ -32,8 +32,16 @@ export function planCut(
   branding: BrandingSettings,
   sceneStarts: number[] = []
 ): CutPlanResult {
-  const maxFramesAllowed = maxCutFrames(cutSettings.maxClipSeconds);
-  const maxSpanSeconds = cutSettings.maxClipSeconds;
+  const grid = getFrameGrid(cutSettings.frameGrid);
+  const gridMinSeconds = grid.minFrames / FPS;
+  const gridMaxSeconds = grid.maxFrames / FPS;
+  // Keep the longest span renderable on this grid (no clamping, so no drift build-up), and long enough
+  // that splitting a stretch in two never yields parts shorter than the grid minimum.
+  const maxSpanSeconds = Math.min(
+    gridMaxSeconds,
+    Math.max(Number(cutSettings.maxClipSeconds) || 15, 2 * gridMinSeconds)
+  );
+  const maxFramesAllowed = maxCutFrames(maxSpanSeconds, grid);
 
   if (cues.length === 0) {
     return {
@@ -77,10 +85,9 @@ export function planCut(
     };
   });
 
-  const minCueSec = MIN_FRAMES / FPS;
   let shortCueCount = 0;
   for (const s of slots) {
-    if (s.slotDuration < minCueSec) shortCueCount++;
+    if (s.slotDuration < gridMinSeconds) shortCueCount++;
   }
 
   // 2 & 3. Determine branding forced groups and hard breaks
@@ -163,16 +170,10 @@ export function planCut(
 
   // 4. Merge short cues within each stretch
   let mergedCount = 0;
-  const mergeMin = Math.max(0, cutSettings.mergeMinSeconds);
+  // Never plan a clip shorter than the grid can render, or it gets stretched and drifts
+  const mergeMin = Math.max(0, Number(cutSettings.mergeMinSeconds) || 0, gridMinSeconds);
 
   for (const stretch of stretches) {
-    if (mergeMin === 0) {
-      for (const s of stretch) {
-        groups.push({ slots: [s] });
-      }
-      continue;
-    }
-
     const stretchGroups: CueSlot[][] = [];
     let acc: CueSlot[] = [];
     let accDur = 0;
@@ -263,7 +264,7 @@ export function planCut(
     for (let partIndex = 1; partIndex <= partTotal; partIndex++) {
       const want = cutSettings.correctDrift ? partTarget - drift : partTarget;
       const rawFrames = Math.round(want * FPS);
-      const nearest = nearestLegalFrames(rawFrames);
+      const nearest = nearestLegalFrames(rawFrames, grid);
       const frames = Math.min(nearest, maxFramesAllowed);
       if (nearest > maxFramesAllowed || rawFrames > maxFramesAllowed) {
         clampedCount++;
@@ -311,7 +312,7 @@ export function planCut(
   const warnings: string[] = [];
   if (shortCueCount > 0) {
     warnings.push(
-      `${shortCueCount} cue${shortCueCount === 1 ? ' is' : 's are'} shorter than the 17-frame minimum (0.71 s).`
+      `${shortCueCount} cue${shortCueCount === 1 ? ' is' : 's are'} shorter than the ${grid.minFrames}-frame ${grid.label} minimum (${gridMinSeconds.toFixed(2)} s).`
     );
   }
   if (mergedCount > 0) {
@@ -321,7 +322,7 @@ export function planCut(
   }
   if (splitCount > 0) {
     warnings.push(
-      `Split ${splitCount} long stretch${splitCount === 1 ? '' : 'es'} exceeding ${cutSettings.maxClipSeconds} s into equal parts.`
+      `Split ${splitCount} long stretch${splitCount === 1 ? '' : 'es'} exceeding ${Number(maxSpanSeconds.toFixed(2))} s into equal parts.`
     );
   }
   if (clampedCount > 0) {

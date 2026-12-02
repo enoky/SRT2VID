@@ -11,6 +11,8 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_CHANNEL_BRIEF,
+  FPS,
+  FRAME_GRIDS,
   getModelPreset,
   METAPHOR_BOLDNESS_OPTIONS,
   MODEL_CATALOG,
@@ -23,6 +25,7 @@ import type {
   AppSettings,
   BrandPromptItem,
   CutPlanResult,
+  FrameGridId,
   MetaphorBoldness,
   RunRecord,
   SrtParseResult,
@@ -30,6 +33,7 @@ import type {
   VisualWorldMode,
 } from '../types';
 import { testModelConnection } from '../services/geminiClient';
+import { describeFrameGrid, getFrameGrid } from '../utils/frameGrid';
 import { decodeSrtBytes, parseSrt } from '../utils/srt';
 import { planCut } from '../utils/cut';
 import { HelpPopover } from './HelpPopover';
@@ -198,6 +202,24 @@ export function SetupTab({
     setCutPreview(null);
   };
 
+  const activeGrid = getFrameGrid(settings.cut.frameGrid);
+
+  const handleFrameGridChange = (id: FrameGridId) => {
+    const next = getFrameGrid(id);
+    const prev = getFrameGrid(settings.cut.frameGrid);
+    const modelType = settings.export.modelType.trim();
+    // Follow the grid with a matching WanGP model, unless the user typed a model from neither family
+    const swapModel = !modelType || modelType.startsWith(prev.modelFamilyPrefix);
+    onUpdateSettings({
+      ...settings,
+      cut: { ...settings.cut, frameGrid: next.id },
+      export: swapModel && !modelType.startsWith(next.modelFamilyPrefix)
+        ? { ...settings.export, modelType: next.defaultModelType }
+        : settings.export,
+    });
+    setCutPreview(null);
+  };
+
   const handleLoadSample = () => {
     setNarrationError('');
     setSrtText(SAMPLE_SRT_20);
@@ -255,7 +277,7 @@ export function SetupTab({
           </div>
           <HelpPopover
             title="Narration & Cut Settings"
-            text="Upload or paste an .srt subtitle file. Short cues are merged into steady LTX 2.5 clips aligned to 24 fps (8k+1 frames) with running drift correction so the video stays locked to your voiceover."
+            text="Upload or paste an .srt subtitle file. Short cues are merged into steady clips aligned to 24 fps on the selected model's frame grid (LTX 2.x: 8k+1 frames; MiniMax H3: 17k+5 frames) with running drift correction so the video stays locked to your voiceover."
           />
         </div>
 
@@ -364,6 +386,40 @@ export function SetupTab({
 
           {/* Cut settings */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[#EAE5DA] dark:border-[#26232C]">
+            <div className="sm:col-span-2">
+              <label
+                htmlFor="cut-frame-grid"
+                className="block text-sm font-medium text-[#3F3A35] dark:text-[#D9D3C7] mb-1.5"
+              >
+                Video model frame grid
+              </label>
+              <select
+                id="cut-frame-grid"
+                value={activeGrid.id}
+                onChange={(e) => handleFrameGridChange(e.target.value as FrameGridId)}
+                aria-describedby="cut-frame-grid-hint"
+                className="w-full min-h-[44px] rounded-lg border border-[#D4CEC2] dark:border-[#34303B] bg-[#FAF8F4] dark:bg-[#121116] px-3.5 py-2 text-sm text-[#1C1917] dark:text-[#EDE8DF]"
+              >
+                {Object.values(FRAME_GRIDS).map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.label} ({describeFrameGrid(g)})
+                  </option>
+                ))}
+              </select>
+              <p
+                id="cut-frame-grid-hint"
+                className="text-xs text-[#78716C] dark:text-[#A69F93] mt-1.5"
+              >
+                Clips are cut to {activeGrid.label}&apos;s legal lengths at 24 fps, so they line up
+                end-to-end with the narration. Clips run{' '}
+                {(activeGrid.minFrames / FPS).toFixed(2)} s to {(activeGrid.maxFrames / FPS).toFixed(2)} s.
+                {settings.cut.mergeMinSeconds < activeGrid.minFrames / FPS &&
+                  ` Short lines merge to at least ${(activeGrid.minFrames / FPS).toFixed(2)} s, even if the merge setting is lower.`}
+                {settings.cut.maxClipSeconds > activeGrid.maxFrames / FPS &&
+                  ` The longest clip is capped at ${(activeGrid.maxFrames / FPS).toFixed(2)} s.`}
+              </p>
+            </div>
+
             <div>
               <label
                 htmlFor="cut-merge-min"

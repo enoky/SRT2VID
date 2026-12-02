@@ -46,7 +46,23 @@ export interface SrtParseResult {
   encoding: 'utf-8' | 'windows-1252';
 }
 
+export type FrameGridId = 'ltx2' | 'minimax_h3';
+
+export interface FrameGridSpec {
+  id: FrameGridId;
+  label: string;
+  /** Legal counts are step * k + offset, from minFrames to maxFrames */
+  step: number;
+  offset: number;
+  minFrames: number;
+  maxFrames: number;
+  /** WanGP model type suggested when this grid is picked */
+  defaultModelType: string;
+  modelFamilyPrefix: string;
+}
+
 export interface CutSettings {
+  frameGrid: FrameGridId;
   mergeMinSeconds: number;
   maxClipSeconds: number;
   absorbPauses: boolean;

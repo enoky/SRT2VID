@@ -10,7 +10,7 @@ Built and calibrated for long-form narrated YouTube video essays (including **Ev
 
 - **Frame-Accurate 24 fps Cut Planner**
   - Parses UTF-8 and Windows-1252 `.srt` files (auto-repairing BOMs, overlaps, and minor timestamp issues).
-  - Merges short narration lines into steady clips (configurable minimum/maximum seconds), absorbs pauses, and quantizes every clip to legal LTX 2.5 frame counts (`8k + 1`, between `17` and `481` frames).
+  - Merges short narration lines into steady clips (configurable minimum/maximum seconds), absorbs pauses, and quantizes every clip to the legal frame grid of the chosen WanGP model (Setup tab): LTX 2.x (`8k + 1`, `17`–`481` frames) or MiniMax H3 (`17k + 5`, `107`–`362` frames), all at 24 fps.
   - Running drift correction keeps long videos tightly synchronized to your voiceover timeline.
   - Supports fixed **Intro & Outro branding** clips excluded from AI generation and rule checks.
 
@@ -45,7 +45,7 @@ Built and calibrated for long-form narrated YouTube video essays (including **Ev
 ## Workflow
 
 1. **Setup**: Load or paste an `.srt` narration file (or try the built-in 20-cue sample), tune clip merge/max lengths, choose your style preset & creative direction, configure optional intro/outro branding, and select a Gemini model.
-2. **Cut**: Inspect every planned clip's cue span, frame count (`8k + 1`), duration, and cumulative timeline drift.
+2. **Cut**: Inspect every planned clip's cue span, frame count (on the chosen grid), duration, and cumulative timeline drift.
 3. **Write**: Generate and optionally edit the plain-text film treatment, then run bulk scene prompt writing with live token/cost tracking and stop/resume support.
 4. **Clips**: Filter by rule violations, flagged clips, unwritten, failed, or hand-edited clips; review the inline **Visual variety** strip to spot repeated motifs; edit prompts by hand or regenerate individual clips with scene and variety context.
 5. **Export**: Verify all clips pass frame-grid and error checks, then download `queue.json`, `manifest.json`, `manifest.csv`, or the full `.zip` bundle for WanGP.

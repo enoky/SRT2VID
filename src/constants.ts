@@ -161,6 +161,8 @@ export interface StylePreset {
   label: string;
   look: string;
   line: string;
+  /** When set, choosing this preset also replaces the Export tab's LoRA list. */
+  lorasText?: string;
 }
 
 const ANIME_LOOK =
@@ -172,6 +174,14 @@ export const STYLE_PRESETS: StylePreset[] = [
     label: 'Muted 1990s cel anime, with the anime LoRA',
     look: ANIME_LOOK,
     line: '',
+    lorasText: 'anime90s-step00053000.comfy.safetensors | 1 | ANIMSTY',
+  },
+  {
+    id: 'fantasy-anime-lora',
+    label: 'Cinematic fantasy anime, with the Fantasy Anime LoRA',
+    look: 'cinematic high-fantasy anime illustration: hand-drawn linework, painted cel shading, expressive stylised faces, layered fantasy costumes, illustrated magical creatures, atmospheric magical lighting with deep environmental depth and vivid cinematic colour, like a scene from a modern high-end fantasy anime film',
+    line: '',
+    lorasText: 'Fantasy_Anime.safetensors | 1.5 | f4nt4sy4n1m6',
   },
   {
     id: 'cel-anime',

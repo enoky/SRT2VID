@@ -142,6 +142,9 @@ export function SetupTab({
         look: preset.look,
         line: preset.line,
       },
+      ...(preset.lorasText !== undefined && {
+        export: { ...settings.export, lorasText: preset.lorasText },
+      }),
     });
   };
 

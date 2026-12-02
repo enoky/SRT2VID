@@ -7,7 +7,13 @@ import type {
   StyleSettings,
 } from '../types';
 import { formatFlagsSummary } from './checker';
-import { describeFrameGrid, formatTimecode, getFrameGrid, isLegalFrameCount } from './frameGrid';
+import {
+  describeFrameGrid,
+  formatTimecode,
+  frameGridForModelType,
+  getFrameGrid,
+  isLegalFrameCount,
+} from './frameGrid';
 import type { FrameGridId } from '../types';
 
 export function parseLoras(lorasText: string): LoraSpec[] {
@@ -109,6 +115,17 @@ export function validateForExport(
     }
   }
   return problems;
+}
+
+/**
+ * Explains why the export model type can't render a run's clips, or returns null when it can. Clips are cut
+ * on the run's frame grid when the run starts, so a model from the other family would get illegal lengths.
+ */
+export function checkModelGridMismatch(modelType: string, frameGrid?: FrameGridId): string | null {
+  const runGrid = getFrameGrid(frameGrid);
+  const modelGrid = frameGridForModelType(modelType);
+  if (!modelGrid || modelGrid.id === runGrid.id) return null;
+  return `Model type ${modelType.trim()} is a ${modelGrid.label} model, but this run was cut on the ${runGrid.label} frame grid (${describeFrameGrid(runGrid)}). Pick a ${runGrid.label} model type, or switch the frame grid to ${modelGrid.label} on the Setup tab and start a new run.`;
 }
 
 export interface WanGPQueueEntry {

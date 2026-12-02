@@ -6,6 +6,13 @@ export function getFrameGrid(id?: FrameGridId | string | null): FrameGridSpec {
   return (id && FRAME_GRIDS[id as FrameGridId]) || FRAME_GRIDS[DEFAULT_FRAME_GRID];
 }
 
+/** The grid a WanGP model type belongs to, by family prefix; undefined for models from neither family. */
+export function frameGridForModelType(modelType: string): FrameGridSpec | undefined {
+  const type = (modelType || '').trim();
+  if (!type) return undefined;
+  return Object.values(FRAME_GRIDS).find((g) => type.startsWith(g.modelFamilyPrefix));
+}
+
 /** Short rule label, e.g. "8k+1" or "17k+5" */
 export function frameGridFormula(grid: FrameGridSpec): string {
   return `${grid.step}k+${grid.offset}`;

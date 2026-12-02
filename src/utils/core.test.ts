@@ -25,9 +25,16 @@ import {
   buildManifestCsv,
   buildManifestJson,
   buildQueueJson,
+  checkModelGridMismatch,
   validateForExport,
 } from './exporter';
-import { getFrameGrid, isLegalFrameCount, maxCutFrames, nearestLegalFrames } from './frameGrid';
+import {
+  frameGridForModelType,
+  getFrameGrid,
+  isLegalFrameCount,
+  maxCutFrames,
+  nearestLegalFrames,
+} from './frameGrid';
 import { parseSrt } from './srt';
 import {
   buildSceneUserMessage,
@@ -103,6 +110,20 @@ test('MiniMax H3 cut keeps every clip on the 17k+5 grid and stays locked to the 
       )
     );
   }
+});
+
+test('Export flags a model type from the other frame grid family', () => {
+  assert.equal(frameGridForModelType('minimax_h3_fl2va_pdd')?.id, 'minimax_h3');
+  assert.equal(frameGridForModelType('ltx2_25_22B_distilled')?.id, 'ltx2');
+  assert.equal(frameGridForModelType('wan_t2v'), undefined);
+  // MiniMax H3 picks on an LTX-cut run (and older runs with no grid) are blocked
+  assert.match(checkModelGridMismatch('minimax_h3_fl2va_pdd', 'ltx2') ?? '', /MiniMax H3 model/);
+  assert.match(checkModelGridMismatch('minimax_h3_fl2va_pruned_pdd', undefined) ?? '', /LTX 2\.x frame grid/);
+  assert.match(checkModelGridMismatch('ltx2_25_22B_distilled', 'minimax_h3') ?? '', /LTX 2\.x model/);
+  // Matching families and unknown model types pass
+  assert.equal(checkModelGridMismatch('minimax_h3_fl2va_pdd', 'minimax_h3'), null);
+  assert.equal(checkModelGridMismatch('ltx2_22B_distilled', 'ltx2'), null);
+  assert.equal(checkModelGridMismatch('wan_t2v', 'ltx2'), null);
 });
 
 test('Acceptance check 1 & 2: 20-cue SRT cut produces 6-9s clips, legal frames, drift < 0.05s, and 2+2 branded clips excluded from AI', () => {

@@ -7,6 +7,7 @@ import {
   DEFAULT_GEMINI_MODEL,
   DEFAULT_MODEL_SETTINGS,
   DEFAULT_STYLE_SETTINGS,
+  FRAME_GRIDS,
   MODEL_CATALOG,
   SAMPLE_SRT_20,
 } from '../constants';
@@ -26,7 +27,7 @@ import {
   buildQueueJson,
   validateForExport,
 } from './exporter';
-import { isLegalFrameCount, maxCutFrames, nearestLegalFrames } from './frameGrid';
+import { getFrameGrid, isLegalFrameCount, maxCutFrames, nearestLegalFrames } from './frameGrid';
 import { parseSrt } from './srt';
 import {
   buildSceneUserMessage,
@@ -58,6 +59,50 @@ test('Frame grid enforces 8k+1, clamps 17..481, breaks ties shorter, and gives 3
   assert.equal(isLegalFrameCount(360), false);
   assert.equal(isLegalFrameCount(9), false);
   assert.equal(isLegalFrameCount(489), false);
+});
+
+test('MiniMax H3 frame grid enforces 17k+5 between 107 and 362 frames', () => {
+  const h3 = FRAME_GRIDS.minimax_h3;
+  assert.equal(nearestLegalFrames(0, h3), 107);
+  assert.equal(nearestLegalFrames(107, h3), 107);
+  assert.equal(nearestLegalFrames(1000, h3), 362);
+  // 115.5 is the midpoint of 107 and 124; 116 goes up, 115 goes down
+  assert.equal(nearestLegalFrames(115, h3), 107);
+  assert.equal(nearestLegalFrames(116, h3), 124);
+  assert.equal(maxCutFrames(15, h3), 362);
+  assert.equal(maxCutFrames(20, h3), 362);
+  assert.equal(isLegalFrameCount(362, h3), true);
+  assert.equal(isLegalFrameCount(361, h3), false);
+  assert.equal(isLegalFrameCount(90, h3), false);
+  assert.equal(isLegalFrameCount(379, h3), false);
+  // Older saved runs without a grid id fall back to LTX 2.x
+  assert.equal(getFrameGrid(undefined).id, 'ltx2');
+});
+
+test('MiniMax H3 cut keeps every clip on the 17k+5 grid and stays locked to the narration', () => {
+  const parsed = parseSrt(SAMPLE_SRT_20);
+  const h3 = FRAME_GRIDS.minimax_h3;
+  for (const mergeMinSeconds of [0, 3, 6]) {
+    const cut = planCut(
+      parsed.cues,
+      { ...DEFAULT_CUT_SETTINGS, frameGrid: 'minimax_h3', mergeMinSeconds },
+      DEFAULT_BRANDING
+    );
+    assert.ok(cut.clips.length > 0);
+    for (const clip of cut.clips) {
+      assert.ok(isLegalFrameCount(clip.frames, h3), `clip ${clip.index} has ${clip.frames} frames`);
+    }
+    assert.equal(cut.summary.maxFramesAllowed, 362);
+    assert.equal(cut.summary.clampedCount, 0);
+    // One H3 step is 17 frames (0.71 s); drift correction keeps the end within one step
+    assert.ok(Math.abs(cut.summary.finalDriftSeconds) <= 17 / 24 + 1e-9);
+    const clips = buildClipRecordsFromCut('run-h3', cut);
+    assert.ok(
+      validateForExport(clips, 'minimax_h3').every((p) =>
+        p.reasons.every((r) => !r.startsWith('illegal frame count'))
+      )
+    );
+  }
 });
 
 test('Acceptance check 1 & 2: 20-cue SRT cut produces 6-9s clips, legal frames, drift < 0.05s, and 2+2 branded clips excluded from AI', () => {

@@ -1,0 +1,8 @@
+- Type-check with `npm run lint`, which runs `tsc --noEmit`.
+- Set clip frame counts on the run's frame grid, chosen on the Setup tab (`cutSettings.frameGrid`), all at 24 fps:
+  - LTX 2.x (`ltx2`, the default): `8k + 1` values between `17` and `481` frames.
+  - MiniMax H3 (`minimax_h3`): `17k + 5` values between `107` and `362` frames.
+- Keep grid rules in `FRAME_GRIDS` in `src/constants.ts`, and use the helpers in `src/utils/frameGrid.ts` rather than hard-coding counts.
+- Use export resolutions that are multiples of 64, such as `1280x704` or `704x1280`.
+- Treat hand-edited clips as protected from bulk overwrites.
+- The checker flags AI buzzwords such as `cinematic`, `4k`, and `masterpiece`; avoid them in prompts.

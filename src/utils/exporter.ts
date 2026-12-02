@@ -7,7 +7,8 @@ import type {
   StyleSettings,
 } from '../types';
 import { formatFlagsSummary } from './checker';
-import { formatTimecode, isLegalFrameCount } from './frameGrid';
+import { describeFrameGrid, formatTimecode, getFrameGrid, isLegalFrameCount } from './frameGrid';
+import type { FrameGridId } from '../types';
 
 export function parseLoras(lorasText: string): LoraSpec[] {
   const lines = (lorasText || '').split(/\r?\n/);
@@ -78,12 +79,18 @@ export interface ExportValidationIssue {
   reasons: string[];
 }
 
-export function validateForExport(clips: ClipRecord[]): ExportValidationIssue[] {
+export function validateForExport(
+  clips: ClipRecord[],
+  frameGrid?: FrameGridId
+): ExportValidationIssue[] {
+  const grid = getFrameGrid(frameGrid);
   const problems: ExportValidationIssue[] = [];
   for (const clip of clips) {
     const reasons: string[] = [];
-    if (!isLegalFrameCount(clip.frames)) {
-      reasons.push(`illegal frame count (${clip.frames} frames; must be 8k+1 between 17 and 481)`);
+    if (!isLegalFrameCount(clip.frames, grid)) {
+      reasons.push(
+        `illegal frame count (${clip.frames} frames; ${grid.label} needs ${describeFrameGrid(grid)})`
+      );
     }
     if (clip.status === 'failed') {
       reasons.push(`failed (${clip.error || 'generation error'})`);
@@ -191,6 +198,7 @@ export function buildManifestJson(
     ? Math.trunc(exportSettings.firstQueueId)
     : 1;
 
+  const grid = getFrameGrid(run.cutSettings?.frameGrid);
   const totalFrames = clips.reduce((sum, c) => sum + c.frames, 0);
   const totalSeconds = totalFrames / FPS;
 
@@ -224,7 +232,8 @@ export function buildManifestJson(
     model_type: exportSettings.modelType,
     resolution: exportSettings.resolution,
     fps: FPS,
-    frame_rule: 'LTX-2 24 fps, 8k+1 frames, minimum 17 frames (0.708 s), maximum 481 frames (20.04 s)',
+    frame_grid: grid.id,
+    frame_rule: `${grid.label} ${FPS} fps, ${grid.step}k+${grid.offset} frames, minimum ${grid.minFrames} frames (${(grid.minFrames / FPS).toFixed(3)} s), maximum ${grid.maxFrames} frames (${(grid.maxFrames / FPS).toFixed(2)} s)`,
     clip_count: clips.length,
     total_frames: totalFrames,
     total_seconds: Number(totalSeconds.toFixed(4)),

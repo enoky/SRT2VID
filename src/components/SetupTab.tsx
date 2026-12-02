@@ -52,6 +52,21 @@ interface SetupTabProps {
   onDeleteRun: (runId: string) => void;
 }
 
+/** Settings moved onto a frame grid, with the WanGP model type following it unless it is from neither family. */
+function withFrameGrid(settings: AppSettings, id: FrameGridId): AppSettings {
+  const next = getFrameGrid(id);
+  const prev = getFrameGrid(settings.cut.frameGrid);
+  const modelType = settings.export.modelType.trim();
+  const swapModel =
+    (!modelType || modelType.startsWith(prev.modelFamilyPrefix)) &&
+    !modelType.startsWith(next.modelFamilyPrefix);
+  return {
+    ...settings,
+    cut: { ...settings.cut, frameGrid: next.id },
+    export: swapModel ? { ...settings.export, modelType: next.defaultModelType } : settings.export,
+  };
+}
+
 export function SetupTab({
   settings,
   onUpdateSettings,
@@ -138,7 +153,7 @@ export function SetupTab({
   const handlePresetChange = (presetId: string) => {
     const preset = STYLE_PRESETS.find((p) => p.id === presetId);
     if (!preset) return;
-    onUpdateSettings({
+    const styled: AppSettings = {
       ...settings,
       style: {
         ...settings.style,
@@ -149,7 +164,14 @@ export function SetupTab({
       ...(preset.lorasText !== undefined && {
         export: { ...settings.export, lorasText: preset.lorasText },
       }),
-    });
+    };
+    // A preset whose LoRA is made for one model also moves the run onto that model's grid
+    if (preset.frameGrid && preset.frameGrid !== settings.cut.frameGrid) {
+      onUpdateSettings(withFrameGrid(styled, preset.frameGrid));
+      setCutPreview(null);
+    } else {
+      onUpdateSettings(styled);
+    }
   };
 
   const updateBrandList = (
@@ -205,18 +227,7 @@ export function SetupTab({
   const activeGrid = getFrameGrid(settings.cut.frameGrid);
 
   const handleFrameGridChange = (id: FrameGridId) => {
-    const next = getFrameGrid(id);
-    const prev = getFrameGrid(settings.cut.frameGrid);
-    const modelType = settings.export.modelType.trim();
-    // Follow the grid with a matching WanGP model, unless the user typed a model from neither family
-    const swapModel = !modelType || modelType.startsWith(prev.modelFamilyPrefix);
-    onUpdateSettings({
-      ...settings,
-      cut: { ...settings.cut, frameGrid: next.id },
-      export: swapModel && !modelType.startsWith(next.modelFamilyPrefix)
-        ? { ...settings.export, modelType: next.defaultModelType }
-        : settings.export,
-    });
+    onUpdateSettings(withFrameGrid(settings, id));
     setCutPreview(null);
   };
 

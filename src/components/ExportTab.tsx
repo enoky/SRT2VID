@@ -191,7 +191,7 @@ export function ExportTab({
           </div>
           <HelpPopover
             title="WanGP Export Settings"
-            text="Defaults to LTX 2.5 (ltx2_25_22B_distilled). Resolutions must be multiples of 64 (e.g. 1280x704 landscape or 704x1280 portrait). LoRA trigger words are automatically placed at the very start of every exported prompt."
+            text="Defaults to LTX 2.5 (ltx2_25_22B_distilled). Resolutions must be multiples of 64 (e.g. 1280x704 landscape or 704x1280 portrait), or of 32 on the MiniMax H3 grid (e.g. 960x544). LoRA trigger words are automatically placed at the very start of every exported prompt."
           />
         </div>
 
@@ -235,7 +235,7 @@ export function ExportTab({
               htmlFor="wangp-resolution"
               className="block text-sm font-medium text-[#3F3A35] dark:text-[#D9D3C7] mb-1.5"
             >
-              Resolution (multiples of 64)
+              Resolution (multiples of {grid.resolutionStep})
             </label>
             <input
               id="wangp-resolution"

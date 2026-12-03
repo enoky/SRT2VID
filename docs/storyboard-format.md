@@ -105,6 +105,9 @@ Characters come first in `image_refs`, at most four per clip, then the clip's lo
 gets a reference image when the treatment marks them recurring or when two or more clips show them.
 A clip's location is the place its lines' planned images name (the place of the first image showing a
 person, when they name several), else its scene's location. The `summary` describes the clip's own
-planned images, with IDs written out as words. A clip
+planned images, with IDs written out as words; a place other than the clip's location is left out of
+it, as the shot description leaves it out. `overall_soundscape` is the shot's "Audio:" sentence when
+sound is on, else the quiet ambience of the clip's location. The reference sheets carry the look's
+style line without quality buzzwords such as "cinematic". A clip
 with no references (an intro or outro clip, for example) keeps its plain prompt and an empty
 `video_prompt_type`.

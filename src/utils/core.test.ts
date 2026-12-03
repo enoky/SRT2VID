@@ -18,6 +18,7 @@ import {
   checkSceneClips,
   issues,
   overlayRunVarietyIssues,
+  stripBuzzwords,
   targetWords,
 } from './checker';
 import { buildClipRecordsFromCut, planCut } from './cut';
@@ -37,7 +38,15 @@ import {
   nearestLegalFrames,
 } from './frameGrid';
 import { parseSrt } from './srt';
-import { buildStoryboard, charactersInClip, checkStoryboard, isRef2vaModelType, splitAudioSentence } from './storyboard';
+import {
+  buildStoryboard,
+  charactersInClip,
+  checkStoryboard,
+  clipSummary,
+  isRef2vaModelType,
+  locationSheetPrompt,
+  splitAudioSentence,
+} from './storyboard';
 import {
   buildSceneUserMessage,
   clipBeats,
@@ -1186,4 +1195,47 @@ test("Storyboard and shot writer follow each line's planned image: its place, it
   assert.match(climb, /\nsummary:\n\[reference generation\] <Subject 1> climbing the Mountain Path above the clouds\.\n/);
   assert.match(climb, /\[Shot 1\] Low angle as <Subject 1> climbs a limestone trail\./);
   assert.equal(/\b[CL]\d+\b/.test(climb), false, 'no raw IDs reach the model');
+});
+
+test('Summaries stay in the clip setting, place names read naturally, buzzwords stay out of references', () => {
+  const characters: Treatment['characters'] = [
+    { id: 'C1', name: 'The Sleepless Man', kind: 'recurring', tag: 'Restless man, late thirties, dark henley', appearance: 'lean man' },
+  ];
+  const locations: Treatment['locations'] = [
+    { id: 'L1', name: 'Shuttered Bedroom', description: 'Dark bedroom.' },
+    { id: 'L5', name: 'Egyptian Temple Colonnade', description: 'Sandstone pillars.' },
+    { id: 'L8', name: 'Alchemical Chamber', description: 'Vaulted workshop.' },
+  ];
+  const expand = (text: string, keep?: string[]) => expandIdsInImage(text, characters, locations, keep ? new Set(keep) : undefined);
+
+  // "the" goes before the adjectives, never between them and the name.
+  assert.equal(expand('C2 walking beneath pillars in starlit L5'), 'C2 walking beneath pillars in the starlit Egyptian Temple Colonnade');
+  assert.equal(expand('Golden light blooming inside vaulted L8'), 'Golden light blooming inside the vaulted Alchemical Chamber');
+  assert.equal(expand('A beam sweeping across L8 stone'), 'A beam sweeping across the Alchemical Chamber stone');
+  assert.equal(expand("Sunbeams streaming across L8's floor"), "Sunbeams streaming across the Alchemical Chamber's floor");
+  assert.equal(expand('C1 staring at the dark floorboards of L1'), 'The restless man, late thirties, dark henley staring at the dark floorboards of the Shuttered Bedroom');
+  assert.equal(expand('A cup resting on the table in L1'), 'A cup resting on the table in the Shuttered Bedroom');
+
+  // Places other than the setting are left out with the words that place them.
+  assert.equal(expand('Hands pushing open tall shutters in L8, releasing sunbeams', ['L1']), 'Hands pushing open tall shutters, releasing sunbeams');
+  assert.equal(expand("Sunbeams streaming across L8's floor", ['L1']), 'Sunbeams streaming across the floor');
+  assert.equal(expand('C1 lying awake in moonlit L1', ['L1']), 'The restless man, late thirties, dark henley lying awake in the moonlit Shuttered Bedroom');
+
+  const treatment = {
+    title: 't', look: { style: '', palette: '', camera: '', light: '', texture: '' }, characters, locations, scenes: [],
+    images: {}, styleFixed: '', sound: false,
+  } as Treatment;
+  const beats = [
+    { cue: 1, raw: 'Hands pushing open shutters in L8, releasing sunbeams', text: '', locationId: 'L8', characterIds: [] },
+    { cue: 2, raw: 'C1 resting his palm on the shutters of L1', text: '', locationId: 'L1', characterIds: ['C1'] },
+    { cue: 3, raw: 'Two stone weights bobbing on a beam', text: '', locationId: 'L1', characterIds: [] },
+  ];
+  assert.equal(
+    clipSummary(beats, treatment, 'L1'),
+    'Hands pushing open shutters, releasing sunbeams, then the restless man, late thirties, dark henley resting his palm on the shutters of the Shuttered Bedroom, then two stone weights bobbing on a beam.'
+  );
+
+  assert.equal(stripBuzzwords('Painterly cinematic realism blended with mythic surrealism.'), 'Painterly realism blended with mythic surrealism.');
+  assert.equal(stripBuzzwords('Cinematic, stunning 4k landscapes'), 'Landscapes');
+  assert.match(locationSheetPrompt(locations[0], 'Painterly realism.'), /^An empty view of the Shuttered Bedroom: /);
 });

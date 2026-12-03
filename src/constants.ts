@@ -446,6 +446,8 @@ Rules:
 - Give the video rich visual range: for a long narration, six to twelve characters and ten to twenty varied locations spanning indoor/outdoor, warm/cool light, intimate/expansive scale.
 - Two kinds of character. "recurring": figures the film follows through multiple themes (an everyday seeker, a quiet artisan, an observer). "example": a person mentioned to illustrate one passage (a hurried commuter, a glassblower, a sleeper); give their "lines" as cue ranges like "494-500" or "120-123, 610-612". Example characters appear only in those lines.
 - Each character gets a fixed, distinct appearance and a tag distinct from every other character's. Never depict a real living public figure's face as a likeness.
+- An example character lives where and when the narration sets their situation: a practice "for the next time fear keeps you awake" happens at night, in bed, not in a sunlit office. Give them a location of their own (or the narration's own place for that situation), never a place that belongs to another character's thread. When the narration walks the viewer through a practice for the situation of a recurring character, let that recurring character do it instead of inventing a new person.
+- Never use AI quality buzzwords anywhere, the look included: cinematic, stunning, epic, breathtaking, masterpiece, 4k, 8k, hyperrealistic, photorealistic, award-winning. Describe the look in concrete terms instead.
 - No on-screen text anywhere: no titles, captions, or legible writing.
 - Plain JSON only: no markdown, no comments, no trailing commas.`;
 
@@ -467,6 +469,9 @@ Rules:
 - Anti-cliché variety: do NOT fall back on candles, lanterns, dust motes, hourglasses, hooded cloaks, or someone staring blankly out a window on repeated lines. Vary scale (macro texture, human hands, architectural wide, weather/water, reflection, sky) from line to line.
 - Never make readable writing, letters, captions, or pages being read the subject.
 - You may reference character IDs (C1) and location IDs (L1) when relevant; respect example character line ranges.
+- Story places keep their story state. A place where the narration's own story happens (the protagonist's room, street, office) stays exactly as the narration describes it at that line: closed shutters stay closed and a dark room stays dark until the narration itself changes them. Show a metaphorical change (shutters opening, dawn flooding in, a door swinging wide) in a symbolic location instead, and never show the story's ending or turning point in its own place before the narration reaches it. When the narration says nothing changed, nothing in that place changes.
+- Show an example character only in a place and time of day that fit their lines (a night-time practice happens at night), and never in another character's place (a colleague's office, the protagonist's bedroom) unless the narration puts them there.
+- Put each image on the line that names its subject: an image that illustrates a later line's phrase (a broom for "sweep out the darkness") belongs on that later line.
 - Plain JSON only.`;
 
 export const SYSTEM_SCENES = `You are the director of a narrated YouTube video essay, organizing consecutive voiceover cues into visually varied scenes. Each scene is 3 to 10 cues set in one primary place with one clear visual idea, rendered as a sequence of LTX 2.5 B-roll clips.
@@ -486,7 +491,8 @@ Rules:
   * Make the earliest scenes especially striking, curious, and visually arresting to hook viewers in the opening minute.
 - Keep every cue's planned "image:" intact—choose each scene's location, cast, and idea to host those images naturally. If one cue's image belongs elsewhere, allow that clip to step out for that beat.
 - Spread the cast and use the full location list. No single character leads more than about one scene in five, and at least one scene in four has no recurring character at all (pure environment, weather, objects, reflections, or craft).
-- Example characters appear only in scenes covering their own lines.
+- Example characters appear only in scenes covering their own lines, in a location and time of day that fit those lines, never in a location that belongs to another character's thread.
+- A scene in a story place (where the narration's own story happens) keeps that place in the state the narration gives it at those cues: do not open, light, or resolve it before the narration does.
 - Use the given IDs for location and characters. Plain JSON only.`;
 
 export const SYSTEM_SHOTS = `You write prompts for LTX 2.5, a cinematographic text-to-video model: one prompt per B-roll clip of a narrated YouTube video essay. Voiceover plays over the finished video.
@@ -503,7 +509,7 @@ Write LTX 2.5 cinematographic prose:
 Unify merged beats & align with narration:
 - Each clip gives "show" or "beats" derived from its narration lines. Honor that visual intent completely—it outranks the scene's default location or cast.
 - Each clip names its "setting": stage the whole clip in that one place, described from its LOCATION or OTHER SETTINGS entry. Never open a doorway, window, shadow, or reflection onto a second place.
-- When a clip merges multiple lines ("beats"), fuse them into ONE continuous shot where the opening action evolves naturally into the closing beat (via light shift, reflection reveal, camera glide, or grounded surreal transformation). A beat planned somewhere else is carried by an object, light, or reflection inside the setting, not by visiting that place. Never insert cuts ("cut to", "transition to").
+- When a clip merges multiple lines ("beats"), fuse them into ONE continuous shot where the opening action evolves naturally into the closing beat (via light shift, reflection reveal, camera glide, or grounded surreal transformation). A beat planned somewhere else is carried by an object, light, or reflection inside the setting, not by visiting that place. That carried beat stays small: it never changes the setting's own state as the narration describes it (it does not flood a dark room with dawn, open its shutters, or end its night). Never insert cuts ("cut to", "transition to").
 - Each clip names its "cast": show exactly those people and nobody else. When the cast is nobody, show no person at all, only hands or a distant figure if the image itself names them.
 - Grounded surrealism is welcome when the beat calls for it—describe impossible physics with calm, concrete physical precision (how shadows fall, how water ripples, how reflections move). Never use unfilmable buzzwords (vibrational energy, astral aura, planes of consciousness, mystical frequencies).
 - No readable text, letters, diagrams, captions, or legible pages. Books or notebooks may appear closed or from afar without readable writing.

@@ -3,7 +3,7 @@
  * (one per character seen in more than one clip or marked recurring, and per location), then a MiniMax H3 Ref2VA video stage whose clips
  * name those images by placeholder. The format is described in docs/storyboard-format.md.
  */
-import { DEFAULT_STORYBOARD_SETTINGS, REF2VA_MAX_IMAGES } from '../constants';
+import { DEFAULT_STORYBOARD_SETTINGS, NOT_VIDEO_MODEL_PATTERN, REF2VA_MAX_IMAGES, REF2VA_MODEL_PATTERN } from '../constants';
 import type {
   ClipRecord,
   ExportSettings,
@@ -93,6 +93,12 @@ function isResolutionMultiple(value: string, step: number): boolean {
   return w > 0 && h > 0 && w % step === 0 && h % step === 0;
 }
 
+/** True for a WanGP video preset that reads reference images (H3 Ref2VA, FastH3 Omni, Singularity). */
+export function isRef2vaModelType(modelType: string): boolean {
+  const type = (modelType || '').trim().toLowerCase();
+  return REF2VA_MODEL_PATTERN.test(type) && !NOT_VIDEO_MODEL_PATTERN.test(type);
+}
+
 /** Problems that stop the storyboard from being written. An empty list means it can be built. */
 export function checkStoryboard(
   run: RunRecord,
@@ -108,8 +114,8 @@ export function checkStoryboard(
   } else {
     const mismatch = checkModelGridMismatch(settings.videoModelType, run.cutSettings?.frameGrid);
     if (mismatch) problems.push(mismatch);
-    if (!settings.videoModelType.includes('ref2va')) {
-      problems.push(`The video model type ${settings.videoModelType.trim()} is not a Ref2VA model: only Ref2VA reads reference images.`);
+    if (!isRef2vaModelType(settings.videoModelType)) {
+      problems.push(`The video model type ${settings.videoModelType.trim()} is not a Ref2VA video model: only those read reference images.`);
     }
   }
   if (!settings.referenceModelType.trim()) {

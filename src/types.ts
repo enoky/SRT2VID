@@ -127,7 +127,7 @@ export interface ExportSettings {
 
 /** Settings of the storyboard bundle that a chained WanGP queue runner turns into reference images, then Ref2VA clips. */
 export interface StoryboardSettings {
-  /** WanGP model type of the video stage, a MiniMax H3 Ref2VA model. */
+  /** WanGP model type of the video stage: a MiniMax H3 Ref2VA preset, FastH3 Omni or a Singularity fine-tune. */
   videoModelType: string;
   /** WanGP model type that draws the character and location reference images. */
   referenceModelType: string;

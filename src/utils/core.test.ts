@@ -37,7 +37,7 @@ import {
   nearestLegalFrames,
 } from './frameGrid';
 import { parseSrt } from './srt';
-import { buildStoryboard, charactersInClip, checkStoryboard, splitAudioSentence } from './storyboard';
+import { buildStoryboard, charactersInClip, checkStoryboard, isRef2vaModelType, splitAudioSentence } from './storyboard';
 import {
   buildSceneUserMessage,
   clipBeats,
@@ -1030,6 +1030,14 @@ test('Storyboard export binds recurring characters and locations to Ref2VA refer
   );
   assert.ok(checkStoryboard({ ...run, treatment: null }, exportSettings).some((p) => p.includes('treatment')));
   assert.deepEqual(checkStoryboard(run, { ...exportSettings, resolution: '960x544' }), [], 'H3 video takes multiples of 32');
+  for (const type of ['minimax_h3_ref2va_pdd', 'minimax_h3_fasth3_omni', 'minimax_h3_fasth3_omni_nvfp4', 'minimax_h3_singularity_v2_pruned', 'minimax_h3_ref2va_hyperflow']) {
+    assert.ok(isRef2vaModelType(type), `${type} reads reference images`);
+    const withModel = { ...exportSettings, storyboard: { ...exportSettings.storyboard!, videoModelType: type } };
+    assert.deepEqual(checkStoryboard(run, withModel), [], `${type} must be accepted`);
+  }
+  for (const type of ['minimax_h3_fl2va_pdd', 'minimax_h3_tts_ref2va_pruned', 'minimax_h3_vdn']) {
+    assert.equal(isRef2vaModelType(type), false, `${type} does not read reference images`);
+  }
   assert.ok(
     checkStoryboard(run, { ...exportSettings, resolution: '960x540' }).some((p) => p.includes('multiples of 32')),
     'but not other sizes'
@@ -1052,7 +1060,7 @@ test('Storyboard export binds recurring characters and locations to Ref2VA refer
     assert.equal(task.key, `clip${String(7 + i).padStart(4, '0')}`);
     assert.equal(task.queue_id, 7 + i);
     assert.equal(task.params.video_length, clips[i].frames);
-    assert.equal(task.params.model_type, 'minimax_h3_ref2va_pdd');
+    assert.equal(task.params.model_type, 'minimax_h3_fasth3_omni');
     assert.equal(String(task.params.prompt).includes('\n\n'), false, 'a blank line would start a sliding window');
   });
 

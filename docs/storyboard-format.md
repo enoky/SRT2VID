@@ -49,7 +49,7 @@ so the runner only has to run the stages in order and fill in file paths.
           "label": "Clip 1 (cues 1-3)",
           "queue_id": 1,
           "params": {
-            "model_type": "minimax_h3_ref2va_pdd",
+            "model_type": "minimax_h3_fasth3_omni",
             "settings_version": 2.83,
             "prompt": "subject_definitions:\n<Subject 1> is the person in <Picture 1>, ...",
             "video_length": 141,

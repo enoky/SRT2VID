@@ -119,6 +119,26 @@ export interface ExportSettings {
   firstQueueId: number;
   settingsVersion: number;
   lorasText: string;
+  /** Settings of the Ref2VA storyboard export. Missing on runs saved before it existed. */
+  storyboard?: StoryboardSettings;
+}
+
+/** Settings of the storyboard bundle that a chained WanGP queue runner turns into reference images, then Ref2VA clips. */
+export interface StoryboardSettings {
+  /** WanGP model type of the video stage, a MiniMax H3 Ref2VA model. */
+  videoModelType: string;
+  /** WanGP model type that draws the character and location reference images. */
+  referenceModelType: string;
+  /** Size of each character reference image (multiples of 64). */
+  characterResolution: string;
+  /** Size of each location reference image (multiples of 64). */
+  locationResolution: string;
+  /** Also give each clip a reference image of its scene's location. */
+  includeLocations: boolean;
+  /** Ask the runner to stop after the reference images, so they can be checked before the video stage. */
+  pauseAfterReferences: boolean;
+  /** Put the Export tab's LoRAs (and their trigger words) on the video stage too. */
+  applyLoras: boolean;
 }
 
 export interface AppSettings {

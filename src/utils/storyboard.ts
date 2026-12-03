@@ -1,0 +1,429 @@
+/**
+ * Builds the storyboard bundle for a chained WanGP queue runner: a first stage of reference images
+ * (one per recurring character, and per location), then a MiniMax H3 Ref2VA video stage whose clips
+ * name those images by placeholder. The format is described in docs/storyboard-format.md.
+ */
+import { DEFAULT_STORYBOARD_SETTINGS, REF2VA_MAX_IMAGES } from '../constants';
+import type {
+  ClipRecord,
+  ExportSettings,
+  LoraSpec,
+  RunRecord,
+  StoryboardSettings,
+  StyleSettings,
+  Treatment,
+  TreatmentCharacter,
+  TreatmentLocation,
+  TreatmentScene,
+} from '../types';
+import { assembleFinalPrompt, checkModelGridMismatch, parseLoras } from './exporter';
+
+export const STORYBOARD_FORMAT = 'srt2vid-storyboard';
+export const STORYBOARD_VERSION = 1;
+export const STORYBOARD_FILE = 'storyboard.json';
+/** A clip carries at most this many character references, leaving room for its location. */
+export const MAX_CHARACTERS_PER_CLIP = 4;
+
+const SILENT_SOUNDSCAPE = 'Quiet natural ambience of the setting, no speech, no dialogue.';
+
+export interface StoryboardTask {
+  /** Unique across the whole storyboard; file-name safe. The runner names the task's result after it. */
+  key: string;
+  label: string;
+  /** Video tasks only: the queue id the manifest gives this clip. */
+  queue_id?: number;
+  params: Record<string, unknown>;
+}
+
+export interface StoryboardStage {
+  name: 'references' | 'video';
+  tasks: StoryboardTask[];
+}
+
+export interface Storyboard {
+  format: typeof STORYBOARD_FORMAT;
+  version: typeof STORYBOARD_VERSION;
+  generated_by: string;
+  title: string;
+  srt_file_name: string;
+  /** Stage names after which the runner stops until the user resumes. */
+  pause_after: string[];
+  stages: StoryboardStage[];
+}
+
+export interface StoryboardSummary {
+  characterReferences: number;
+  locationReferences: number;
+  clipsWithReferences: number;
+  clipsWithoutReferences: number;
+}
+
+export interface StoryboardResult {
+  storyboard: Storyboard;
+  summary: StoryboardSummary;
+}
+
+export function resolveStoryboardSettings(exportSettings: ExportSettings): StoryboardSettings {
+  return { ...DEFAULT_STORYBOARD_SETTINGS, ...(exportSettings.storyboard || {}) };
+}
+
+export function characterKey(character: TreatmentCharacter): string {
+  return `char_${safeKeyPart(character.id)}`;
+}
+
+export function locationKey(location: TreatmentLocation): string {
+  return `loc_${safeKeyPart(location.id)}`;
+}
+
+export function clipKey(queueId: number): string {
+  return `clip${String(queueId).padStart(4, '0')}`;
+}
+
+function safeKeyPart(id: string): string {
+  return (id || '').trim().replace(/[^A-Za-z0-9_-]+/g, '_') || 'x';
+}
+
+function isResolution64(value: string): boolean {
+  const match = /^(\d+)x(\d+)$/.exec((value || '').trim());
+  if (!match) return false;
+  const w = Number(match[1]);
+  const h = Number(match[2]);
+  return w > 0 && h > 0 && w % 64 === 0 && h % 64 === 0;
+}
+
+/** Problems that stop the storyboard from being written. An empty list means it can be built. */
+export function checkStoryboard(
+  run: RunRecord,
+  exportSettings: ExportSettings
+): string[] {
+  const settings = resolveStoryboardSettings(exportSettings);
+  const problems: string[] = [];
+  if (!run.treatment) {
+    problems.push('This run has no treatment yet: write it on the Write tab first, so the storyboard knows the characters and locations.');
+  }
+  if (!settings.videoModelType.trim()) {
+    problems.push('Choose a video model type.');
+  } else {
+    const mismatch = checkModelGridMismatch(settings.videoModelType, run.cutSettings?.frameGrid);
+    if (mismatch) problems.push(mismatch);
+    if (!settings.videoModelType.includes('ref2va')) {
+      problems.push(`The video model type ${settings.videoModelType.trim()} is not a Ref2VA model: only Ref2VA reads reference images.`);
+    }
+  }
+  if (!settings.referenceModelType.trim()) {
+    problems.push('Choose a model type for the reference images.');
+  }
+  for (const [label, value] of [
+    ['Video resolution', exportSettings.resolution],
+    ['Character reference size', settings.characterResolution],
+    ['Location reference size', settings.locationResolution],
+  ] as const) {
+    if (!isResolution64(value)) problems.push(`${label} ${value || '(empty)'} must be WIDTHxHEIGHT in multiples of 64.`);
+  }
+  return problems;
+}
+
+// ---------------------------------------------------------------------------------- who is in a clip
+
+const TAG_STOPWORDS = new Set([
+  'with', 'and', 'the', 'from', 'into', 'over', 'under', 'wearing', 'wears', 'their', 'her', 'his',
+  'who', 'that', 'this', 'years', 'year', 'aged', 'late', 'early', 'tall', 'short', 'small', 'large',
+  'long', 'young', 'older', 'old', 'woman', 'man', 'person', 'figure',
+]);
+
+function words(text: string): string[] {
+  return (text || '').toLowerCase().match(/[a-z0-9]+/g) || [];
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function containsPhrase(haystackLower: string, phrase: string): boolean {
+  const p = (phrase || '').trim().toLowerCase();
+  if (p.length < 4) return false;
+  return new RegExp(`(^|[^a-z0-9])${escapeRegExp(p)}([^a-z0-9]|$)`).test(haystackLower);
+}
+
+/** Share of the tag's distinctive words found in the prompt. */
+function tagOverlap(promptWords: Set<string>, tag: string): number {
+  const distinctive = Array.from(new Set(words(tag).filter((w) => w.length >= 4 && !TAG_STOPWORDS.has(w))));
+  if (distinctive.length === 0) return 0;
+  return distinctive.filter((w) => promptWords.has(w)).length / distinctive.length;
+}
+
+/**
+ * The recurring characters a clip shows, in scene order. Prompts refer to characters by their tag,
+ * or by their full appearance on a first close shot, so a scene's own cast counts on a loose match
+ * of the tag; characters from outside the scene count only on their exact tag, name or id.
+ */
+export function charactersInClip(
+  prompt: string,
+  scene: TreatmentScene | undefined,
+  characters: TreatmentCharacter[]
+): TreatmentCharacter[] {
+  const lower = (prompt || '').toLowerCase();
+  const promptWords = new Set(words(prompt));
+  const sceneIds = new Set(scene?.characters || []);
+  const exact = (c: TreatmentCharacter) =>
+    containsPhrase(lower, c.tag) ||
+    containsPhrase(lower, c.name) ||
+    new RegExp(`(^|[^A-Za-z0-9])${escapeRegExp(c.id)}([^A-Za-z0-9]|$)`).test(prompt || '');
+  const loose = (c: TreatmentCharacter) =>
+    tagOverlap(promptWords, c.tag) >= 0.6 || tagOverlap(promptWords, c.appearance) >= 0.6;
+
+  const recurring = characters.filter((c) => c.kind === 'recurring');
+  const inScene = recurring.filter((c) => sceneIds.has(c.id) && (exact(c) || loose(c)));
+  const others = recurring.filter((c) => !sceneIds.has(c.id) && exact(c));
+  // Scene order first, as the director listed the cast.
+  inScene.sort((a, b) => (scene?.characters || []).indexOf(a.id) - (scene?.characters || []).indexOf(b.id));
+  return [...inScene, ...others].slice(0, MAX_CHARACTERS_PER_CLIP);
+}
+
+export function sceneOfClip(clip: ClipRecord, treatment: Treatment): TreatmentScene | undefined {
+  if (clip.sceneNumber !== undefined) {
+    const byNumber = treatment.scenes.find((s) => s.number === clip.sceneNumber);
+    if (byNumber) return byNumber;
+  }
+  return treatment.scenes.find((s) => s.first_cue <= clip.firstCue && clip.firstCue <= s.last_cue);
+}
+
+// ------------------------------------------------------------------------------------- prompts
+
+interface Subject {
+  kind: 'character' | 'location';
+  character?: TreatmentCharacter;
+  location?: TreatmentLocation;
+}
+
+function firstSentence(text: string, maxChars = 240): string {
+  const trimmed = (text || '').trim().replace(/\s+/g, ' ');
+  const match = /^(.+?[.!?])(\s|$)/.exec(trimmed);
+  const sentence = match ? match[1] : trimmed;
+  return sentence.length > maxChars ? `${sentence.slice(0, maxChars).replace(/\s+\S*$/, '')}...` : sentence;
+}
+
+/** Splits a trailing "Audio: ..." sentence (written when sound is on) from the shot description. */
+export function splitAudioSentence(prompt: string): { description: string; audio: string } {
+  const match = /\s*\bAudio:\s*([\s\S]*)$/i.exec(prompt || '');
+  if (!match || match.index === undefined) return { description: (prompt || '').trim(), audio: '' };
+  return { description: prompt.slice(0, match.index).trim(), audio: match[1].trim() };
+}
+
+/** Replaces a character's exact tag (with any leading article) by its subject label. */
+function bindTags(description: string, subjects: Subject[]): string {
+  let text = description;
+  subjects.forEach((subject, i) => {
+    const tag = subject.character?.tag.trim();
+    if (!tag || tag.length < 4) return;
+    const pattern = new RegExp(`\\b(?:(?:the|a|an)\\s+)?${escapeRegExp(tag)}\\b`, 'gi');
+    text = text.replace(pattern, `<Subject ${i + 1}>`);
+  });
+  return text;
+}
+
+/**
+ * The six-section prompt MiniMax H3 Ref2VA expects, with <Subject N> bound to <Picture N> in the order of
+ * image_refs. Sections are separated by single line breaks: a blank line would start a new sliding window.
+ */
+export function buildRef2vaPrompt(
+  description: string,
+  subjects: Subject[],
+  sceneIdea: string,
+  audio: string
+): string {
+  const definitions: string[] = [];
+  const retention: string[] = [];
+  subjects.forEach((subject, i) => {
+    const label = `<Subject ${i + 1}>`;
+    const picture = `<Picture ${i + 1}>`;
+    if (subject.character) {
+      const c = subject.character;
+      definitions.push(
+        `${label} is the person in ${picture}, known as ${c.name.trim()} (${c.tag.trim()}), preserving their exact identity, facial features, hairstyle, body proportions, clothing and distinctive accessories.`
+      );
+      retention.push(
+        `${label} (appears in [Shot 1]): fully_preserved - identity, face, hair, proportions and clothing stay recognizable and unchanged; only pose, action, framing and light are new.`
+      );
+    } else if (subject.location) {
+      definitions.push(`${label} is the place shown in ${picture}: ${subject.location.name.trim()}.`);
+      retention.push(
+        `${label} (appears in [Shot 1]): partially_preserved - the architecture, materials and mood of the place carry over; camera angle, framing and light follow the shot.`
+      );
+    }
+  });
+  const bound = bindTags(description, subjects).replace(/\s*\n+\s*/g, ' ').trim();
+  const summary = firstSentence(sceneIdea) || firstSentence(bound);
+  return [
+    'subject_definitions:',
+    ...definitions,
+    'summary:',
+    `[reference generation] ${summary}`,
+    'retention_analysis:',
+    ...retention,
+    'detailed_description:',
+    `[Shot 1] ${bound}`,
+    `overall_soundscape: ${audio.trim() || SILENT_SOUNDSCAPE}`,
+    'non_diegetic_music: N/A',
+  ].join('\n');
+}
+
+function treatmentStyle(treatment: Treatment, style: StyleSettings): string {
+  return (treatment.styleFixed || treatment.look?.style || style.look || '').trim();
+}
+
+function endWithPeriod(text: string): string {
+  const t = (text || '').trim();
+  return !t || /[.!?]$/.test(t) ? t : `${t}.`;
+}
+
+export function characterSheetPrompt(character: TreatmentCharacter, visualStyle: string): string {
+  return [
+    `A character reference sheet of one person: ${endWithPeriod(character.appearance)}`,
+    endWithPeriod(character.tag.charAt(0).toUpperCase() + character.tag.slice(1)),
+    'Full figure from head to toe, standing in a relaxed neutral pose and facing the camera, centered on a plain light grey background, even soft front light, no other people, no props, no text.',
+    visualStyle ? `Visual style: ${endWithPeriod(visualStyle)}` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+export function locationSheetPrompt(location: TreatmentLocation, visualStyle: string): string {
+  return [
+    `An empty view of ${location.name.trim()}: ${endWithPeriod(location.description)}`,
+    'A wide eye-level view that shows the whole space, no people, no text.',
+    visualStyle ? `Visual style: ${endWithPeriod(visualStyle)}` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+// ------------------------------------------------------------------------------------ the bundle
+
+export function buildStoryboard(
+  run: RunRecord,
+  clips: ClipRecord[],
+  exportSettings: ExportSettings,
+  style: StyleSettings
+): StoryboardResult {
+  const settings = resolveStoryboardSettings(exportSettings);
+  const treatment: Treatment = run.treatment || {
+    title: run.name,
+    look: { style: '', palette: '', camera: '', light: '', texture: '' },
+    characters: [],
+    locations: [],
+    scenes: [],
+    images: {},
+    styleFixed: '',
+    sound: false,
+  };
+  const loras: LoraSpec[] = settings.applyLoras ? parseLoras(exportSettings.lorasText) : [];
+  const startId = Number.isFinite(exportSettings.firstQueueId) ? Math.trunc(exportSettings.firstQueueId) : 1;
+  const settingsVersion = Number(exportSettings.settingsVersion) || 2.83;
+  const visualStyle = treatmentStyle(treatment, style);
+  const locationsById = new Map(treatment.locations.map((l) => [l.id, l]));
+
+  const usedCharacters = new Map<string, TreatmentCharacter>();
+  const usedLocations = new Map<string, TreatmentLocation>();
+  let withRefs = 0;
+
+  const videoTasks: StoryboardTask[] = clips.map((clip, i) => {
+    const queueId = startId + i;
+    const finalPrompt = assembleFinalPrompt(clip.prompt, style, loras);
+    const isBrand = clip.brandSlot !== undefined || clip.source === 'brand';
+    const scene = isBrand ? undefined : sceneOfClip(clip, treatment);
+
+    const subjects: Subject[] = [];
+    if (!isBrand) {
+      for (const character of charactersInClip(clip.prompt, scene, treatment.characters)) {
+        subjects.push({ kind: 'character', character });
+      }
+      const location = settings.includeLocations && scene ? locationsById.get(scene.location) : undefined;
+      if (location) subjects.push({ kind: 'location', location });
+    }
+    subjects.splice(REF2VA_MAX_IMAGES);
+
+    const params: Record<string, unknown> = {
+      model_type: settings.videoModelType.trim(),
+      settings_version: settingsVersion,
+      prompt: finalPrompt,
+      video_length: clip.frames,
+      resolution: exportSettings.resolution.trim(),
+      video_prompt_type: '',
+    };
+    if (subjects.length > 0) {
+      withRefs += 1;
+      // Split the sound sentence off first: a style line added at the end must stay in the description.
+      const { description, audio } = splitAudioSentence(clip.prompt);
+      const shot = assembleFinalPrompt(description, style, loras);
+      params.prompt = buildRef2vaPrompt(shot, subjects, scene?.idea || '', audio);
+      params.video_prompt_type = 'I';
+      params.image_refs = subjects.map((s) => {
+        if (s.character) {
+          usedCharacters.set(s.character.id, s.character);
+          return `@${characterKey(s.character)}`;
+        }
+        usedLocations.set(s.location!.id, s.location!);
+        return `@${locationKey(s.location!)}`;
+      });
+    }
+    if (loras.length > 0) {
+      params.activated_loras = loras.map((l) => l.file);
+      params.loras_multipliers = loras.map((l) => l.strength).join(' ');
+    }
+    return {
+      key: clipKey(queueId),
+      label: `Clip ${clip.index} (cues ${clip.firstCue}-${clip.lastCue})`,
+      queue_id: queueId,
+      params,
+    };
+  });
+
+  const referenceModel = settings.referenceModelType.trim();
+  const imageParams = (prompt: string, resolution: string) => ({
+    model_type: referenceModel,
+    settings_version: settingsVersion,
+    prompt,
+    resolution: resolution.trim(),
+    image_mode: 1,
+    batch_size: 1,
+  });
+  // Keep the treatment's order, so C1 comes before C2 whatever clip used it first.
+  const referenceTasks: StoryboardTask[] = [
+    ...treatment.characters
+      .filter((c) => usedCharacters.has(c.id))
+      .map((c) => ({
+        key: characterKey(c),
+        label: `${c.name.trim()} (${c.id})`,
+        params: imageParams(characterSheetPrompt(c, visualStyle), settings.characterResolution),
+      })),
+    ...treatment.locations
+      .filter((l) => usedLocations.has(l.id))
+      .map((l) => ({
+        key: locationKey(l),
+        label: `${l.name.trim()} (${l.id})`,
+        params: imageParams(locationSheetPrompt(l, visualStyle), settings.locationResolution),
+      })),
+  ];
+
+  return {
+    storyboard: {
+      format: STORYBOARD_FORMAT,
+      version: STORYBOARD_VERSION,
+      generated_by: 'SRT2VID',
+      title: (treatment.title || run.name).trim(),
+      srt_file_name: run.srtFileName,
+      pause_after: settings.pauseAfterReferences ? ['references'] : [],
+      stages: [
+        { name: 'references', tasks: referenceTasks },
+        { name: 'video', tasks: videoTasks },
+      ],
+    },
+    summary: {
+      characterReferences: usedCharacters.size,
+      locationReferences: usedLocations.size,
+      clipsWithReferences: withRefs,
+      clipsWithoutReferences: clips.length - withRefs,
+    },
+  };
+}

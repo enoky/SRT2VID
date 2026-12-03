@@ -23,6 +23,7 @@ import {
 } from '../utils/exporter';
 import { frameGridFormula, getFrameGrid } from '../utils/frameGrid';
 import { HelpPopover } from './HelpPopover';
+import { StoryboardCard } from './StoryboardCard';
 
 interface ExportTabProps {
   run: RunRecord | null;
@@ -434,6 +435,15 @@ export function ExportTab({
           </button>
         </div>
       </section>
+
+      <StoryboardCard
+        run={run}
+        clips={clips}
+        exportSettings={exportSettings}
+        styleSettings={styleSettings}
+        onUpdateExportSettings={onUpdateExportSettings}
+        clipProblemCount={problems.length}
+      />
 
       {/* Downloads & Preview Card */}
       {(bundle || brandingQueueStr) && (

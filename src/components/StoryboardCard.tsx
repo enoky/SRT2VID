@@ -1,0 +1,267 @@
+import { useMemo, useState } from 'react';
+import JSZip from 'jszip';
+import { AlertCircle, Archive, CheckCircle2, Users } from 'lucide-react';
+import { REF2VA_MODEL_SUGGESTIONS, REFERENCE_IMAGE_MODEL_SUGGESTIONS } from '../constants';
+import type { ClipRecord, ExportSettings, RunRecord, StoryboardSettings, StyleSettings } from '../types';
+import { buildManifestCsv, buildManifestJson, sanitizeFileStem } from '../utils/exporter';
+import { STORYBOARD_FILE, buildStoryboard, checkStoryboard, resolveStoryboardSettings } from '../utils/storyboard';
+import { HelpPopover } from './HelpPopover';
+
+interface StoryboardCardProps {
+  run: RunRecord;
+  clips: ClipRecord[];
+  exportSettings: ExportSettings;
+  styleSettings: StyleSettings;
+  onUpdateExportSettings: (next: ExportSettings) => void;
+  /** Number of clips with errors, missing prompts or illegal frame counts. */
+  clipProblemCount: number;
+}
+
+const inputClass =
+  'w-full min-h-[44px] rounded-lg border border-[#D4CEC2] dark:border-[#34303B] bg-[#FAF8F4] dark:bg-[#121116] px-3.5 py-2 text-sm font-mono-tabular text-[#1C1917] dark:text-[#EDE8DF]';
+const labelClass = 'block text-sm font-medium text-[#3F3A35] dark:text-[#D9D3C7] mb-1.5';
+
+function chipClass(selected: boolean): string {
+  return `min-h-[36px] rounded-md px-3 py-1 text-xs font-mono-tabular transition-colors whitespace-nowrap shrink-0 ${
+    selected
+      ? 'bg-[#C5A059]/20 text-[#7A5B1F] dark:text-[#DFC180] border border-[#C5A059]/50'
+      : 'bg-[#F3EFE7] dark:bg-[#232028] text-[#57534E] dark:text-[#B8B0A3]'
+  }`;
+}
+
+function triggerDownload(filename: string, blob: Blob) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function StoryboardCard({
+  run,
+  clips,
+  exportSettings,
+  styleSettings,
+  onUpdateExportSettings,
+  clipProblemCount,
+}: StoryboardCardProps) {
+  const [zipping, setZipping] = useState(false);
+  const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const settings = resolveStoryboardSettings(exportSettings);
+
+  const update = (patch: Partial<StoryboardSettings>) =>
+    onUpdateExportSettings({ ...exportSettings, storyboard: { ...settings, ...patch } });
+
+  const problems = useMemo(() => checkStoryboard(run, exportSettings), [run, exportSettings]);
+  const preview = useMemo(
+    () => (run.treatment && clips.length > 0 ? buildStoryboard(run, clips, exportSettings, styleSettings) : null),
+    [run, clips, exportSettings, styleSettings]
+  );
+
+  const download = async (force: boolean) => {
+    setMessage(null);
+    if (problems.length > 0 || !preview) {
+      setMessage({ kind: 'error', text: problems[0] || 'There are no clips in this run to export.' });
+      return;
+    }
+    if (!force && clipProblemCount > 0) {
+      setMessage({
+        kind: 'error',
+        text: `${clipProblemCount} clip${clipProblemCount === 1 ? ' has' : 's have'} errors, missing prompts, or illegal frame counts. Fix them on the Clips tab, or tap "Download anyway".`,
+      });
+      return;
+    }
+    setZipping(true);
+    try {
+      const stem = sanitizeFileStem(run.name);
+      const manifest = buildManifestJson(run, clips, exportSettings, styleSettings);
+      const zip = new JSZip();
+      zip.file(STORYBOARD_FILE, JSON.stringify(preview.storyboard, null, 2));
+      zip.file('manifest.json', JSON.stringify(manifest, null, 2));
+      zip.file('manifest.csv', buildManifestCsv(manifest.clips));
+      const blob = await zip.generateAsync({ type: 'blob' });
+      triggerDownload(`${stem}_storyboard.zip`, blob);
+      setMessage({ kind: 'ok', text: `Downloaded ${stem}_storyboard.zip.` });
+    } catch (err) {
+      setMessage({ kind: 'error', text: `The storyboard could not be built: ${(err as Error).message}` });
+    } finally {
+      setZipping(false);
+    }
+  };
+
+  const summary = preview?.summary;
+
+  return (
+    <section className="rounded-xl border border-[#DDD7CB] dark:border-[#2A2730] bg-white dark:bg-[#19171D] p-5 sm:p-6 space-y-4">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-semibold text-[#1C1917] dark:text-[#F2EDE4]">
+            Storyboard with consistent characters (Ref2VA)
+          </h2>
+          <p className="text-sm text-[#6B655E] dark:text-[#A69F93] mt-0.5">
+            One bundle for a chained queue runner: it draws a reference image of each recurring character and
+            location, then makes every clip with MiniMax H3 Ref2VA, given the images of who and where is in it.
+          </p>
+        </div>
+        <HelpPopover
+          title="Storyboard export"
+          text="The storyboard uses the resolution and first queue id above, and the run's frame grid, which must be MiniMax H3. A character counts as being in a clip when the clip's prompt names them by tag. The bundle format is described in docs/storyboard-format.md."
+        />
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="sm:col-span-2">
+          <label htmlFor="storyboard-video-model" className={labelClass}>
+            Video model type
+          </label>
+          <input
+            id="storyboard-video-model"
+            type="text"
+            value={settings.videoModelType}
+            onChange={(e) => update({ videoModelType: e.target.value })}
+            className={inputClass}
+          />
+          <div className="flex flex-wrap gap-2 mt-2">
+            {REF2VA_MODEL_SUGGESTIONS.map((m) => (
+              <button key={m} type="button" onClick={() => update({ videoModelType: m })} className={chipClass(settings.videoModelType === m)}>
+                {m}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="sm:col-span-2">
+          <label htmlFor="storyboard-reference-model" className={labelClass}>
+            Reference image model type
+          </label>
+          <input
+            id="storyboard-reference-model"
+            type="text"
+            value={settings.referenceModelType}
+            onChange={(e) => update({ referenceModelType: e.target.value })}
+            className={inputClass}
+          />
+          <div className="flex flex-wrap gap-2 mt-2">
+            {REFERENCE_IMAGE_MODEL_SUGGESTIONS.map((m) => (
+              <button key={m} type="button" onClick={() => update({ referenceModelType: m })} className={chipClass(settings.referenceModelType === m)}>
+                {m}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div>
+          <label htmlFor="storyboard-character-res" className={labelClass}>
+            Character reference size
+          </label>
+          <input
+            id="storyboard-character-res"
+            type="text"
+            value={settings.characterResolution}
+            onChange={(e) => update({ characterResolution: e.target.value })}
+            className={inputClass}
+          />
+        </div>
+
+        <div>
+          <label htmlFor="storyboard-location-res" className={labelClass}>
+            Location reference size
+          </label>
+          <input
+            id="storyboard-location-res"
+            type="text"
+            value={settings.locationResolution}
+            onChange={(e) => update({ locationResolution: e.target.value })}
+            className={inputClass}
+          />
+        </div>
+
+        <div className="sm:col-span-2 space-y-2.5">
+          {(
+            [
+              ['includeLocations', "Also give each clip an image of its scene's location"],
+              ['pauseAfterReferences', 'Pause after the reference images, so I can check or replace them first'],
+              ['applyLoras', "Use the LoRAs above on the clips too (they were trained for other models, so test first)"],
+            ] as const
+          ).map(([key, text]) => (
+            <label key={key} className="flex items-start gap-3 text-sm text-[#3F3A35] dark:text-[#D9D3C7] min-h-[32px]">
+              <input
+                type="checkbox"
+                checked={settings[key]}
+                onChange={(e) => update({ [key]: e.target.checked } as Partial<StoryboardSettings>)}
+                className="mt-0.5 h-5 w-5 shrink-0 accent-[#9A742B] dark:accent-[#C5A059]"
+              />
+              <span>{text}</span>
+            </label>
+          ))}
+        </div>
+      </div>
+
+      {problems.length > 0 ? (
+        <div role="alert" className="space-y-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-700 dark:text-red-300">
+          {problems.map((p) => (
+            <div key={p} className="flex items-start gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{p}</span>
+            </div>
+          ))}
+        </div>
+      ) : (
+        summary && (
+          <div className="flex items-start gap-2.5 rounded-lg border border-[#C5A059]/40 bg-[#C5A059]/10 px-4 py-3 text-sm text-[#5C4518] dark:text-[#DFC180]">
+            <Users className="h-5 w-5 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>
+              {summary.characterReferences} character and {summary.locationReferences} location reference
+              image{summary.characterReferences + summary.locationReferences === 1 ? '' : 's'}, then {clips.length} clip
+              {clips.length === 1 ? '' : 's'}: {summary.clipsWithReferences} with references,{' '}
+              {summary.clipsWithoutReferences} from the prompt alone.
+            </span>
+          </div>
+        )
+      )}
+
+      {message && (
+        <div
+          role={message.kind === 'error' ? 'alert' : 'status'}
+          className={`flex items-start gap-2 rounded-lg px-3.5 py-2.5 text-sm ${
+            message.kind === 'error'
+              ? 'border border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300'
+              : 'border border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
+          }`}
+        >
+          {message.kind === 'error' ? (
+            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+          ) : (
+            <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+          )}
+          <span>{message.text}</span>
+        </div>
+      )}
+
+      <div className="flex flex-wrap gap-2.5 pt-1">
+        <button
+          type="button"
+          disabled={zipping || problems.length > 0}
+          onClick={() => download(false)}
+          className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-lg bg-[#9A742B] hover:bg-[#826122] dark:bg-[#C5A059] dark:hover:bg-[#D4B06A] disabled:opacity-50 disabled:cursor-not-allowed px-5 py-2.5 text-sm font-semibold text-white dark:text-[#141216] whitespace-nowrap shrink-0"
+        >
+          <Archive className="h-4 w-4" aria-hidden="true" />
+          {zipping ? 'Building .zip…' : 'Download storyboard (.zip)'}
+        </button>
+        {clipProblemCount > 0 && (
+          <button
+            type="button"
+            disabled={zipping || problems.length > 0}
+            onClick={() => download(true)}
+            className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-lg border border-[#D4CEC2] dark:border-[#34303B] hover:bg-[#F3EFE7] dark:hover:bg-[#232028] disabled:opacity-50 px-4 py-2.5 text-sm font-medium text-[#1C1917] dark:text-[#EDE8DF] whitespace-nowrap shrink-0"
+          >
+            Download anyway, flags and all
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}

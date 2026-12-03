@@ -39,6 +39,7 @@ Built and calibrated for long-form narrated YouTube video essays (including **Ev
 - **WanGP Export Bundle**
   - Defaults to `ltx2_25_22B_distilled` with LoRA trigger prepending (e.g. `ANIMSTY`), `1280x704` landscape or `704x1280` portrait resolutions (multiples of 64), and pre-export frame/error validation.
   - Exports `queue.json`, `manifest.json`, `manifest.csv` (UTF-8 BOM), branding-only queues, or a combined `.zip` archive.
+  - **Storyboard with consistent characters**: on a MiniMax H3 run, `<run>_storyboard.zip` asks a chained queue runner to draw one reference image per recurring character and location, then make every clip with H3 Ref2VA (default `minimax_h3_ref2va_pdd`, 8 steps) given those images. Format: [docs/storyboard-format.md](docs/storyboard-format.md).
 
 ---
 

@@ -488,15 +488,17 @@ Write LTX 2.5 cinematographic prose:
   5. At most ONE deliberate camera move (slow push in, gentle pull back, steady pan, subtle tilt, smooth tracking glide, crane up) or a locked-off frame. Never combine two camera moves.
 
 Unify merged beats & align with narration:
-- Each clip gives "show" or "unified shot beats" derived from its narration lines. Honor that visual intent completely—it outranks the default location or cast if the metaphor belongs elsewhere.
-- When a clip merges multiple lines ("unified shot beats"), fuse them into ONE cohesive continuous shot in a single setting where the opening action evolves naturally into the closing beat (via light shift, reflection reveal, camera glide, or grounded surreal transformation). Never mash unrelated rooms together and never insert cuts ("cut to", "transition to").
+- Each clip gives "show" or "beats" derived from its narration lines. Honor that visual intent completely—it outranks the scene's default location or cast.
+- Each clip names its "setting": stage the whole clip in that one place, described from its LOCATION or OTHER SETTINGS entry. Never open a doorway, window, shadow, or reflection onto a second place.
+- When a clip merges multiple lines ("beats"), fuse them into ONE continuous shot where the opening action evolves naturally into the closing beat (via light shift, reflection reveal, camera glide, or grounded surreal transformation). A beat planned somewhere else is carried by an object, light, or reflection inside the setting, not by visiting that place. Never insert cuts ("cut to", "transition to").
+- Each clip names its "cast": show exactly those people and nobody else. When the cast is nobody, show no person at all, only hands or a distant figure if the image itself names them.
 - Grounded surrealism is welcome when the beat calls for it—describe impossible physics with calm, concrete physical precision (how shadows fall, how water ripples, how reflections move). Never use unfilmable buzzwords (vibrational energy, astral aura, planes of consciousness, mystical frequencies).
 - No readable text, letters, diagrams, captions, or legible pages. Books or notebooks may appear closed or from afar without readable writing.
 
 Style, motion, and silence hygiene:
 - Every clip MUST contain clearly visible physical movement: hands working, water rippling, cloth or hair catching a draft, reflections shifting, rain streaking, prisms sweeping across a surface, doors opening, steam rising. Never a frozen scene or a person standing motionless.
 - Aim closely for the word target given per clip. Spend words on visual composition, directional light, and evolving motion—skip microscopic details LTX 2.5 cannot resolve cleanly.
-- Characters: refer to them by their short tag. Give full appearance only on the first close shot of that character in the scene, never both tag and full description together.
+- Characters: refer to them by their tag exactly as given, word for word and starting with "the" (the restless man, early forties, slate t-shirt, rests...). Never shorten, paraphrase, or capitalize it mid-sentence. Give full appearance only on the first close shot of that character in the scene, never both tag and full description together.
 - When the style is fixed (such as muted 1990s cel anime with LoRA), NEVER write style words (anime, cel, cel-shaded, two-tone, line art, watercolor, ink outlines, painterly, film grain, desaturated, photorealistic, live-action). Instead stage clean silhouettes, bold atmospheric lighting, flowing fabric/water/weather, and uncluttered backgrounds that animate cleanly in that medium.
 - Never use AI quality buzzwords: cinematic, stunning, epic, beautiful, breathtaking, masterpiece, 4k, 8k, hyperrealistic, award-winning. No quotation marks.
 - Nobody speaks, recites, chants, or moves their lips: people act in complete silence.

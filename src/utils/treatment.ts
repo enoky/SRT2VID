@@ -505,6 +505,24 @@ export function getSuggestedShot(
   return COVERAGE[1 + ((posInScene - 1 + sceneNumber) % 7)];
 }
 
+function lowerFirst(text: string): string {
+  const t = (text || '').trim();
+  // Acronyms ("NASA") keep their capitals.
+  return /^[A-Z][a-z]/.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t;
+}
+
+/** How prompts name a character: "the" and its tag, word for word ("the young seeker, early twenties, ..."). */
+export function characterPhrase(character: TreatmentCharacter): string {
+  const tag = lowerFirst(character.tag);
+  return /^(the|a|an)\s/i.test(tag) ? tag : `the ${tag}`;
+}
+
+/** How prompts name a location: "the Quiet Bedroom", never "the The Quiet Bedroom". */
+export function locationPhrase(location: TreatmentLocation): string {
+  const name = (location.name || '').trim();
+  return /^the\s/i.test(name) ? `the ${name.slice(4).trim()}` : `the ${name}`;
+}
+
 export function expandIdsInImage(
   imageText: string,
   characters: TreatmentCharacter[],
@@ -513,15 +531,72 @@ export function expandIdsInImage(
   const charById = new Map(characters.map((c) => [c.id.toUpperCase(), c]));
   const locById = new Map(locations.map((l) => [l.id.toUpperCase(), l]));
 
-  return imageText
+  const expanded = (imageText || '')
     .replace(/\bC\d+\b/gi, (match) => {
       const c = charById.get(match.toUpperCase());
-      return c ? c.tag : match;
+      return c ? characterPhrase(c) : match;
     })
     .replace(/\bL\d+\b/gi, (match) => {
       const l = locById.get(match.toUpperCase());
-      return l ? `the ${l.name}` : match;
+      return l ? locationPhrase(l) : match;
     });
+  // An ID that opened the line ("C4 walks...") now reads "the ...": capitalize the sentence start again.
+  return expanded.charAt(0).toUpperCase() + expanded.slice(1);
+}
+
+/** One line's planned image inside a clip: where it is set and who it shows. */
+export interface ClipBeat {
+  cue: number;
+  /** The image with IDs expanded into words. */
+  text: string;
+  /** The location the image names, or the scene's location when it names none. */
+  locationId?: string;
+  characterIds: string[];
+}
+
+function idsIn(text: string, pattern: RegExp, known: Set<string>): string[] {
+  const found: string[] = [];
+  for (const match of (text || '').match(pattern) || []) {
+    const id = match.toUpperCase();
+    if (known.has(id) && !found.includes(id)) found.push(id);
+  }
+  return found;
+}
+
+/** The planned images of a clip's lines, in order, with repeated images given once. */
+export function clipBeats(
+  clip: Pick<ClipRecord, 'firstCue' | 'lastCue'>,
+  treatment: Treatment,
+  scene?: TreatmentScene
+): ClipBeat[] {
+  const canonical = (list: Array<{ id: string }>) => new Map(list.map((x) => [x.id.toUpperCase(), x.id]));
+  const charIds = canonical(treatment.characters);
+  const locIds = canonical(treatment.locations);
+  const beats: ClipBeat[] = [];
+  let previous = '';
+  for (let cue = clip.firstCue; cue <= clip.lastCue; cue++) {
+    const raw = (treatment.images?.[cue] || '').trim();
+    if (!raw || raw === previous) continue;
+    previous = raw;
+    const locations = idsIn(raw, /\bL\d+\b/gi, new Set(locIds.keys())).map((id) => locIds.get(id)!);
+    beats.push({
+      cue,
+      text: expandIdsInImage(raw, treatment.characters, treatment.locations),
+      locationId: locations[0] ?? scene?.location,
+      characterIds: idsIn(raw, /\bC\d+\b/gi, new Set(charIds.keys())).map((id) => charIds.get(id)!),
+    });
+  }
+  return beats;
+}
+
+/**
+ * The one place a clip is staged in. A clip is a single take, so when its lines' images are set in
+ * different places it takes the place of the first image that shows a person (people are hard to move
+ * elsewhere, objects and light are easy), else of its first image, else the scene's location.
+ */
+export function clipSettingId(beats: ClipBeat[], scene?: TreatmentScene): string | undefined {
+  const withPeople = beats.find((b) => b.characterIds.length > 0 && b.locationId);
+  return withPeople?.locationId ?? beats.find((b) => b.locationId)?.locationId ?? scene?.location;
 }
 
 function isDrawnOrAnimeStyle(styleFixed: string): boolean {
@@ -581,15 +656,27 @@ export function buildSceneUserMessage(params: {
     );
   }
 
-  // 4. LOCATION
-  const loc = treatment.locations.find(
-    (l) => l.id.toUpperCase() === scene.location.toUpperCase()
-  );
-  if (loc) {
-    sections.push(`LOCATION\n${loc.name}: ${loc.description}`);
-  } else {
-    sections.push(`LOCATION\n${scene.location}: primary setting for this scene`);
+  // 4. LOCATION, and the other places this scene's clips are set in
+  const findLocation = (id: string | undefined) =>
+    id ? treatment.locations.find((l) => l.id.toUpperCase() === id.toUpperCase()) : undefined;
+  const clipPlans = sceneClips.map((clip) => {
+    const beats = clipBeats(clip, treatment, scene);
+    return { clip, beats, setting: findLocation(clipSettingId(beats, scene)) };
+  });
+  const loc = findLocation(scene.location);
+  const locationLines = [
+    loc ? `LOCATION\n${loc.name}: ${loc.description}` : `LOCATION\n${scene.location}: primary setting for this scene`,
+  ];
+  const otherSettings = clipPlans
+    .map((p) => p.setting)
+    .filter((l, i, all): l is TreatmentLocation => Boolean(l) && l !== loc && all.indexOf(l) === i);
+  if (otherSettings.length > 0) {
+    locationLines.push(
+      "OTHER SETTINGS, for the clips whose setting names them",
+      ...otherSettings.map((l) => `${l.name}: ${l.description}`)
+    );
   }
+  sections.push(locationLines.join('\n'));
 
   // 5 & 6. CHARACTERS and OTHER CHARACTERS
   const allowed = getAllowedCharacters(treatment.characters, scene.first_cue, scene.last_cue);
@@ -600,8 +687,8 @@ export function buildSceneUserMessage(params: {
   if (sceneChars.length > 0) {
     sections.push(
       [
-        'CHARACTERS (name them by their tag; full appearance at most once, for their first close shot in this scene)',
-        ...sceneChars.map((c) => `${c.name} | tag: ${c.tag} | full appearance: ${c.appearance}`),
+        'CHARACTERS (name them by their tag, word for word; full appearance at most once, for their first close shot in this scene)',
+        ...sceneChars.map((c) => `${c.name} | tag: ${characterPhrase(c)} | full appearance: ${c.appearance}`),
       ].join('\n')
     );
   }
@@ -610,7 +697,7 @@ export function buildSceneUserMessage(params: {
     sections.push(
       [
         "OTHER CHARACTERS YOU MAY USE, only if a line's image calls for one",
-        ...otherChars.map((c) => `${c.name} | tag: ${c.tag} | full appearance: ${c.appearance}`),
+        ...otherChars.map((c) => `${c.name} | tag: ${characterPhrase(c)} | full appearance: ${c.appearance}`),
       ].join('\n')
     );
   }
@@ -639,42 +726,47 @@ export function buildSceneUserMessage(params: {
   }
 
   // 9. Scene context
+  // Scene ideas are written with IDs ("C1 paces L1"): the writer gets words.
+  const idea = (s: TreatmentScene) => expandIdsInImage(s.idea, treatment.characters, treatment.locations);
   const contextLines: string[] = [];
-  if (prevScene) contextLines.push(`Previous scene: ${prevScene.idea}`);
-  contextLines.push(`THIS SCENE: ${scene.idea}`);
-  if (nextScene) contextLines.push(`Next scene: ${nextScene.idea}`);
+  if (prevScene) contextLines.push(`Previous scene: ${idea(prevScene)}`);
+  contextLines.push(`THIS SCENE: ${idea(scene)}`);
+  if (nextScene) contextLines.push(`Next scene: ${idea(nextScene)}`);
   sections.push(contextLines.join('\n'));
 
   // 10. CLIPS
+  const charById = new Map(treatment.characters.map((c) => [c.id, c]));
   const clipLines = ['CLIPS'];
-  sceneClips.forEach((clip, pos) => {
+  clipPlans.forEach(({ clip, beats, setting }, pos) => {
     const words = targetWords(clip.actualSeconds);
     const isHook = Boolean(openingHookClipIndices?.has(clip.index));
     const suggested = getSuggestedShot(pos, scene.number, clip.actualSeconds, {
       isOpeningHook: isHook,
     });
 
-    const cueImages: string[] = [];
-    for (let cueNum = clip.firstCue; cueNum <= clip.lastCue; cueNum++) {
-      const rawImg = treatment.images[cueNum];
-      if (rawImg) {
-        const expanded = expandIdsInImage(rawImg, treatment.characters, treatment.locations);
-        if (cueImages[cueImages.length - 1] !== expanded) {
-          cueImages.push(expanded);
-        }
-      }
-    }
-
     const lineCount = clip.lastCue - clip.firstCue + 1;
     let showDirective: string;
-    if (cueImages.length === 0) {
+    if (beats.length === 0) {
       showDirective = 'show: concrete moving visual matching the narration';
-    } else if (cueImages.length === 1) {
-      showDirective = `show: ${cueImages[0]}`;
+    } else if (beats.length === 1) {
+      showDirective = `show: ${beats[0].text}`;
     } else {
-      const numberedBeats = cueImages.map((img, i) => `${i + 1}) ${img}`).join(' -> ');
-      showDirective = `unified shot beats (fuse into ONE continuous take in one setting, no cuts): ${numberedBeats}`;
+      const numberedBeats = beats.map((b, i) => `${i + 1}) ${b.text}`).join(' -> ');
+      const onePlace = beats.every((b) => !b.locationId || b.locationId === setting?.id);
+      showDirective = onePlace
+        ? `beats (one continuous take, no cuts): ${numberedBeats}`
+        : `beats (one continuous take in its setting, no cuts; a beat planned elsewhere becomes an object, light, or reflection inside the setting, never a second place): ${numberedBeats}`;
     }
+    const settingField = setting ? ` | setting: ${setting.name}` : '';
+    // Who the planned images show. With images planned and nobody named, nobody is on screen.
+    const castIds = Array.from(new Set(beats.flatMap((b) => b.characterIds)));
+    const castNames = castIds.map((id) => charById.get(id)).filter((c): c is TreatmentCharacter => Boolean(c));
+    const castField =
+      castNames.length > 0
+        ? ` | cast: ${castNames.map(characterPhrase).join('; ')}`
+        : beats.length > 0
+          ? ' | cast: nobody (no person, only hands or a figure if the image itself names them)'
+          : '';
 
     const hookTag = isHook ? ' | [OPENING HOOK]' : '';
     const partSuffix =
@@ -685,7 +777,7 @@ export function buildSceneUserMessage(params: {
         : 'narration';
 
     clipLines.push(
-      `clip ${clip.index} | ${clip.actualSeconds.toFixed(1)} s | about ${words} words${hookTag} | ${showDirective} | suggested framing: ${suggested}${partSuffix} | ${narrationLabel}: ${clip.narration}`
+      `clip ${clip.index} | ${clip.actualSeconds.toFixed(1)} s | about ${words} words${hookTag}${settingField}${castField} | ${showDirective} | suggested framing: ${suggested}${partSuffix} | ${narrationLabel}: ${clip.narration}`
     );
   });
   sections.push(clipLines.join('\n'));

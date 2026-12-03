@@ -326,10 +326,20 @@ export const DEFAULT_CUT_SETTINGS: CutSettings = {
 
 // Ref2VA storyboard export. Model types are WanGP preset names (defaults/*.json in WanGP).
 export const REF2VA_MODEL_SUGGESTIONS = [
+  'minimax_h3_fasth3_omni',
   'minimax_h3_ref2va_pdd',
   'minimax_h3_ref2va_pruned_pdd',
   'minimax_h3_ref2va_ptd_refasymopd',
+  'minimax_h3_ref2va_pruned_ptd_refasymopd',
+  'minimax_h3_ref2va_hyperflow',
 ] as const;
+
+/**
+ * WanGP presets built on the H3 Ref2VA architecture, so they read reference images: every *ref2va* preset,
+ * FastH3 Omni (fasth3) and the Singularity fine-tunes. The Voice Clone preset (tts_ref2va) makes audio only.
+ */
+export const REF2VA_MODEL_PATTERN = /ref2va|fasth3|singularity/;
+export const NOT_VIDEO_MODEL_PATTERN = /(^|_)tts_/;
 
 export const REFERENCE_IMAGE_MODEL_SUGGESTIONS = [
   'minimax_h3_image',
@@ -341,7 +351,8 @@ export const REFERENCE_IMAGE_MODEL_SUGGESTIONS = [
 export const REF2VA_MAX_IMAGES = 9;
 
 export const DEFAULT_STORYBOARD_SETTINGS: StoryboardSettings = {
-  videoModelType: 'minimax_h3_ref2va_pdd',
+  // FastH3 Omni: 8 steps, faster than Ref2VA PDD at the same VRAM, distilled with reference images.
+  videoModelType: 'minimax_h3_fasth3_omni',
   referenceModelType: 'minimax_h3_image',
   characterResolution: '1024x1536',
   locationResolution: '1536x1024',

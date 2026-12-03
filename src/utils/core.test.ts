@@ -12,7 +12,7 @@ import {
   MODEL_CATALOG,
   SAMPLE_SRT_20,
 } from '../constants';
-import type { AskJsonFn, RunRecord, Treatment } from '../types';
+import type { AskJsonFn, ClipRecord, RunRecord, Treatment } from '../types';
 import {
   analyzeVisualVariety,
   checkSceneClips,
@@ -40,7 +40,10 @@ import { parseSrt } from './srt';
 import { buildStoryboard, charactersInClip, checkStoryboard, splitAudioSentence } from './storyboard';
 import {
   buildSceneUserMessage,
+  clipBeats,
+  clipSettingId,
   defensiveJsonParse,
+  expandIdsInImage,
   getStoryCues,
   parseTreatmentText,
   repairScenes,
@@ -944,7 +947,8 @@ test('buildSceneUserMessage unifies merged cues, injects creative direction, ope
   assert.match(msg, /\[OPENING HOOK\]/);
   assert.match(msg, /AVOID OVERUSED MOTIFS/);
   assert.match(msg, /candlelight, dust motes/);
-  assert.match(msg, /unified shot beats \(fuse into ONE continuous take in one setting, no cuts\)/);
+  assert.match(msg, /\| setting: Rain-lit kitchen \| cast: nobody /);
+  assert.match(msg, /beats \(one continuous take, no cuts\): 1\) Steam curling/);
   assert.match(msg, /SOUND: OFF \(clips are muted for voiceover/);
   assert.match(msg, new RegExp(`^clip ${firstStory.index} \\|`, 'm'));
 });
@@ -1053,7 +1057,8 @@ test('Storyboard export binds recurring characters and locations to Ref2VA refer
   const weaver = String(weaverTask.params.prompt);
   assert.match(weaver, /^subject_definitions:\n<Subject 1> is the person in <Picture 1>, known as The weaver/);
   assert.match(weaver, /\n<Subject 2> is the place shown in <Picture 2>: Stone courtyard\./);
-  assert.match(weaver, /\nsummary:\n\[reference generation\] The weaver works at dawn\.\n/);
+  // No planned images here, so the summary is the shot's first sentence (never the whole scene's idea).
+  assert.match(weaver, /\nsummary:\n\[reference generation\] Wide frame of the stone courtyard as <Subject 1> threads silver yarn through a wooden loom\.\n/);
   assert.match(weaver, /\n\[Shot 1\] Wide frame of the stone courtyard as <Subject 1> threads silver yarn.* Soft graphite lines\.\n/);
   assert.match(weaver, /\noverall_soundscape: soft clack of the loom, no music, no speech\.\nnon_diegetic_music: N\/A$/);
 
@@ -1089,4 +1094,83 @@ test('Storyboard matches a scene character on a loose tag match, others only on 
   assert.deepEqual(charactersInClip('A lanky figure in a yellow coat runs past.', scene, characters).map((c) => c.id), []);
   assert.deepEqual(charactersInClip('The lanky courier with a yellow raincoat runs past.', scene, characters).map((c) => c.id), ['C2']);
   assert.deepEqual(splitAudioSentence('A loom turns. Audio: rain, no music.'), { description: 'A loom turns.', audio: 'rain, no music.' });
+});
+
+test("Storyboard and shot writer follow each line's planned image: its place, its people, words not IDs", () => {
+  const characters: Treatment['characters'] = [
+    { id: 'C1', name: 'The Sleeper', kind: 'recurring', tag: 'Restless man, early forties, slate t-shirt', appearance: 'lean man, slate t-shirt' },
+    { id: 'C5', name: 'Tat the Son', kind: 'example', lines: '3-6', tag: 'Young seeker, early twenties, linen tunic', appearance: 'young man, linen tunic' },
+    { id: 'C6', name: 'The Typographer', kind: 'example', lines: '1-2', tag: 'Printmaker, fifties, wire spectacles', appearance: 'older man' },
+  ];
+  const locations: Treatment['locations'] = [
+    { id: 'L1', name: 'The Quiet Bedroom', description: 'Dark bedroom, closed shutters.' },
+    { id: 'L2', name: 'The Dim Hallway', description: 'Narrow hallway, humming fridge.' },
+    { id: 'L3', name: 'The Mountain Path', description: 'Limestone trail above clouds.' },
+  ];
+  const treatment: Treatment = {
+    title: 'Shutters',
+    look: { style: 'Live action.', palette: '', camera: '', light: '', texture: '' },
+    characters,
+    locations,
+    scenes: [{ number: 1, first_cue: 1, last_cue: 6, location: 'L1', characters: ['C1'], idea: 'C1 lies awake in L1 while C5 climbs L3.' }],
+    images: {
+      1: 'C6 setting metal type under a lamp',
+      2: 'Slow dolly down L2 toward the humming fridge',
+      3: 'C5 climbing L3 above the clouds',
+      4: 'C1 shifting under linen in L1',
+      5: 'C5 pausing on L3 beside olive trees',
+    },
+    styleFixed: '',
+    sound: false,
+  };
+  const scene = treatment.scenes[0];
+  const clip = (index: number, firstCue: number, lastCue: number, prompt: string): ClipRecord =>
+    ({
+      id: `c${index}`, runId: 'r', index, firstCue, lastCue, partIndex: 1, partTotal: 1, frames: 158, actualSeconds: 6.58,
+      narration: 'line', prompt, source: 'ai', status: 'ready', issues: [], rewritten: false, sceneNumber: 1,
+    }) as unknown as ClipRecord;
+
+  // IDs become words: "the restless man, ...", and "the Quiet Bedroom" rather than "the The Quiet Bedroom".
+  assert.equal(
+    expandIdsInImage('C1 shifting under linen in L1', characters, locations),
+    'The restless man, early forties, slate t-shirt shifting under linen in the Quiet Bedroom'
+  );
+
+  // A merged clip whose images are in two places is staged in the place of its people.
+  const merged = clipBeats({ firstCue: 2, lastCue: 3 }, treatment, scene);
+  assert.deepEqual(merged.map((b) => b.locationId), ['L2', 'L3']);
+  assert.equal(clipSettingId(merged, scene), 'L3');
+  const msg = buildSceneUserMessage({ treatment, scene, sceneClips: [clip(1, 2, 3, ''), clip(2, 1, 1, '')] });
+  assert.match(msg, /THIS SCENE: The restless man, early forties, slate t-shirt lies awake in the Quiet Bedroom while the young seeker/);
+  assert.match(msg, /OTHER SETTINGS, for the clips whose setting names them\nThe Mountain Path: Limestone trail above clouds\./);
+  assert.match(msg, /clip 1 \|[^\n]*\| setting: The Mountain Path \| cast: the young seeker, early twenties, linen tunic \| beats \(one continuous take in its setting, no cuts; a beat planned elsewhere becomes an object/);
+
+  const prompts = [
+    'Wide frame as the printmaker, fifties, wire spectacles sets metal type.',
+    'A slow dolly glides down a dark hallway toward a softly humming fridge.',
+    'Low angle as the young seeker, early twenties, linen tunic climbs a limestone trail.',
+    'Close shot as the restless man, early forties, slate t-shirt shifts under linen.',
+    'The young seeker, early twenties, linen tunic pauses beside gnarled olive trees.',
+  ];
+  const clips = prompts.map((p, i) => clip(i + 1, i + 1, i + 1, p));
+  const run = {
+    id: 'r', name: 'shutters', srtFileName: 's.srt', treatment,
+    cutSettings: { ...DEFAULT_CUT_SETTINGS, frameGrid: 'minimax_h3' as const },
+  } as unknown as RunRecord;
+  const { storyboard } = buildStoryboard(run, clips, DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS);
+  const [references, video] = storyboard.stages;
+  // Tat is an "example" but is shown in two clips, so he gets a picture; the typographer, in one clip, does not.
+  // The hallway gets its own picture instead of the scene's bedroom.
+  assert.deepEqual(references.tasks.map((t) => t.key), ['char_C1', 'char_C5', 'loc_L1', 'loc_L2', 'loc_L3']);
+  assert.deepEqual(video.tasks.map((t) => t.params.image_refs), [
+    ['@loc_L1'],
+    ['@loc_L2'],
+    ['@char_C5', '@loc_L3'],
+    ['@char_C1', '@loc_L1'],
+    ['@char_C5', '@loc_L3'],
+  ]);
+  const climb = String(video.tasks[2].params.prompt);
+  assert.match(climb, /\nsummary:\n\[reference generation\] <Subject 1> climbing the Mountain Path above the clouds\.\n/);
+  assert.match(climb, /\[Shot 1\] Low angle as <Subject 1> climbs a limestone trail\./);
+  assert.equal(/\b[CL]\d+\b/.test(climb), false, 'no raw IDs reach the model');
 });

@@ -102,8 +102,8 @@ export function StoryboardCard({
             Storyboard with consistent characters (Ref2VA)
           </h2>
           <p className="text-sm text-[#6B655E] dark:text-[#A69F93] mt-0.5">
-            One bundle for a chained queue runner: it draws a reference image of each recurring character and
-            location, then makes every clip with MiniMax H3 Ref2VA, given the images of who and where is in it.
+            One bundle for a chained queue runner: it draws a reference image of each character shown more than once
+            and each location, then makes every clip with MiniMax H3 Ref2VA, given the images of who and where is in it.
           </p>
         </div>
         <HelpPopover
@@ -182,7 +182,7 @@ export function StoryboardCard({
         <div className="sm:col-span-2 space-y-2.5">
           {(
             [
-              ['includeLocations', "Also give each clip an image of its scene's location"],
+              ['includeLocations', 'Also give each clip an image of its location'],
               ['pauseAfterReferences', 'Pause after the reference images, so I can check or replace them first'],
               ['applyLoras', "Use the LoRAs above on the clips too (they were trained for other models, so test first)"],
             ] as const

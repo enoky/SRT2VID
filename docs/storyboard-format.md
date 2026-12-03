@@ -1,7 +1,7 @@
 # Storyboard bundle format (version 1)
 
 SRT2VID's Export tab writes `<run>_storyboard.zip` for a chained WanGP queue runner. The runner
-makes a reference image for each recurring character and location, then generates every clip
+makes a reference image for each returning character and location, then generates every clip
 with a MiniMax H3 Ref2VA model that is given those images. The bundle holds all the story logic,
 so the runner only has to run the stages in order and fill in file paths.
 
@@ -101,6 +101,10 @@ A clip with references gets the six-section prompt Ref2VA expects: `subject_defi
 to it. Sections are separated by single line breaks, never blank lines, because WanGP reads a
 blank line as the start of a new sliding window.
 
-Characters come first in `image_refs`, at most four per clip, then the scene's location. A clip
+Characters come first in `image_refs`, at most four per clip, then the clip's location. A character
+gets a reference image when the treatment marks them recurring or when two or more clips show them.
+A clip's location is the place its lines' planned images name (the place of the first image showing a
+person, when they name several), else its scene's location. The `summary` describes the clip's own
+planned images, with IDs written out as words. A clip
 with no references (an intro or outro clip, for example) keeps its plain prompt and an empty
 `video_prompt_type`.

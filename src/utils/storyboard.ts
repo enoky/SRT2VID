@@ -1,6 +1,6 @@
 /**
  * Builds the storyboard bundle for a chained WanGP queue runner: a first stage of reference images
- * (one per recurring character, and per location), then a MiniMax H3 Ref2VA video stage whose clips
+ * (one per character seen in more than one clip or marked recurring, and per location), then a MiniMax H3 Ref2VA video stage whose clips
  * name those images by placeholder. The format is described in docs/storyboard-format.md.
  */
 import { DEFAULT_STORYBOARD_SETTINGS, REF2VA_MAX_IMAGES } from '../constants';
@@ -17,6 +17,7 @@ import type {
   TreatmentScene,
 } from '../types';
 import { assembleFinalPrompt, checkModelGridMismatch, parseLoras } from './exporter';
+import { clipBeats, clipSettingId, type ClipBeat } from './treatment';
 
 export const STORYBOARD_FORMAT = 'srt2vid-storyboard';
 export const STORYBOARD_VERSION = 1;
@@ -153,14 +154,16 @@ function tagOverlap(promptWords: Set<string>, tag: string): number {
 }
 
 /**
- * The recurring characters a clip shows, in scene order. Prompts refer to characters by their tag,
- * or by their full appearance on a first close shot, so a scene's own cast counts on a loose match
- * of the tag; characters from outside the scene count only on their exact tag, name or id.
+ * The characters a clip shows: first those its planned images name, then the scene's cast, then others.
+ * Prompts refer to characters by their tag, or by their full appearance on a first close shot, so a
+ * character the images name or the scene casts counts on a loose match of the tag; anyone else counts
+ * only on their exact tag, name or id.
  */
 export function charactersInClip(
   prompt: string,
   scene: TreatmentScene | undefined,
-  characters: TreatmentCharacter[]
+  characters: TreatmentCharacter[],
+  namedIds: string[] = []
 ): TreatmentCharacter[] {
   const lower = (prompt || '').toLowerCase();
   const promptWords = new Set(words(prompt));
@@ -172,12 +175,20 @@ export function charactersInClip(
   const loose = (c: TreatmentCharacter) =>
     tagOverlap(promptWords, c.tag) >= 0.6 || tagOverlap(promptWords, c.appearance) >= 0.6;
 
-  const recurring = characters.filter((c) => c.kind === 'recurring');
-  const inScene = recurring.filter((c) => sceneIds.has(c.id) && (exact(c) || loose(c)));
-  const others = recurring.filter((c) => !sceneIds.has(c.id) && exact(c));
-  // Scene order first, as the director listed the cast.
-  inScene.sort((a, b) => (scene?.characters || []).indexOf(a.id) - (scene?.characters || []).indexOf(b.id));
-  return [...inScene, ...others].slice(0, MAX_CHARACTERS_PER_CLIP);
+  const expected = (c: TreatmentCharacter) => namedIds.includes(c.id) || sceneIds.has(c.id);
+  const rank = (c: TreatmentCharacter) => {
+    const named = namedIds.indexOf(c.id);
+    if (named >= 0) return named;
+    const cast = (scene?.characters || []).indexOf(c.id);
+    return cast >= 0 ? namedIds.length + cast : Number.MAX_SAFE_INTEGER;
+  };
+  const found = characters.filter((c) => (expected(c) ? exact(c) || loose(c) : exact(c)));
+  // Images first, then the cast as the director listed it, then anyone else in treatment order.
+  return found
+    .map((c, i) => ({ c, i }))
+    .sort((a, b) => rank(a.c) - rank(b.c) || a.i - b.i)
+    .map(({ c }) => c)
+    .slice(0, MAX_CHARACTERS_PER_CLIP);
 }
 
 export function sceneOfClip(clip: ClipRecord, treatment: Treatment): TreatmentScene | undefined {
@@ -229,7 +240,7 @@ function bindTags(description: string, subjects: Subject[]): string {
 export function buildRef2vaPrompt(
   description: string,
   subjects: Subject[],
-  sceneIdea: string,
+  clipIdea: string,
   audio: string
 ): string {
   const definitions: string[] = [];
@@ -253,7 +264,8 @@ export function buildRef2vaPrompt(
     }
   });
   const bound = bindTags(description, subjects).replace(/\s*\n+\s*/g, ' ').trim();
-  const summary = firstSentence(sceneIdea) || firstSentence(bound);
+  // What this clip shows (its planned images), never the whole scene's idea: the model reads it as this shot.
+  const summary = firstSentence(bindTags(clipIdea, subjects), 400) || firstSentence(bound);
   return [
     'subject_definitions:',
     ...definitions,
@@ -327,20 +339,32 @@ export function buildStoryboard(
   const usedLocations = new Map<string, TreatmentLocation>();
   let withRefs = 0;
 
+  // First pass: who and where each clip shows.
+  const plans = clips.map((clip) => {
+    const isBrand = clip.brandSlot !== undefined || clip.source === 'brand';
+    const scene = isBrand ? undefined : sceneOfClip(clip, treatment);
+    const beats: ClipBeat[] = isBrand ? [] : clipBeats(clip, treatment, scene);
+    const named = Array.from(new Set(beats.flatMap((b) => b.characterIds)));
+    const characters = isBrand ? [] : charactersInClip(clip.prompt, scene, treatment.characters, named);
+    const location = isBrand ? undefined : locationsById.get(clipSettingId(beats, scene) || '');
+    return { scene, beats, characters, location };
+  });
+  // A picture is worth drawing for anyone the film shows more than once, whatever the treatment calls them.
+  const clipsShowing = new Map<string, number>();
+  for (const plan of plans) {
+    for (const c of plan.characters) clipsShowing.set(c.id, (clipsShowing.get(c.id) || 0) + 1);
+  }
+  const deservesPicture = (c: TreatmentCharacter) => c.kind === 'recurring' || (clipsShowing.get(c.id) || 0) >= 2;
+
   const videoTasks: StoryboardTask[] = clips.map((clip, i) => {
     const queueId = startId + i;
     const finalPrompt = assembleFinalPrompt(clip.prompt, style, loras);
-    const isBrand = clip.brandSlot !== undefined || clip.source === 'brand';
-    const scene = isBrand ? undefined : sceneOfClip(clip, treatment);
+    const { beats, characters, location } = plans[i];
 
-    const subjects: Subject[] = [];
-    if (!isBrand) {
-      for (const character of charactersInClip(clip.prompt, scene, treatment.characters)) {
-        subjects.push({ kind: 'character', character });
-      }
-      const location = settings.includeLocations && scene ? locationsById.get(scene.location) : undefined;
-      if (location) subjects.push({ kind: 'location', location });
-    }
+    const subjects: Subject[] = characters
+      .filter(deservesPicture)
+      .map((character) => ({ kind: 'character' as const, character }));
+    if (settings.includeLocations && location) subjects.push({ kind: 'location', location });
     subjects.splice(REF2VA_MAX_IMAGES);
 
     const params: Record<string, unknown> = {
@@ -356,7 +380,13 @@ export function buildStoryboard(
       // Split the sound sentence off first: a style line added at the end must stay in the description.
       const { description, audio } = splitAudioSentence(clip.prompt);
       const shot = assembleFinalPrompt(description, style, loras);
-      params.prompt = buildRef2vaPrompt(shot, subjects, scene?.idea || '', audio);
+      const clipIdea = beats
+        .map((b, n) => {
+          const text = b.text.replace(/[.!?\s]+$/, '');
+          return n > 0 ? text.replace(/^(The|A|An)\s/, (article) => article.toLowerCase()) : text;
+        })
+        .join(', then ');
+      params.prompt = buildRef2vaPrompt(shot, subjects, clipIdea ? `${clipIdea}.` : '', audio);
       params.video_prompt_type = 'I';
       params.image_refs = subjects.map((s) => {
         if (s.character) {

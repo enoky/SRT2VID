@@ -1029,6 +1029,11 @@ test('Storyboard export binds recurring characters and locations to Ref2VA refer
     'an LTX run must be refused'
   );
   assert.ok(checkStoryboard({ ...run, treatment: null }, exportSettings).some((p) => p.includes('treatment')));
+  assert.deepEqual(checkStoryboard(run, { ...exportSettings, resolution: '960x544' }), [], 'H3 video takes multiples of 32');
+  assert.ok(
+    checkStoryboard(run, { ...exportSettings, resolution: '960x540' }).some((p) => p.includes('multiples of 32')),
+    'but not other sizes'
+  );
 
   const { storyboard, summary } = buildStoryboard(run, clips, exportSettings, style);
   assert.equal(storyboard.format, 'srt2vid-storyboard');

@@ -18,6 +18,7 @@ import type {
 } from '../types';
 import { assembleFinalPrompt, checkModelGridMismatch, parseLoras } from './exporter';
 import { clipBeats, clipSettingId, type ClipBeat } from './treatment';
+import { getFrameGrid } from './frameGrid';
 
 export const STORYBOARD_FORMAT = 'srt2vid-storyboard';
 export const STORYBOARD_VERSION = 1;
@@ -84,12 +85,12 @@ function safeKeyPart(id: string): string {
   return (id || '').trim().replace(/[^A-Za-z0-9_-]+/g, '_') || 'x';
 }
 
-function isResolution64(value: string): boolean {
+function isResolutionMultiple(value: string, step: number): boolean {
   const match = /^(\d+)x(\d+)$/.exec((value || '').trim());
   if (!match) return false;
   const w = Number(match[1]);
   const h = Number(match[2]);
-  return w > 0 && h > 0 && w % 64 === 0 && h % 64 === 0;
+  return w > 0 && h > 0 && w % step === 0 && h % step === 0;
 }
 
 /** Problems that stop the storyboard from being written. An empty list means it can be built. */
@@ -114,12 +115,14 @@ export function checkStoryboard(
   if (!settings.referenceModelType.trim()) {
     problems.push('Choose a model type for the reference images.');
   }
-  for (const [label, value] of [
-    ['Video resolution', exportSettings.resolution],
-    ['Character reference size', settings.characterResolution],
-    ['Location reference size', settings.locationResolution],
+  // The video follows its frame grid's rule (32 for MiniMax H3); the reference images stay on 64.
+  const videoStep = getFrameGrid(run.cutSettings?.frameGrid).resolutionStep;
+  for (const [label, value, step] of [
+    ['Video resolution', exportSettings.resolution, videoStep],
+    ['Character reference size', settings.characterResolution, 64],
+    ['Location reference size', settings.locationResolution, 64],
   ] as const) {
-    if (!isResolution64(value)) problems.push(`${label} ${value || '(empty)'} must be WIDTHxHEIGHT in multiples of 64.`);
+    if (!isResolutionMultiple(value, step)) problems.push(`${label} ${value || '(empty)'} must be WIDTHxHEIGHT in multiples of ${step}.`);
   }
   return problems;
 }

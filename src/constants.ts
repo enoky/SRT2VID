@@ -32,6 +32,7 @@ export const FRAME_GRIDS: Record<FrameGridId, FrameGridSpec> = {
     maxFrames: 481,
     defaultModelType: 'ltx2_25_22B_distilled',
     modelFamilyPrefix: 'ltx2',
+    resolutionStep: 64,
   },
   minimax_h3: {
     id: 'minimax_h3',
@@ -42,6 +43,7 @@ export const FRAME_GRIDS: Record<FrameGridId, FrameGridSpec> = {
     maxFrames: 362,
     defaultModelType: 'minimax_h3_fl2va',
     modelFamilyPrefix: 'minimax_h3',
+    resolutionStep: 32,
   },
 };
 

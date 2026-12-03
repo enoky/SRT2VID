@@ -3,6 +3,6 @@
   - LTX 2.x (`ltx2`, the default): `8k + 1` values between `17` and `481` frames.
   - MiniMax H3 (`minimax_h3`): `17k + 5` values between `107` and `362` frames.
 - Keep grid rules in `FRAME_GRIDS` in `src/constants.ts`, and use the helpers in `src/utils/frameGrid.ts` rather than hard-coding counts.
-- Use export resolutions that are multiples of 64, such as `1280x704` or `704x1280`.
+- Use export resolutions that are multiples of the grid's `resolutionStep`: 64 for LTX (such as `1280x704` or `704x1280`), 32 for MiniMax H3 (such as `960x544`). Reference image sizes stay on multiples of 64.
 - Treat hand-edited clips as protected from bulk overwrites.
 - The checker flags AI buzzwords such as `cinematic`, `4k`, and `masterpiece`; avoid them in prompts.

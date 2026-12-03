@@ -59,6 +59,8 @@ export interface FrameGridSpec {
   /** WanGP model type suggested when this grid is picked */
   defaultModelType: string;
   modelFamilyPrefix: string;
+  /** Video width and height must be multiples of this */
+  resolutionStep: number;
 }
 
 export interface CutSettings {

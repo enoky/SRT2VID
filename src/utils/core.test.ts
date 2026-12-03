@@ -6,6 +6,7 @@ import {
   DEFAULT_EXPORT_SETTINGS,
   DEFAULT_GEMINI_MODEL,
   DEFAULT_MODEL_SETTINGS,
+  DEFAULT_STORYBOARD_SETTINGS,
   DEFAULT_STYLE_SETTINGS,
   FRAME_GRIDS,
   MODEL_CATALOG,
@@ -36,6 +37,7 @@ import {
   nearestLegalFrames,
 } from './frameGrid';
 import { parseSrt } from './srt';
+import { buildStoryboard, charactersInClip, checkStoryboard, splitAudioSentence } from './storyboard';
 import {
   buildSceneUserMessage,
   defensiveJsonParse,
@@ -945,4 +947,146 @@ test('buildSceneUserMessage unifies merged cues, injects creative direction, ope
   assert.match(msg, /unified shot beats \(fuse into ONE continuous take in one setting, no cuts\)/);
   assert.match(msg, /SOUND: OFF \(clips are muted for voiceover/);
   assert.match(msg, new RegExp(`^clip ${firstStory.index} \\|`, 'm'));
+});
+
+test('Storyboard export binds recurring characters and locations to Ref2VA references', () => {
+  const parsed = parseSrt(SAMPLE_SRT_20);
+  const h3Cut = { ...DEFAULT_CUT_SETTINGS, frameGrid: 'minimax_h3' as const };
+  const cut = planCut(parsed.cues, h3Cut, DEFAULT_BRANDING);
+  const records = buildClipRecordsFromCut('run-sb', cut);
+  const storyIndexes = records.filter((c) => c.source !== 'brand').map((c) => c.index);
+  assert.ok(storyIndexes.length >= 2, 'the sample needs two story clips');
+
+  const weaverPrompt =
+    'Wide frame of the stone courtyard as the quiet weaver in a rust-red shawl threads silver yarn through a wooden loom. Audio: soft clack of the loom, no music, no speech.';
+  const rainPrompt = 'Rain streaks down a tall glasshouse pane while ferns sway in a slow draft.';
+  const clips = records.map((c) =>
+    c.source === 'brand'
+      ? c
+      : {
+          ...c,
+          source: 'ai' as const,
+          status: 'ready' as const,
+          prompt: c.index === storyIndexes[0] ? weaverPrompt : rainPrompt,
+          sceneNumber: c.index === storyIndexes[0] ? 1 : 2,
+        }
+  );
+
+  const treatment: Treatment = {
+    title: 'Threads',
+    look: { style: 'Hand-drawn pencil animation.', palette: '', camera: '', light: '', texture: '' },
+    characters: [
+      { id: 'C1', name: 'The weaver', kind: 'recurring', tag: 'quiet weaver in a rust-red shawl', appearance: 'woman in her fifties, grey bun, rust-red shawl' },
+      { id: 'C2', name: 'The courier', kind: 'recurring', tag: 'lanky courier with a yellow raincoat', appearance: 'young man, yellow raincoat' },
+      { id: 'C3', name: 'A sleeper', kind: 'example', lines: '3-4', tag: 'sleeper under a blue quilt', appearance: 'child' },
+    ],
+    locations: [
+      { id: 'L1', name: 'Stone courtyard', description: 'Worn flagstones around a loom.' },
+      { id: 'L2', name: 'Glasshouse', description: 'Tall panes over ferns.' },
+      { id: 'L3', name: 'Unused hall', description: 'Never shown.' },
+    ],
+    scenes: [
+      { number: 1, first_cue: 1, last_cue: 10, location: 'L1', characters: ['C1'], idea: 'The weaver works at dawn. Light grows.' },
+      { number: 2, first_cue: 11, last_cue: 20, location: 'L2', characters: ['C1', 'C2'], idea: 'Rain on glass.' },
+    ],
+    images: {},
+    styleFixed: '',
+    sound: true,
+  };
+  const run: RunRecord = {
+    id: 'run-sb',
+    name: 'threads',
+    srtFileName: 'threads.srt',
+    createdAt: '2026-12-03T00:00:00.000Z',
+    updatedAt: '2026-12-03T00:00:00.000Z',
+    cues: parsed.cues,
+    srtRepairs: [],
+    cutSettings: h3Cut,
+    cutSummary: cut.summary,
+    brandingApplied: true,
+    introCueEnd: 4,
+    outroCueStart: 17,
+    style: DEFAULT_STYLE_SETTINGS,
+    branding: DEFAULT_BRANDING,
+    exportSettings: DEFAULT_EXPORT_SETTINGS,
+    treatment,
+    usage: { promptTokens: 0, outputTokens: 0, thinkingTokens: 0, estimatedCostUsd: 0, calls: 0 },
+    logs: [],
+    clipCount: clips.length,
+    doneCount: clips.length,
+    errorCount: 0,
+  };
+  const exportSettings = { ...DEFAULT_EXPORT_SETTINGS, firstQueueId: 7 };
+  const style = { ...DEFAULT_STYLE_SETTINGS, line: 'Soft graphite lines.', linePosition: 'end' as const };
+
+  assert.deepEqual(checkStoryboard(run, exportSettings), []);
+  assert.ok(
+    checkStoryboard({ ...run, cutSettings: DEFAULT_CUT_SETTINGS }, exportSettings).some((p) => p.includes('frame grid')),
+    'an LTX run must be refused'
+  );
+  assert.ok(checkStoryboard({ ...run, treatment: null }, exportSettings).some((p) => p.includes('treatment')));
+
+  const { storyboard, summary } = buildStoryboard(run, clips, exportSettings, style);
+  assert.equal(storyboard.format, 'srt2vid-storyboard');
+  assert.deepEqual(storyboard.pause_after, []);
+  assert.deepEqual(storyboard.stages.map((s) => s.name), ['references', 'video']);
+
+  // Only references some clip uses: C1, L1 and L2. Not the unmatched courier, the example sleeper or the unused hall.
+  const [references, video] = storyboard.stages;
+  assert.deepEqual(references.tasks.map((t) => t.key), ['char_C1', 'loc_L1', 'loc_L2']);
+  assert.equal(references.tasks[0].params.resolution, '1024x1536');
+  assert.match(String(references.tasks[0].params.prompt), /rust-red shawl.*plain light grey background.*Visual style: Hand-drawn pencil animation\./);
+  assert.deepEqual(summary, { characterReferences: 1, locationReferences: 2, clipsWithReferences: storyIndexes.length, clipsWithoutReferences: clips.length - storyIndexes.length });
+
+  assert.equal(video.tasks.length, clips.length);
+  video.tasks.forEach((task, i) => {
+    assert.equal(task.key, `clip${String(7 + i).padStart(4, '0')}`);
+    assert.equal(task.queue_id, 7 + i);
+    assert.equal(task.params.video_length, clips[i].frames);
+    assert.equal(task.params.model_type, 'minimax_h3_ref2va_pdd');
+    assert.equal(String(task.params.prompt).includes('\n\n'), false, 'a blank line would start a sliding window');
+  });
+
+  const weaverTask = video.tasks[clips.findIndex((c) => c.index === storyIndexes[0])];
+  assert.deepEqual(weaverTask.params.image_refs, ['@char_C1', '@loc_L1']);
+  assert.equal(weaverTask.params.video_prompt_type, 'I');
+  const weaver = String(weaverTask.params.prompt);
+  assert.match(weaver, /^subject_definitions:\n<Subject 1> is the person in <Picture 1>, known as The weaver/);
+  assert.match(weaver, /\n<Subject 2> is the place shown in <Picture 2>: Stone courtyard\./);
+  assert.match(weaver, /\nsummary:\n\[reference generation\] The weaver works at dawn\.\n/);
+  assert.match(weaver, /\n\[Shot 1\] Wide frame of the stone courtyard as <Subject 1> threads silver yarn.* Soft graphite lines\.\n/);
+  assert.match(weaver, /\noverall_soundscape: soft clack of the loom, no music, no speech\.\nnon_diegetic_music: N\/A$/);
+
+  const rainTask = video.tasks[clips.findIndex((c) => c.index === storyIndexes[1])];
+  assert.deepEqual(rainTask.params.image_refs, ['@loc_L2'], 'scene cast not named in the prompt is left out');
+
+  const brandTask = video.tasks[clips.findIndex((c) => c.source === 'brand')];
+  assert.equal('image_refs' in brandTask.params, false);
+  assert.equal(brandTask.params.video_prompt_type, '');
+
+  // Without location references, the rain clip has nothing to bind and keeps its plain prompt.
+  const noLocations = buildStoryboard(
+    run,
+    clips,
+    { ...exportSettings, storyboard: { ...DEFAULT_STORYBOARD_SETTINGS, includeLocations: false, pauseAfterReferences: true } },
+    style
+  ).storyboard;
+  assert.deepEqual(noLocations.pause_after, ['references']);
+  const plainRain = noLocations.stages[1].tasks[clips.findIndex((c) => c.index === storyIndexes[1])];
+  assert.equal('image_refs' in plainRain.params, false);
+  assert.equal(plainRain.params.prompt, `${rainPrompt} Soft graphite lines.`);
+});
+
+test('Storyboard matches a scene character on a loose tag match, others only on an exact one', () => {
+  const characters: Treatment['characters'] = [
+    { id: 'C1', name: 'The weaver', kind: 'recurring', tag: 'quiet weaver in a rust-red shawl', appearance: 'grey bun, rust-red shawl' },
+    { id: 'C2', name: 'The courier', kind: 'recurring', tag: 'lanky courier with a yellow raincoat', appearance: 'yellow raincoat' },
+  ];
+  const scene = { number: 1, first_cue: 1, last_cue: 5, location: 'L1', characters: ['C1'], idea: '' };
+  // Paraphrased tag: counts for the scene's own cast...
+  assert.deepEqual(charactersInClip('A quiet woman in a rust-red shawl lifts the weaving shuttle.', scene, characters).map((c) => c.id), ['C1']);
+  // ...but a loose match is not enough for someone outside the scene.
+  assert.deepEqual(charactersInClip('A lanky figure in a yellow coat runs past.', scene, characters).map((c) => c.id), []);
+  assert.deepEqual(charactersInClip('The lanky courier with a yellow raincoat runs past.', scene, characters).map((c) => c.id), ['C2']);
+  assert.deepEqual(splitAudioSentence('A loom turns. Audio: rain, no music.'), { description: 'A loom turns.', audio: 'rain, no music.' });
 });

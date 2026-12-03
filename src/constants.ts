@@ -9,6 +9,7 @@ import type {
   MetaphorBoldness,
   ModelPresetInfo,
   ModelSettings,
+  StoryboardSettings,
   StyleSettings,
   VisualWorldMode,
 } from './types';
@@ -321,12 +322,39 @@ export const DEFAULT_CUT_SETTINGS: CutSettings = {
   correctDrift: true,
 };
 
+// Ref2VA storyboard export. Model types are WanGP preset names (defaults/*.json in WanGP).
+export const REF2VA_MODEL_SUGGESTIONS = [
+  'minimax_h3_ref2va_pdd',
+  'minimax_h3_ref2va_pruned_pdd',
+  'minimax_h3_ref2va_ptd_refasymopd',
+] as const;
+
+export const REFERENCE_IMAGE_MODEL_SUGGESTIONS = [
+  'minimax_h3_image',
+  'flux2_klein_9b',
+  'qwen_image_edit_plus2_20B',
+] as const;
+
+/** Ref2VA accepts at most 9 reference images per generation (WanGP's Ref2VA notes). */
+export const REF2VA_MAX_IMAGES = 9;
+
+export const DEFAULT_STORYBOARD_SETTINGS: StoryboardSettings = {
+  videoModelType: 'minimax_h3_ref2va_pdd',
+  referenceModelType: 'minimax_h3_image',
+  characterResolution: '1024x1536',
+  locationResolution: '1536x1024',
+  includeLocations: true,
+  pauseAfterReferences: false,
+  applyLoras: false,
+};
+
 export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
   modelType: 'ltx2_25_22B_distilled',
   resolution: '1280x704',
   firstQueueId: 1,
   settingsVersion: 2.83,
   lorasText: 'anime90s-step00053000.comfy.safetensors | 1 | ANIMSTY',
+  storyboard: DEFAULT_STORYBOARD_SETTINGS,
 };
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {

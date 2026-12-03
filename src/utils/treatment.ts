@@ -523,23 +523,61 @@ export function locationPhrase(location: TreatmentLocation): string {
   return /^the\s/i.test(name) ? `the ${name.slice(4).trim()}` : `the ${name}`;
 }
 
+// Words that place something in a location: "in L5", "inside vaulted L8", "across starlit L9".
+const PLACE_PREPOSITIONS =
+  'in|inside|within|on|at|across|of|from|into|through|throughout|beneath|below|above|along|toward|towards|to|near|around|over|under|past|outside|by|beside|behind|beyond';
+// The preposition, up to three adjectives (never another preposition), and the location ID.
+const PLACE_BEFORE_ID = new RegExp(
+  String.raw`\b(${PLACE_PREPOSITIONS})\s+((?:(?!(?:${PLACE_PREPOSITIONS})\s)[A-Za-z][\w-]*\s+){0,3}?)(L\d+)\b(?!'s)`,
+  'gi'
+);
+const DETERMINER = /^(?:the|a|an|this|that|its|his|her|their|our|my|your)$/i;
+
+/**
+ * Writes a planned image in words: C1 becomes "the restless seeker, ...", L5 "the Egyptian Temple Colonnade".
+ * An adjective before a place moves after "the": "in starlit L5" reads "in the starlit Egyptian Temple Colonnade".
+ * With keepLocationIds, every other place is left out together with the words that place it ("in starlit L5"),
+ * and "L8's floor" becomes "the floor": for text that has to stay in one setting.
+ */
 export function expandIdsInImage(
   imageText: string,
   characters: TreatmentCharacter[],
-  locations: TreatmentLocation[]
+  locations: TreatmentLocation[],
+  keepLocationIds?: ReadonlySet<string>
 ): string {
   const charById = new Map(characters.map((c) => [c.id.toUpperCase(), c]));
   const locById = new Map(locations.map((l) => [l.id.toUpperCase(), l]));
+  const kept = keepLocationIds ? new Set([...keepLocationIds].map((id) => id.toUpperCase())) : undefined;
+  const isDropped = (id: string) => kept !== undefined && !kept.has(id.toUpperCase());
+  const bareName = (l: TreatmentLocation) => locationPhrase(l).replace(/^the\s+/, '');
 
   const expanded = (imageText || '')
+    .replace(PLACE_BEFORE_ID, (match, preposition: string, words: string, id: string) => {
+      const l = locById.get(id.toUpperCase());
+      if (!l) return match;
+      if (isDropped(id)) return '';
+      const list = words.trim().split(/\s+/).filter(Boolean);
+      // "in its quiet L8" keeps its own determiner; otherwise "the" goes before any adjectives.
+      const lead = list.length > 0 && DETERMINER.test(list[0]) ? list.shift()! : 'the';
+      return [preposition, lead, ...list, bareName(l)].join(' ');
+    })
+    .replace(/\bL\d+'s\b/gi, (match) => {
+      const l = locById.get(match.slice(0, -2).toUpperCase());
+      if (!l) return match;
+      return isDropped(l.id) ? 'the' : `${locationPhrase(l)}'s`;
+    })
+    .replace(/\bL\d+\b/gi, (match) => {
+      const l = locById.get(match.toUpperCase());
+      if (!l) return match;
+      return isDropped(l.id) ? '' : locationPhrase(l);
+    })
     .replace(/\bC\d+\b/gi, (match) => {
       const c = charById.get(match.toUpperCase());
       return c ? characterPhrase(c) : match;
     })
-    .replace(/\bL\d+\b/gi, (match) => {
-      const l = locById.get(match.toUpperCase());
-      return l ? locationPhrase(l) : match;
-    });
+    .replace(/\s+([,.;:!?])/g, '$1')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
   // An ID that opened the line ("C4 walks...") now reads "the ...": capitalize the sentence start again.
   return expanded.charAt(0).toUpperCase() + expanded.slice(1);
 }
@@ -549,6 +587,8 @@ export interface ClipBeat {
   cue: number;
   /** The image with IDs expanded into words. */
   text: string;
+  /** The image as the treatment wrote it, with its IDs. */
+  raw: string;
   /** The location the image names, or the scene's location when it names none. */
   locationId?: string;
   characterIds: string[];
@@ -582,6 +622,7 @@ export function clipBeats(
     beats.push({
       cue,
       text: expandIdsInImage(raw, treatment.characters, treatment.locations),
+      raw,
       locationId: locations[0] ?? scene?.location,
       characterIds: idsIn(raw, /\bC\d+\b/gi, new Set(charIds.keys())).map((id) => charIds.get(id)!),
     });

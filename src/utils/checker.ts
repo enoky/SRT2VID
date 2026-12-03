@@ -42,8 +42,19 @@ const RE_META =
 const RE_ABSTRACT =
   /\b(frequenc\w+|polarit\w+|astral|auras?|ethereal|energ(?:y|ies)|transcend\w*|vibrational|chakras?|planes? of (?:light|existence|being|mind|matter|reality|consciousness)|pure light|infinite light|metaphysical|cosmic (?:energy|energies|vibration\w*|aura|consciousness|void)|mystical (?:energy|glow|light)|spiritual (?:energy|glow|aura))\b/gi;
 
-const RE_BUZZWORDS =
-  /\b(cinematic|stunning|breathtaking|masterpiece|hyperrealistic|photorealistic|ultra[- ]detailed|award[- ]winning|4k|8k)\b/i;
+const BUZZWORDS = String.raw`\b(cinematic|stunning|breathtaking|masterpiece|hyperrealistic|photorealistic|ultra[- ]detailed|award[- ]winning|4k|8k)\b`;
+const RE_BUZZWORDS = new RegExp(BUZZWORDS, 'i');
+
+/** Takes the AI quality buzzwords the checker flags out of a text: "Painterly cinematic realism" -> "Painterly realism". */
+export function stripBuzzwords(text: string): string {
+  return (text || '')
+    .replace(new RegExp(String.raw`${BUZZWORDS},?\s*`, 'gi'), '')
+    .replace(/\s+([,.;:!?])/g, '$1')
+    .replace(/,\s*(?=[,.;:!?]|$)/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+    .replace(/^[a-z]/, (c) => c.toUpperCase());
+}
 
 const RE_TAG_FORMAT =
   /(?:^|[.\n]\s*)(subject|camera|lighting|setting|scene|action|style|mood)\s*:/i;

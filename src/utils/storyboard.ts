@@ -17,7 +17,8 @@ import type {
   TreatmentScene,
 } from '../types';
 import { assembleFinalPrompt, checkModelGridMismatch, parseLoras } from './exporter';
-import { clipBeats, clipSettingId, type ClipBeat } from './treatment';
+import { clipBeats, clipSettingId, expandIdsInImage, locationPhrase, type ClipBeat } from './treatment';
+import { stripBuzzwords } from './checker';
 import { getFrameGrid } from './frameGrid';
 
 export const STORYBOARD_FORMAT = 'srt2vid-storyboard';
@@ -290,7 +291,40 @@ export function buildRef2vaPrompt(
 }
 
 function treatmentStyle(treatment: Treatment, style: StyleSettings): string {
-  return (treatment.styleFixed || treatment.look?.style || style.look || '').trim();
+  // The reference sheets carry the look's style line, so quality buzzwords ("cinematic") are taken out.
+  return stripBuzzwords(treatment.styleFixed || treatment.look?.style || style.look || '');
+}
+
+/**
+ * What a clip shows, for the summary: its planned images joined with "then". The clip is staged in one
+ * setting, so any other place an image names is left out, as the shot description leaves it out.
+ */
+export function clipSummary(beats: ClipBeat[], treatment: Treatment, settingId?: string): string {
+  const keep = settingId ? new Set([settingId]) : undefined;
+  const names = new Set(
+    [...treatment.characters.map((c) => c.name), ...treatment.locations.map((l) => l.name)]
+      .flatMap((name) => (name || '').split(/\s+/))
+      .filter((word) => /^[A-Z]/.test(word) && !/^(The|A|An)$/.test(word))
+  );
+  const idea = beats
+    .map((b, n) => {
+      const text = (keep ? expandIdsInImage(b.raw, treatment.characters, treatment.locations, keep) : b.text).replace(
+        /[.!?\s]+$/,
+        ''
+      );
+      if (n === 0) return text;
+      // "then Two stone weights" reads "then two stone weights"; a name ("Hermes") keeps its capital.
+      const first = text.split(/\s/)[0];
+      return /^[A-Z][a-z-]*$/.test(first) && !names.has(first) ? text.charAt(0).toLowerCase() + text.slice(1) : text;
+    })
+    .filter(Boolean)
+    .join(', then ');
+  return idea ? `${idea}.` : '';
+}
+
+/** The soundscape of a clip whose prompt has no "Audio:" sentence: the quiet sound of its own setting. */
+function ambienceOf(location?: TreatmentLocation): string {
+  return location ? `Quiet natural ambience of ${locationPhrase(location)}, no speech, no dialogue.` : '';
 }
 
 function endWithPeriod(text: string): string {
@@ -311,7 +345,7 @@ export function characterSheetPrompt(character: TreatmentCharacter, visualStyle:
 
 export function locationSheetPrompt(location: TreatmentLocation, visualStyle: string): string {
   return [
-    `An empty view of ${location.name.trim()}: ${endWithPeriod(location.description)}`,
+    `An empty view of ${locationPhrase(location)}: ${endWithPeriod(location.description)}`,
     'A wide eye-level view that shows the whole space, no people, no text.',
     visualStyle ? `Visual style: ${endWithPeriod(visualStyle)}` : '',
   ]
@@ -389,13 +423,8 @@ export function buildStoryboard(
       // Split the sound sentence off first: a style line added at the end must stay in the description.
       const { description, audio } = splitAudioSentence(clip.prompt);
       const shot = assembleFinalPrompt(description, style, loras);
-      const clipIdea = beats
-        .map((b, n) => {
-          const text = b.text.replace(/[.!?\s]+$/, '');
-          return n > 0 ? text.replace(/^(The|A|An)\s/, (article) => article.toLowerCase()) : text;
-        })
-        .join(', then ');
-      params.prompt = buildRef2vaPrompt(shot, subjects, clipIdea ? `${clipIdea}.` : '', audio);
+      const clipIdea = clipSummary(beats, treatment, location?.id);
+      params.prompt = buildRef2vaPrompt(shot, subjects, clipIdea, audio || ambienceOf(location));
       params.video_prompt_type = 'I';
       params.image_refs = subjects.map((s) => {
         if (s.character) {

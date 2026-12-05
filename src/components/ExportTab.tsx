@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react';
-import JSZip from 'jszip';
 import {
   AlertCircle,
   Archive,
@@ -165,6 +164,8 @@ export function ExportTab({
     if (!bundle) return;
     setZipping(true);
     try {
+      // Loaded on first download: it is only needed here, so it stays out of the start-up bundle.
+      const { default: JSZip } = await import('jszip');
       const zip = new JSZip();
       zip.file(`${bundle.stem}_queue.json`, bundle.queueJsonStr);
       zip.file(`${bundle.stem}_manifest.json`, bundle.manifestJsonStr);

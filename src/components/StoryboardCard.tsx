@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react';
-import JSZip from 'jszip';
 import { AlertCircle, Archive, CheckCircle2, Users } from 'lucide-react';
 import { REF2VA_MODEL_SUGGESTIONS, REFERENCE_IMAGE_MODEL_SUGGESTIONS } from '../constants';
 import type { ClipRecord, ExportSettings, RunRecord, StoryboardSettings, StyleSettings } from '../types';
@@ -78,6 +77,8 @@ export function StoryboardCard({
     try {
       const stem = sanitizeFileStem(run.name);
       const manifest = buildManifestJson(run, clips, exportSettings, styleSettings);
+      // Loaded on first download: it is only needed here, so it stays out of the start-up bundle.
+      const { default: JSZip } = await import('jszip');
       const zip = new JSZip();
       zip.file(STORYBOARD_FILE, JSON.stringify(preview.storyboard, null, 2));
       zip.file('manifest.json', JSON.stringify(manifest, null, 2));

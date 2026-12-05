@@ -22,10 +22,10 @@ import {
   buildCastBlock,
   buildCreativeDirectionBlock,
   buildSceneUserMessage,
-  filterSceneCharactersByAllowed,
   getStoryCues,
   groupClipsByScene,
   normalizeCharacterKind,
+  reconcileSceneCast,
   repairScenes,
   resolveCreativeDirection,
   sceneSettingIds,
@@ -270,12 +270,15 @@ export async function runWriteTreatment(params: {
     );
   }
 
-  const allScenes = filterSceneCharactersByAllowed(scenesByChunk.flat(), characters);
+  // Scenes keep the people they were built around; an example cast outside its lines gets wider lines.
+  const cast = reconcileSceneCast(scenesByChunk.flat(), characters);
+  for (const note of cast.notes) onLog('info', note);
+  const allScenes = cast.scenes;
 
   const treatment: Treatment = {
     title: (lookRaw.title || run.name || 'Untitled Documentary').trim(),
     look,
-    characters,
+    characters: cast.characters,
     locations,
     scenes: allScenes,
     images: imagesByCue,

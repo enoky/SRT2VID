@@ -306,6 +306,86 @@ export function repairScenes(
   return finalScenes;
 }
 
+/**
+ * Where a text first mentions a character, or -1: by ID ("C3"), by tag ("the person with a briefcase"),
+ * or by name. A name with an article ("The Commuter") counts as "the commuter" in any case, so "an unseen
+ * teacher figure" does not summon The Teacher; a proper name ("Tat", "Lena") counts only with its capitals.
+ */
+function characterMentionIndex(text: string, character: TreatmentCharacter): number {
+  const hits: number[] = [];
+  const find = (pattern: RegExp) => {
+    const m = pattern.exec(text);
+    if (m) hits.push(m.index + (m[1]?.length ?? 0));
+  };
+  if (character.id) find(new RegExp(`(^|[^A-Za-z0-9])${escapeRegExp(character.id)}(?![A-Za-z0-9])`));
+  const tag = (character.tag || '').trim().replace(/^(?:the|a|an)\s+/i, '');
+  if (tag.split(/\s+/).length >= 2) find(new RegExp(`(^|[^A-Za-z0-9])${escapeRegExp(tag)}(?![A-Za-z0-9])`, 'i'));
+  const name = (character.name || '').replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+  const article = name.match(/^(?:the|a|an)\s+(.+)$/i);
+  if (article && article[1].length >= 3) {
+    find(new RegExp(`(^|[^A-Za-z0-9])the\\s+${escapeRegExp(article[1])}(?![A-Za-z0-9])`, 'i'));
+  } else if (name.length >= 2 && /^[A-Z]/.test(name)) {
+    find(new RegExp(`(^|[^A-Za-z0-9])${escapeRegExp(name)}(?![A-Za-z0-9])`));
+  }
+  return hits.length > 0 ? Math.min(...hits) : -1;
+}
+
+/** The IDs of the characters a text mentions, in the order it first mentions them. */
+export function charactersNamedIn(text: string, characters: TreatmentCharacter[]): string[] {
+  return characters
+    .map((c) => ({ id: c.id, at: characterMentionIndex(text || '', c) }))
+    .filter((x) => x.at >= 0)
+    .sort((a, b) => a.at - b.at)
+    .map((x) => x.id);
+}
+
+function formatLineRanges(ranges: Array<[number, number]>): string {
+  return [...ranges]
+    .sort((a, b) => a[0] - b[0])
+    .map(([a, b]) => (a === b ? `${a}` : `${a}-${b}`))
+    .join(', ');
+}
+
+/**
+ * Settles who each scene shows. A scene casts the characters its row lists and the ones its idea names
+ * ("The commuter stands at a crosswalk"). When a scene casts an example character outside their lines,
+ * the treatment's lines were wrong, not the scene: the lines grow to cover that scene, rather than the
+ * character silently vanishing from a scene built around them. Each such change comes back as a note.
+ */
+export function reconcileSceneCast(
+  scenes: TreatmentScene[],
+  characters: TreatmentCharacter[]
+): { scenes: TreatmentScene[]; characters: TreatmentCharacter[]; notes: string[] } {
+  const canonical = new Map(characters.map((c) => [c.id.toUpperCase(), c.id]));
+  const cast = scenes.map((sc) => {
+    const listed = sc.characters.map((id) => canonical.get(id.toUpperCase())).filter((id): id is string => Boolean(id));
+    return Array.from(new Set([...listed, ...charactersNamedIn(sc.idea, characters)]));
+  });
+
+  const notes: string[] = [];
+  const updated = characters.map((c) => {
+    if (c.kind !== 'example') return c;
+    const ranges = parseLineRanges(c.lines);
+    if (!ranges) return c; // unreadable lines already allow every scene
+    const added: Array<[number, number]> = [];
+    scenes.forEach((sc, i) => {
+      if (!cast[i].includes(c.id)) return;
+      if (ranges.some(([a, b]) => a <= sc.last_cue && b >= sc.first_cue)) return;
+      ranges.push([sc.first_cue, sc.last_cue]);
+      added.push([sc.first_cue, sc.last_cue]);
+    });
+    if (added.length === 0) return c;
+    const lines = formatLineRanges(ranges);
+    notes.push(
+      `${c.name} (${c.id}) is cast in cues ${formatLineRanges(added)}, outside their lines ${c.lines}; their lines are now ${lines}.`
+    );
+    return { ...c, lines };
+  });
+
+  const withCast = scenes.map((sc, i) => ({ ...sc, characters: cast[i] }));
+  return { scenes: filterSceneCharactersByAllowed(withCast, updated), characters: updated, notes };
+}
+
 export function filterSceneCharactersByAllowed(
   scenes: TreatmentScene[],
   characters: TreatmentCharacter[]
@@ -369,7 +449,7 @@ export function parseTreatmentText(
   storyLastCue: number,
   styleFixed: string,
   sound: boolean
-): { treatment?: Treatment; error?: string } {
+): { treatment?: Treatment; error?: string; notes?: string[] } {
   const normalized = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   const lines = normalized.split('\n');
 
@@ -507,18 +587,19 @@ export function parseTreatmentText(
 
   const fallbackLoc = locations[0]?.id || 'L1';
   const repaired = repairScenes(rawScenes, storyFirstCue, storyLastCue, fallbackLoc);
-  const cleanedScenes = filterSceneCharactersByAllowed(repaired, characters);
+  const cast = reconcileSceneCast(repaired, characters);
 
   return {
+    ...(cast.notes.length > 0 ? { notes: cast.notes } : {}),
     treatment: {
       title,
       look: {
         ...look,
         style: styleFixed ? styleFixed : look.style,
       },
-      characters,
+      characters: cast.characters,
       locations,
-      scenes: cleanedScenes,
+      scenes: cast.scenes,
       images,
       styleFixed,
       sound,
@@ -647,7 +728,6 @@ export function clipBeats(
   scene?: TreatmentScene
 ): ClipBeat[] {
   const canonical = (list: Array<{ id: string }>) => new Map(list.map((x) => [x.id.toUpperCase(), x.id]));
-  const charIds = canonical(treatment.characters);
   const locIds = canonical(treatment.locations);
   const beats: ClipBeat[] = [];
   let previous = '';
@@ -661,7 +741,8 @@ export function clipBeats(
       text: expandIdsInImage(raw, treatment.characters, treatment.locations),
       raw,
       locationId: locations[0] ?? scene?.location,
-      characterIds: idsIn(raw, /\bC\d+\b/gi, new Set(charIds.keys())).map((id) => charIds.get(id)!),
+      // Images may name people by ID ("C1 waits") or in words ("Lena waits", "Tat silhouette").
+      characterIds: charactersNamedIn(raw, treatment.characters),
     });
   }
   return beats;
@@ -894,11 +975,20 @@ export function buildSceneUserMessage(params: {
       notYet.length > 0
         ? ` (leave out ${notYet.map(characterPhrase).join('; ')}: the narration has not introduced them yet)`
         : '';
+    // When the images name nobody but show "a person" or "a figure", that figure is the scene's cast,
+    // not a stranger: a scene built around the commuter shows the commuter.
+    const sceneCast = getAllowedCharacters(treatment.characters, clip.firstCue, clip.lastCue).filter(
+      (c) => sceneCharIdSet.has(c.id.toUpperCase()) && isIntroducedBy(c, clip.lastCue)
+    );
+    const unnamedFigure =
+      sceneCast.length > 0
+        ? `nobody, unless the image shows a person or figure: then that is ${sceneCast.map(characterPhrase).join(' or ')}`
+        : 'nobody (no person, only hands or a figure if the image itself names them)';
     const castField =
       castNames.length > 0
         ? ` | cast: ${castNames.map(characterPhrase).join('; ')}${leaveOut}`
         : beats.length > 0
-          ? ` | cast: nobody (no person, only hands or a figure if the image itself names them)${leaveOut}`
+          ? ` | cast: ${unnamedFigure}${leaveOut}`
           : '';
     const actions = actionBudget(clip.actualSeconds);
     const actionsField = ` | actions: at most ${actions}`;

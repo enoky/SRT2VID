@@ -59,6 +59,7 @@ import {
   parseTreatmentText,
   repairScenes,
   serializeTreatment,
+  charactersNamedIn,
   shotsAlreadyShown,
   withFirstNamedCues,
 } from './treatment';
@@ -1186,11 +1187,11 @@ test("Storyboard and shot writer follow each line's planned image: its place, it
   } as unknown as RunRecord;
   const { storyboard } = buildStoryboard(run, clips, DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS);
   const [references, video] = storyboard.stages;
-  // Tat is an "example" but is shown in two clips, so he gets a picture; the typographer, in one clip, does not.
+  // Every character a clip shows gets a picture, examples included: Tat in two clips, the typographer in one.
   // The hallway gets its own picture instead of the scene's bedroom.
-  assert.deepEqual(references.tasks.map((t) => t.key), ['char_C1', 'char_C5', 'loc_L1', 'loc_L2', 'loc_L3']);
+  assert.deepEqual(references.tasks.map((t) => t.key), ['char_C1', 'char_C5', 'char_C6', 'loc_L1', 'loc_L2', 'loc_L3']);
   assert.deepEqual(video.tasks.map((t) => t.params.image_refs), [
-    ['@loc_L1'],
+    ['@char_C6', '@loc_L1'],
     ['@loc_L2'],
     ['@char_C5', '@loc_L3'],
     ['@char_C1', '@loc_L1'],
@@ -1368,5 +1369,49 @@ test('The shot writer sees what earlier clips already showed in the same locatio
   assert.match(shown[0], /^clip 1: Low-angle wide tableau of the student standing atop the plinth/);
   const msg = buildSceneUserMessage({ treatment, scene: treatment.scenes[2], sceneClips: [clips[2]], alreadyShown: shown });
   assert.match(msg, /ALREADY SHOWN IN THIS LOCATION[^\n]*\n- clip 1: Low-angle wide tableau/);
+});
+
+test('Scenes keep the characters they were built around, even when example lines are wrong', () => {
+  const text = [
+    'TITLE: t',
+    'CHARACTERS  (id | name | role | tag | appearance)',
+    'C1 | Lena | recurring | the woman in the blazer | black silhouette, blazer',
+    'C2 | The Teacher | recurring | the hooded initiate | robes',
+    'C3 | The Commuter | example 1-2, 9-10 | the person with a briefcase | long coat, briefcase',
+    'C4 | Tat | example 5-5 | the youth in a tunic | tunic',
+    'LOCATIONS  (id | name | description)',
+    'L1 | The Car | car interior',
+    'L2 | The Crosswalk | rainy street',
+    'SCENES  (number | cues | location | characters | idea)',
+    '1 | cues 1-2 | L1 | C1 | Lena sits in her car.',
+    '2 | cues 3-4 | L2 |  | The commuter stands at a rain-slicked crosswalk.',
+    '3 | cues 5-6 | L2 | C4 | Tat listens to an unseen teacher figure.',
+    '4 | cues 7-10 | L1 | C1 | Lena breathes.',
+    'IMAGES  (line | what the screen shows while it is heard)',
+    '3 | A silhouette of a person standing at a city crosswalk in rain.',
+    '5 | Tat silhouette leaning forward, listening intently to an unseen teacher figure.',
+  ].join('\n');
+  const parsed = parseTreatmentText(text, 1, 10, '', false);
+  const t = parsed.treatment!;
+  // Scene 2's idea names the commuter, so he stays cast and his lines grow to cover it, with a note.
+  assert.deepEqual(t.scenes.map((sc) => sc.characters), [['C1'], ['C3'], ['C4'], ['C1']]);
+  assert.equal(t.characters.find((c) => c.id === 'C3')?.lines, '1-2, 3-4, 9-10');
+  assert.equal(parsed.notes?.length, 1);
+  assert.match(parsed.notes![0], /The Commuter \(C3\) is cast in cues 3-4, outside their lines 1-2, 9-10/);
+
+  // Names count like IDs, but "an unseen teacher figure" is not The Teacher, and "tat" in lowercase is not Tat.
+  assert.deepEqual(charactersNamedIn('Tat silhouette leaning toward an unseen teacher figure.', t.characters), ['C4']);
+  assert.deepEqual(charactersNamedIn('the Teacher bows as C1 watches', t.characters), ['C2', 'C1']);
+  assert.deepEqual(charactersNamedIn('a tat of lace', t.characters), []);
+  assert.deepEqual(clipBeats({ firstCue: 5, lastCue: 5 }, t, t.scenes[2])[0].characterIds, ['C4']);
+
+  // The writer hears that the unnamed figure in the commuter's scene is the commuter.
+  const clip = (index: number, cue: number): ClipRecord =>
+    ({
+      id: `c${index}`, runId: 'r', index, firstCue: cue, lastCue: cue, partIndex: 1, partTotal: 1, frames: 158, actualSeconds: 6.6,
+      narration: 'line', prompt: '', source: 'pending', status: 'ready', issues: [], rewritten: false, sceneNumber: 2,
+    }) as unknown as ClipRecord;
+  const msg = buildSceneUserMessage({ treatment: t, scene: t.scenes[1], sceneClips: [clip(1, 3)] });
+  assert.match(msg, /clip 1 \|[^\n]*\| cast: nobody, unless the image shows a person or figure: then that is the person with a briefcase/);
 });
 

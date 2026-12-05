@@ -392,21 +392,15 @@ export function buildStoryboard(
     const location = isBrand ? undefined : locationsById.get(clipSettingId(beats, scene) || '');
     return { scene, beats, characters, location };
   });
-  // A picture is worth drawing for anyone the film shows more than once, whatever the treatment calls them.
-  const clipsShowing = new Map<string, number>();
-  for (const plan of plans) {
-    for (const c of plan.characters) clipsShowing.set(c.id, (clipsShowing.get(c.id) || 0) + 1);
-  }
-  const deservesPicture = (c: TreatmentCharacter) => c.kind === 'recurring' || (clipsShowing.get(c.id) || 0) >= 2;
 
   const videoTasks: StoryboardTask[] = clips.map((clip, i) => {
     const queueId = startId + i;
     const finalPrompt = assembleFinalPrompt(clip.prompt, style, loras);
     const { beats, characters, location } = plans[i];
 
-    const subjects: Subject[] = characters
-      .filter(deservesPicture)
-      .map((character) => ({ kind: 'character' as const, character }));
+    // Every treatment character a clip shows gets a picture, a one-off example included: the picture is
+    // what holds them to the look the treatment designed.
+    const subjects: Subject[] = characters.map((character) => ({ kind: 'character' as const, character }));
     if (settings.includeLocations && location) subjects.push({ kind: 'location', location });
     subjects.splice(REF2VA_MAX_IMAGES);
 

@@ -502,6 +502,7 @@ export default function App() {
     if (parsed.error || !parsed.treatment) {
       return { ok: false, message: parsed.error || 'Could not parse the treatment text.' };
     }
+    for (const note of parsed.notes ?? []) appendLog('info', note);
 
     const treatmentWithDirection = {
       ...parsed.treatment,

@@ -103,7 +103,7 @@ export function StoryboardCard({
             Storyboard with consistent characters (Ref2VA)
           </h2>
           <p className="text-sm text-[#6B655E] dark:text-[#A69F93] mt-0.5">
-            One bundle for a chained queue runner: it draws a reference image of each character shown more than once
+            One bundle for a chained queue runner: it draws a reference image of each character the clips show
             and each location, then makes every clip with MiniMax H3 Ref2VA, given the images of who and where is in it.
           </p>
         </div>

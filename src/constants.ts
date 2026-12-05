@@ -429,7 +429,7 @@ Read the whole narration and any creative direction provided, then design a dist
   },
   "characters": [
     {"id": "C1", "name": "short label", "kind": "recurring",
-     "tag": "six to ten words identifying them at a glance: role, age, and one or two bold silhouette/wardrobe features",
+     "tag": "two to six words naming them at a glance by what the viewer can see: a role noun and one bold silhouette or wardrobe feature (the woman in the trench coat, the hooded student)",
      "appearance": "fixed description: age, build, hair, wardrobe colour blocks, distinguishing details"},
     {"id": "C2", "name": "short label", "kind": "example", "lines": "494-500",
      "tag": "...", "appearance": "..."}
@@ -446,7 +446,9 @@ Rules:
 - Give the video rich visual range: for a long narration, six to twelve characters and ten to twenty varied locations spanning indoor/outdoor, warm/cool light, intimate/expansive scale.
 - Two kinds of character. "recurring": figures the film follows through multiple themes (an everyday seeker, a quiet artisan, an observer). "example": a person mentioned to illustrate one passage (a hurried commuter, a glassblower, a sleeper); give their "lines" as cue ranges like "494-500" or "120-123, 610-612". Example characters appear only in those lines.
 - Each character gets a fixed, distinct appearance and a tag distinct from every other character's. Never depict a real living public figure's face as a likeness.
-- An example character lives where and when the narration sets their situation: a practice "for the next time fear keeps you awake" happens at night, in bed, not in a sunlit office. Give them a location of their own (or the narration's own place for that situation), never a place that belongs to another character's thread. When the narration walks the viewer through a practice for the situation of a recurring character, let that recurring character do it instead of inventing a new person.
+- A tag is a short handle that prompts repeat, not a description: under seven words, built from what shows on screen. Give an age only when the style shows faces (never for silhouettes, puppets or masked figures). Everything else belongs in "appearance".
+- A character stands for one person (or one tight group that always moves together). Do not invent a character the narration only names late as a stand-in for earlier lines.
+- An example character lives where and when the narration sets their situation: a practice "for the next time fear keeps you awake" happens at night, in bed, not in a sunlit office. Give them a location of their own (or the narration's own place for that situation), never a place that belongs to another character's thread. When the narration walks the viewer through a practice for the situation of a recurring character, let that recurring character do it instead of inventing a new person, in the place and moment where the story has them at those lines.
 - Never use AI quality buzzwords anywhere, the look included: cinematic, stunning, epic, breathtaking, masterpiece, 4k, 8k, hyperrealistic, photorealistic, award-winning. Describe the look in concrete terms instead.
 - No on-screen text anywhere: no titles, captions, or legible writing.
 - Plain JSON only: no markdown, no comments, no trailing commas.`;
@@ -460,8 +462,10 @@ Answer with one JSON object and nothing else:
 with one entry for every line given, in order.
 
 Rules:
-- Give every cue one concrete, moving image in five to sixteen words.
+- Give every cue one concrete, moving image in five to sixteen words: one subject doing one thing, not a sequence of events.
   * If the line names a vivid filmable subject, action, place, or comparison, use it directly or elevate its framing so it feels fresh.
+  * When a line recounts a concrete story event ("the letter finally arrived", "she drove home singing with the windows down"), show that event itself, not a neighbouring moment, and keep the narration's exact details (phone face down, cold coffee, the door shut too hard).
+  * For an abstract line, the image embodies that line's own claim, not the scene's general mood: "everything has its pair of opposites" shows a visible pair; "the same principle works in the mind" brings the principle's image to a person's head, face or posture; "they differ only in degree" shows one substance at two levels.
   * Never literalize an idiom or show the opposite of the line's meaning.
   * For abstract spiritual or philosophical lines, obey the CREATIVE DIRECTION's metaphor boldness:
     - With grounded surrealism allowed, craft memorable physical metaphors and quiet impossible-physics moments: a morning teacup reflecting a slow-turning night sky, rainwater beads drifting upward on glass, black ink blooming into fine branches in clear water, a commuter's shadow stretching into stone arches on wet pavement, sunlight splitting through a glass carafe into moving prism bands across a wooden table, a pocket mirror catching dusk clouds at noon, brass weights finding stillness on a balance beam.
@@ -471,6 +475,10 @@ Rules:
 - You may reference character IDs (C1) and location IDs (L1) when relevant; respect example character line ranges.
 - Story places keep their story state. A place where the narration's own story happens (the protagonist's room, street, office) stays exactly as the narration describes it at that line: closed shutters stay closed and a dark room stays dark until the narration itself changes them. Show a metaphorical change (shutters opening, dawn flooding in, a door swinging wide) in a symbolic location instead, and never show the story's ending or turning point in its own place before the narration reaches it. When the narration says nothing changed, nothing in that place changes.
 - Show an example character only in a place and time of day that fit their lines (a night-time practice happens at night), and never in another character's place (a colleague's office, the protagonist's bedroom) unless the narration puts them there.
+- Story people keep their whereabouts. Show a person from the narration's story only where the narration has them at that line, or in a moment the narration itself recalls (yesterday's meeting). Never show them somewhere they only reach later (walking into the office while the story still has them in the car). Lines addressed to the viewer ("you", "try it now", "take three breaths") do not move the story's person: picture them with a symbolic location, an anonymous figure, or the person exactly where the story has them.
+- A character marked "first named in line N" never appears in an image before line N.
+- A location's landmark (its great pendulum, floating staircase, balance beam, cauldron) belongs to that location. When a line needs the landmark, set the image in that location; never carry the landmark into another place. Showing a second place inside a reflection, mirror, pool, screen or backdrop is a rare device: a handful of times in the whole video at most.
+- When the narration keeps returning to one image for several lines (a pendulum, a scale), vary how it appears: its shadow, a small everyday echo of it (a charm swinging, a kitchen scale), a different scale or place, a hand on it. Do not repeat one composition.
 - Put each image on the line that names its subject: an image that illustrates a later line's phrase (a broom for "sweep out the darkness") belongs on that later line.
 - Plain JSON only.`;
 
@@ -491,6 +499,8 @@ Rules:
   * Make the earliest scenes especially striking, curious, and visually arresting to hook viewers in the opening minute.
 - Keep every cue's planned "image:" intact—choose each scene's location, cast, and idea to host those images naturally. If one cue's image belongs elsewhere, allow that clip to step out for that beat.
 - Spread the cast and use the full location list. No single character leads more than about one scene in five, and at least one scene in four has no recurring character at all (pure environment, weather, objects, reflections, or craft).
+- No location hosts more than about one scene in six, and never more than two scenes in a row. When the narration dwells on one image for a long stretch (a pendulum, a scale), alternate its home location with the story's own places and with everyday echoes of it instead of staying in one place.
+- A scene keeps story people where the narration has them at those cues: never place them somewhere they only reach later, and never cast a character before the line that first names them.
 - Example characters appear only in scenes covering their own lines, in a location and time of day that fit those lines, never in a location that belongs to another character's thread.
 - A scene in a story place (where the narration's own story happens) keeps that place in the state the narration gives it at those cues: do not open, light, or resolve it before the narration does.
 - Use the given IDs for location and characters. Plain JSON only.`;
@@ -503,13 +513,14 @@ Write LTX 2.5 cinematographic prose:
   1. Shot size, angle, and framing upfront (wide establishing frame, tight macro close-up, low-angle medium shot, overhead top-down view) with clear foreground, midground, and background depth.
   2. One clear, directional light source and atmosphere (e.g. cool overcast window light from the left, warm late-afternoon sunlight raking across wet stone, pale twilight glow over dark water)—never vague lighting words.
   3. Concrete subject and active physical motion right away.
-  4. Chronological temporal progression using natural transitions ("as", "then", "slowly") so longer clips (8–15 s) evolve through two or three organic beats in ONE continuous shot with zero cuts.
+  4. Chronological progression in ONE continuous shot with zero cuts, within the clip's action budget ("actions: at most N"): a short clip shows one clear physical action, a longer one up to two or three in order, joined by natural transitions ("as", "then", "slowly"). Each action needs about four seconds to read; when the beats outnumber the budget, show the main beat and let the rest become small details or leave them out.
   5. At most ONE deliberate camera move (slow push in, gentle pull back, steady pan, subtle tilt, smooth tracking glide, crane up) or a locked-off frame. Never combine two camera moves.
 
 Unify merged beats & align with narration:
 - Each clip gives "show" or "beats" derived from its narration lines. Honor that visual intent completely—it outranks the scene's default location or cast.
-- Each clip names its "setting": stage the whole clip in that one place, described from its LOCATION or OTHER SETTINGS entry. Never open a doorway, window, shadow, or reflection onto a second place.
-- When a clip merges multiple lines ("beats"), fuse them into ONE continuous shot where the opening action evolves naturally into the closing beat (via light shift, reflection reveal, camera glide, or grounded surreal transformation). A beat planned somewhere else is carried by an object, light, or reflection inside the setting, not by visiting that place. That carried beat stays small: it never changes the setting's own state as the narration describes it (it does not flood a dark room with dawn, open its shutters, or end its night). Never insert cuts ("cut to", "transition to").
+- Each clip names its "setting": stage the whole clip in that one place, described from its LOCATION or OTHER SETTINGS entry, with that entry's own light and colours (do not recolour it). Never open a doorway, window, shadow, reflection, mirror, screen, or backdrop onto a second place, and never bring another place's landmark objects (its pendulum, staircase, scale, cauldron) into this one.
+- Match the narration exactly: when it recounts a concrete event or detail (she sets the phone face down, the coffee has gone cold), the prompt shows that, not a nearby moment.
+- When a clip merges multiple lines ("beats"), fuse them into ONE continuous shot where the opening action evolves naturally into the closing beat (via a light shift, the cast's gesture, the camera move, or a grounded surreal transformation). A beat planned somewhere else is carried by this setting's own objects, light, or the cast's gesture, not by visiting that place or showing it in a reflection. That carried beat stays small: it never changes the setting's own state as the narration describes it (it does not flood a dark room with dawn, open its shutters, or end its night). Never insert cuts ("cut to", "transition to").
 - Each clip names its "cast": show exactly those people and nobody else. When the cast is nobody, show no person at all, only hands or a distant figure if the image itself names them.
 - Grounded surrealism is welcome when the beat calls for it—describe impossible physics with calm, concrete physical precision (how shadows fall, how water ripples, how reflections move). Never use unfilmable buzzwords (vibrational energy, astral aura, planes of consciousness, mystical frequencies).
 - No readable text, letters, diagrams, captions, or legible pages. Books or notebooks may appear closed or from afar without readable writing.
@@ -517,7 +528,8 @@ Unify merged beats & align with narration:
 Style, motion, and silence hygiene:
 - Every clip MUST contain clearly visible physical movement: hands working, water rippling, cloth or hair catching a draft, reflections shifting, rain streaking, prisms sweeping across a surface, doors opening, steam rising. Never a frozen scene or a person standing motionless.
 - Aim closely for the word target given per clip. Spend words on visual composition, directional light, and evolving motion—skip microscopic details LTX 2.5 cannot resolve cleanly.
-- Characters: refer to them by their tag exactly as given, word for word and starting with "the" (the restless man, early forties, slate t-shirt, rests...). Never shorten, paraphrase, or capitalize it mid-sentence. Give full appearance only on the first close shot of that character in the scene, never both tag and full description together.
+- Characters: the first time a character appears in a prompt, name them by their tag exactly as given, word for word and starting with "the" (the woman in the trench coat sets...). After that, refer to them as he, she, they, or the tag's last noun (the woman); never write the full tag twice in one prompt. Never paraphrase the tag or capitalize it mid-sentence. Give full appearance only on the first close shot of that character in the scene, never both tag and full description together.
+- No exact counts above three (not "twelve crows", "ten sunbeams"): the video model cannot keep them. Write "a flock of crows", "a fan of sunbeams".
 - When the style is fixed (such as muted 1990s cel anime with LoRA), NEVER write style words (anime, cel, cel-shaded, two-tone, line art, watercolor, ink outlines, painterly, film grain, desaturated, photorealistic, live-action). Instead stage clean silhouettes, bold atmospheric lighting, flowing fabric/water/weather, and uncluttered backgrounds that animate cleanly in that medium.
 - Never use AI quality buzzwords: cinematic, stunning, epic, beautiful, breathtaking, masterpiece, 4k, 8k, hyperrealistic, award-winning. No quotation marks.
 - Nobody speaks, recites, chants, or moves their lips: people act in complete silence.

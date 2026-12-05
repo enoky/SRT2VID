@@ -239,6 +239,11 @@ export interface TreatmentCharacter {
   lines?: string;
   tag: string;
   appearance: string;
+  /**
+   * The first story line that says this character's proper name ("Tat", "Lena"), when it does. They are
+   * never shown before it: a person the narration has not introduced yet would confuse the viewer.
+   */
+  firstNamedCue?: number;
 }
 
 export interface TreatmentLocation {

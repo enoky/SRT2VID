@@ -14,6 +14,7 @@ import {
 } from '../constants';
 import type { AskJsonFn, ClipRecord, RunRecord, Treatment } from '../types';
 import {
+  actionBudget,
   analyzeVisualVariety,
   checkSceneClips,
   issues,
@@ -53,10 +54,13 @@ import {
   clipSettingId,
   defensiveJsonParse,
   expandIdsInImage,
+  getAllowedCharacters,
   getStoryCues,
   parseTreatmentText,
   repairScenes,
   serializeTreatment,
+  shotsAlreadyShown,
+  withFirstNamedCues,
 } from './treatment';
 import { migrateLoadedSettings } from '../services/db';
 import { runWritePrompts } from '../services/pipeline';
@@ -1165,7 +1169,8 @@ test("Storyboard and shot writer follow each line's planned image: its place, it
   const msg = buildSceneUserMessage({ treatment, scene, sceneClips: [clip(1, 2, 3, ''), clip(2, 1, 1, '')] });
   assert.match(msg, /THIS SCENE: The restless man, early forties, slate t-shirt lies awake in the Quiet Bedroom while the young seeker/);
   assert.match(msg, /OTHER SETTINGS, for the clips whose setting names them\nThe Mountain Path: Limestone trail above clouds\./);
-  assert.match(msg, /clip 1 \|[^\n]*\| setting: The Mountain Path \| cast: the young seeker, early twenties, linen tunic \| beats \(one continuous take in its setting, no cuts; a beat planned elsewhere becomes an object/);
+  assert.match(msg, /clip 1 \|[^\n]*\| setting: The Mountain Path \| cast: the young seeker, early twenties, linen tunic \| beats \(one continuous take in its setting, no cuts; a beat planned elsewhere is carried by this setting's own objects, light, or the cast's gesture, never by that other place's landmarks/);
+  assert.match(msg, /clip 1 \|[^\n]*\| actions: at most \d/);
 
   const prompts = [
     'Wide frame as the printmaker, fifties, wire spectacles sets metal type.',
@@ -1239,3 +1244,129 @@ test('Summaries stay in the clip setting, place names read naturally, buzzwords 
   assert.equal(stripBuzzwords('Cinematic, stunning 4k landscapes'), 'Landscapes');
   assert.match(locationSheetPrompt(locations[0], 'Painterly realism.'), /^An empty view of the Shuttered Bedroom: /);
 });
+
+test('Camera-move check counts only the camera: scale pans and tilting objects are not moves', () => {
+  const moves = (prompt: string) => issues(prompt, 8).filter((i) => i.rule === 'camera_moves');
+  // Objects moving: a balance scale's pans, vessels tilting, a beam tilting.
+  assert.equal(moves('The heavy beam pivots, its left pan rising as the right pan descends. A slow push in advances toward the fulcrum.').length, 0);
+  assert.equal(moves('Two glass vessels tilt smoothly, pouring into the cauldron. The camera executes a single slow push in.').length, 0);
+  assert.equal(moves('The floating staircase tilts slowly downward while the camera remains locked-off.').length, 0);
+  // The camera moving twice is still an error, in noun, verb and participle forms.
+  assert.equal(moves('The camera pans left, then tilts up to the sky.').length, 1);
+  assert.equal(moves('A slow push in, then a gentle pull back reveals the hall.').length, 1);
+  assert.equal(moves('Macro close-up inside the car, pushing in slowly, then the camera pulls back from the glass.').length, 1);
+  assert.equal(moves('A tracking shot follows her as the camera cranes up over the plaza.').length, 1);
+});
+
+test('Checker warns on exact counts above three and on a tag written twice in one prompt', () => {
+  const counted = issues('Twelve dark swirling crows burst upward as ten distinct saffron sunbeams stream through the gaps.', 9);
+  assert.ok(counted.some((i) => i.rule === 'exact_count' && i.severity === 'warning'));
+  assert.ok(!issues('Three veiled teachers raise their hands as incense drifts upward past the pillars.', 9).some((i) => i.rule === 'exact_count'));
+
+  const characters: Treatment['characters'] = [
+    { id: 'C1', name: 'Lena', kind: 'recurring', tag: 'Modern office strategist, early thirties, sleek bob and trench coat', appearance: '' },
+  ];
+  const clip = {
+    id: 'c1', runId: 'r', index: 1, firstCue: 1, lastCue: 1, partIndex: 1, partTotal: 1, frames: 192, actualSeconds: 8,
+    narration: 'line', source: 'ai', status: 'ready', issues: [], rewritten: false,
+    prompt: 'Side-on frame of the modern office strategist, early thirties, sleek bob and trench coat at the table. Slowly the modern office strategist, early thirties, sleek bob and trench coat lowers her arms as rain streaks the glass.',
+  } as unknown as ClipRecord;
+  const flagged = checkSceneClips([clip], '', characters).get(1) ?? [];
+  assert.ok(flagged.some((i) => i.rule === 'repeated_tag'));
+  const once = { ...clip, prompt: 'Side-on frame of the modern office strategist, early thirties, sleek bob and trench coat at the table. Slowly she lowers her arms as rain streaks the glass.' };
+  assert.ok(!(checkSceneClips([once], '', characters).get(1) ?? []).some((i) => i.rule === 'repeated_tag'));
+});
+
+test('Another place shown in reflections is flagged after three uses, however long the video', () => {
+  const make = (index: number, prompt: string) =>
+    ({ id: `c${index}`, runId: 'r', index, firstCue: index, lastCue: index, prompt, source: 'ai', actualSeconds: 8, issues: [] }) as unknown as ClipRecord;
+  const clips: ClipRecord[] = [];
+  for (let i = 1; i <= 40; i++) clips.push(make(i, `Wide frame of a stone hall number ${i} as light shifts across the floor.`));
+  clips[3] = make(4, 'A basin of dark water ripples and reveals a vivid reflection of stormy waves.');
+  clips[10] = make(11, 'Its surface catching the image of emerald waves slamming a cliff.');
+  clips[20] = make(21, 'The glowing screen behind the plinth shifts to reveal a towering staircase.');
+  const stat = analyzeVisualVariety(clips).find((m) => m.id === 'revealed_elsewhere');
+  assert.ok(stat && stat.saturated && stat.threshold === 3, 'expected reflection device saturated at 3 uses');
+  const flagged = overlayRunVarietyIssues(clips).find((c) => c.index === 21);
+  assert.ok(flagged?.issues.some((i) => i.rule === 'motif_overuse'));
+});
+
+test('Action budget grows with clip length: one action for short clips, at most three', () => {
+  assert.equal(actionBudget(5.9), 1);
+  assert.equal(actionBudget(7.3), 2);
+  assert.equal(actionBudget(10.8), 2);
+  assert.equal(actionBudget(13.7), 3);
+});
+
+test('A character named late in the narration stays off screen until that line', () => {
+  const characters: Treatment['characters'] = [
+    { id: 'C1', name: 'Lena', kind: 'recurring', tag: 'the woman in the trench coat', appearance: '' },
+    { id: 'C3', name: 'The Student', kind: 'recurring', tag: 'the hooded student', appearance: '' },
+    { id: 'C5', name: 'Tat (C5)', kind: 'recurring', tag: 'the young disciple', appearance: '' },
+  ];
+  const lines = [
+    { number: 1, text: 'Lena sits in her parked car.' },
+    { number: 2, text: 'The student builds up its opposite pole.' },
+    { number: 3, text: 'The older text looks instead to mercy from God.' },
+    { number: 4, text: 'Hermes is teaching his son, Tat.' },
+  ];
+  const marked = withFirstNamedCues(characters, lines);
+  assert.equal(marked[0].firstNamedCue, 1);
+  // A role label is not an introduction: "the student" in lowercase leaves The Student free to appear.
+  assert.equal(marked[1].firstNamedCue, undefined);
+  assert.equal(marked[2].firstNamedCue, 4);
+  assert.deepEqual(getAllowedCharacters(marked, 1, 3).map((c) => c.id), ['C1', 'C3']);
+  assert.deepEqual(getAllowedCharacters(marked, 3, 4).map((c) => c.id), ['C1', 'C3', 'C5']);
+
+  const treatment: Treatment = {
+    title: 't',
+    look: { style: 'Shadow puppets.', palette: '', camera: '', light: '', texture: '' },
+    characters: marked,
+    locations: [{ id: 'L1', name: 'Coastal Cliff', description: 'Basalt cliff over a green sea.' }],
+    scenes: [{ number: 1, first_cue: 1, last_cue: 4, location: 'L1', characters: ['C3'], idea: 'C3 on L1.' }],
+    images: { 3: 'C5 kneels on L1 receiving light', 4: 'C5 flings his arms on L1' },
+    styleFixed: '',
+    sound: false,
+  };
+  const clip = (index: number, cue: number): ClipRecord =>
+    ({
+      id: `c${index}`, runId: 'r', index, firstCue: cue, lastCue: cue, partIndex: 1, partTotal: 1, frames: 158, actualSeconds: 6.6,
+      narration: lines[cue - 1].text, prompt: '', source: 'pending', status: 'ready', issues: [], rewritten: false, sceneNumber: 1,
+    }) as unknown as ClipRecord;
+  const msg = buildSceneUserMessage({ treatment, scene: treatment.scenes[0], sceneClips: [clip(1, 3), clip(2, 4)] });
+  assert.match(msg, /clip 1 \|[^\n]*cast: nobody[^\n]*leave out the young disciple: the narration has not introduced them yet/);
+  assert.match(msg, /clip 2 \|[^\n]*cast: the young disciple \|/);
+});
+
+test('The shot writer sees what earlier clips already showed in the same location', () => {
+  const treatment: Treatment = {
+    title: 't',
+    look: { style: 'x', palette: '', camera: '', light: '', texture: '' },
+    characters: [],
+    locations: [
+      { id: 'L1', name: 'Pendulum Vault', description: 'Stone hall with a great pendulum.' },
+      { id: 'L2', name: 'Car Interior', description: 'Rain on a windshield.' },
+    ],
+    scenes: [
+      { number: 1, first_cue: 1, last_cue: 2, location: 'L1', characters: [], idea: 'L1' },
+      { number: 2, first_cue: 3, last_cue: 3, location: 'L2', characters: [], idea: 'L2' },
+      { number: 3, first_cue: 4, last_cue: 4, location: 'L1', characters: [], idea: 'L1' },
+    ],
+    images: {},
+    styleFixed: '',
+    sound: false,
+  };
+  const clip = (index: number, cue: number, prompt: string): ClipRecord =>
+    ({ id: `c${index}`, runId: 'r', index, firstCue: cue, lastCue: cue, prompt, source: 'ai', actualSeconds: 8, narration: 'n', issues: [] }) as unknown as ClipRecord;
+  const clips = [
+    clip(1, 1, 'Low-angle wide tableau of the student standing atop the plinth as the pendulum sweeps below.'),
+    clip(2, 3, 'Rain slides down the windshield.'),
+    clip(3, 4, ''),
+  ];
+  const shown = shotsAlreadyShown(treatment, clips, new Set(['L1']), new Set([3]));
+  assert.equal(shown.length, 1);
+  assert.match(shown[0], /^clip 1: Low-angle wide tableau of the student standing atop the plinth/);
+  const msg = buildSceneUserMessage({ treatment, scene: treatment.scenes[2], sceneClips: [clips[2]], alreadyShown: shown });
+  assert.match(msg, /ALREADY SHOWN IN THIS LOCATION[^\n]*\n- clip 1: Low-angle wide tableau/);
+});
+

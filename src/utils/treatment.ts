@@ -17,7 +17,7 @@ import type {
   TreatmentLook,
   TreatmentScene,
 } from '../types';
-import { targetWords } from './checker';
+import { actionBudget, targetWords } from './checker';
 
 export function resolveCreativeDirection(
   source?: Partial<CreativeDirectionSettings> | Partial<StyleSettings> | null
@@ -116,12 +116,45 @@ export function parseLineRanges(linesSpec: string | undefined): Array<[number, n
   return ranges.length > 0 ? ranges : null;
 }
 
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Marks each character with the first line that says their proper name ("Tat", "Lena", "Hermes
+ * Trismegistus"). Only capitalized names count, matched with their capitals: a role label such as
+ * "The Student" is not introduced by "the student builds...", so it gets no mark and stays free to appear.
+ */
+export function withFirstNamedCues(
+  characters: TreatmentCharacter[],
+  lines: Array<{ number: number; text: string }>
+): TreatmentCharacter[] {
+  const ordered = [...lines].sort((a, b) => a.number - b.number);
+  return characters.map((c) => {
+    const name = (c.name || '')
+      .replace(/\s*\([^)]*\)\s*/g, ' ')
+      .trim()
+      .replace(/^the\s+/i, '');
+    const { firstNamedCue: _old, ...rest } = c;
+    if (name.length < 2 || !/^[A-Z]/.test(name)) return rest;
+    const pattern = new RegExp(`(?<![\\w-])${escapeRegExp(name)}(?![\\w-])`);
+    const hit = ordered.find((line) => pattern.test(line.text || ''));
+    return hit ? { ...rest, firstNamedCue: hit.number } : rest;
+  });
+}
+
+/** Whether the narration has introduced this character by the given line. */
+export function isIntroducedBy(character: TreatmentCharacter, cue: number): boolean {
+  return character.firstNamedCue === undefined || cue >= character.firstNamedCue;
+}
+
 export function getAllowedCharacters(
   characters: TreatmentCharacter[],
   firstCue: number,
   lastCue: number
 ): TreatmentCharacter[] {
   return characters.filter((c) => {
+    if (!isIntroducedBy(c, lastCue)) return false;
     if (c.kind !== 'example') return true;
     const ranges = parseLineRanges(c.lines);
     // An example character with unreadable lines is allowed everywhere
@@ -149,7 +182,11 @@ export function buildCastBlock(
     ...characters.map((c) => {
       const exampleTag =
         c.kind === 'example' && c.lines ? ` [example: lines ${c.lines} only]` : '';
-      return `${c.id}: ${c.name} (${c.tag})${exampleTag}: ${c.appearance}`;
+      const namedTag =
+        c.firstNamedCue !== undefined
+          ? ` [first named in line ${c.firstNamedCue}: never shown before it]`
+          : '';
+      return `${c.id}: ${c.name} (${c.tag})${exampleTag}${namedTag}: ${c.appearance}`;
     }),
   ].join('\n');
 
@@ -640,6 +677,42 @@ export function clipSettingId(beats: ClipBeat[], scene?: TreatmentScene): string
   return withPeople?.locationId ?? beats.find((b) => b.locationId)?.locationId ?? scene?.location;
 }
 
+/**
+ * Openings of prompts already written for clips staged in any of the given settings: what the
+ * video has already shown there, so a new scene in the same place picks a different composition.
+ */
+export function shotsAlreadyShown(
+  treatment: Treatment,
+  clips: ClipRecord[],
+  settingIds: ReadonlySet<string>,
+  excludeClipIndices: ReadonlySet<number>,
+  limit = 6
+): string[] {
+  if (settingIds.size === 0) return [];
+  const wanted = new Set([...settingIds].map((id) => id.toUpperCase()));
+  const lines: string[] = [];
+  for (const clip of clips) {
+    if (clip.source === 'brand' || excludeClipIndices.has(clip.index) || !clip.prompt.trim()) continue;
+    const scene = treatment.scenes.find((s) => clip.firstCue >= s.first_cue && clip.firstCue <= s.last_cue);
+    const setting = clipSettingId(clipBeats(clip, treatment, scene), scene);
+    if (!setting || !wanted.has(setting.toUpperCase())) continue;
+    const words = clip.prompt.trim().split(/\s+/);
+    lines.push(`clip ${clip.index}: ${words.slice(0, 40).join(' ')}${words.length > 40 ? '…' : ''}`);
+  }
+  return lines.slice(-limit);
+}
+
+/** The settings a scene's clips are staged in. */
+export function sceneSettingIds(treatment: Treatment, scene: TreatmentScene, sceneClips: ClipRecord[]): Set<string> {
+  const ids = new Set<string>();
+  if (scene.location) ids.add(scene.location);
+  for (const clip of sceneClips) {
+    const id = clipSettingId(clipBeats(clip, treatment, scene), scene);
+    if (id) ids.add(id);
+  }
+  return ids;
+}
+
 function isDrawnOrAnimeStyle(styleFixed: string): boolean {
   return /\b(anime|cel|hand[- ]drawn|watercolou?r|sumi[- ]e|engraving|shadow[- ]puppet|painted)\b/i.test(
     styleFixed
@@ -656,6 +729,8 @@ export function buildSceneUserMessage(params: {
   direction?: CreativeDirectionSettings;
   openingHookClipIndices?: Set<number>;
   avoidMotifs?: string[];
+  /** Openings of prompts already written for earlier clips in this location, so new shots compose differently. */
+  alreadyShown?: string[];
 }): string {
   const {
     treatment,
@@ -667,6 +742,7 @@ export function buildSceneUserMessage(params: {
     direction,
     openingHookClipIndices,
     avoidMotifs,
+    alreadyShown,
   } = params;
   const sections: string[] = [];
 
@@ -728,7 +804,7 @@ export function buildSceneUserMessage(params: {
   if (sceneChars.length > 0) {
     sections.push(
       [
-        'CHARACTERS (name them by their tag, word for word; full appearance at most once, for their first close shot in this scene)',
+        'CHARACTERS (name each by their tag, word for word, the first time they appear in a prompt, then by he, she, they or the tag\'s last noun; never write the tag twice in one prompt; full appearance at most once, for their first close shot in this scene)',
         ...sceneChars.map((c) => `${c.name} | tag: ${characterPhrase(c)} | full appearance: ${c.appearance}`),
       ].join('\n')
     );
@@ -766,6 +842,15 @@ export function buildSceneUserMessage(params: {
     );
   }
 
+  if (alreadyShown && alreadyShown.length > 0) {
+    sections.push(
+      [
+        'ALREADY SHOWN IN THIS LOCATION (earlier clips of the video; give these clips a different subject, framing and action, not a rewording of these)',
+        ...alreadyShown.map((line) => `- ${line}`),
+      ].join('\n')
+    );
+  }
+
   // 9. Scene context
   // Scene ideas are written with IDs ("C1 paces L1"): the writer gets words.
   const idea = (s: TreatmentScene) => expandIdsInImage(s.idea, treatment.characters, treatment.locations);
@@ -796,18 +881,27 @@ export function buildSceneUserMessage(params: {
       const onePlace = beats.every((b) => !b.locationId || b.locationId === setting?.id);
       showDirective = onePlace
         ? `beats (one continuous take, no cuts): ${numberedBeats}`
-        : `beats (one continuous take in its setting, no cuts; a beat planned elsewhere becomes an object, light, or reflection inside the setting, never a second place): ${numberedBeats}`;
+        : `beats (one continuous take in its setting, no cuts; a beat planned elsewhere is carried by this setting's own objects, light, or the cast's gesture, never by that other place's landmarks and never by a reflection, mirror, screen or window showing it): ${numberedBeats}`;
     }
     const settingField = setting ? ` | setting: ${setting.name}` : '';
     // Who the planned images show. With images planned and nobody named, nobody is on screen.
+    // A character the narration only names later stays off screen until then.
     const castIds = Array.from(new Set(beats.flatMap((b) => b.characterIds)));
-    const castNames = castIds.map((id) => charById.get(id)).filter((c): c is TreatmentCharacter => Boolean(c));
+    const planned = castIds.map((id) => charById.get(id)).filter((c): c is TreatmentCharacter => Boolean(c));
+    const castNames = planned.filter((c) => isIntroducedBy(c, clip.lastCue));
+    const notYet = planned.filter((c) => !isIntroducedBy(c, clip.lastCue));
+    const leaveOut =
+      notYet.length > 0
+        ? ` (leave out ${notYet.map(characterPhrase).join('; ')}: the narration has not introduced them yet)`
+        : '';
     const castField =
       castNames.length > 0
-        ? ` | cast: ${castNames.map(characterPhrase).join('; ')}`
+        ? ` | cast: ${castNames.map(characterPhrase).join('; ')}${leaveOut}`
         : beats.length > 0
-          ? ' | cast: nobody (no person, only hands or a figure if the image itself names them)'
+          ? ` | cast: nobody (no person, only hands or a figure if the image itself names them)${leaveOut}`
           : '';
+    const actions = actionBudget(clip.actualSeconds);
+    const actionsField = ` | actions: at most ${actions}`;
 
     const hookTag = isHook ? ' | [OPENING HOOK]' : '';
     const partSuffix =
@@ -818,7 +912,7 @@ export function buildSceneUserMessage(params: {
         : 'narration';
 
     clipLines.push(
-      `clip ${clip.index} | ${clip.actualSeconds.toFixed(1)} s | about ${words} words${hookTag}${settingField}${castField} | ${showDirective} | suggested framing: ${suggested}${partSuffix} | ${narrationLabel}: ${clip.narration}`
+      `clip ${clip.index} | ${clip.actualSeconds.toFixed(1)} s | about ${words} words${actionsField}${hookTag}${settingField}${castField} | ${showDirective} | suggested framing: ${suggested}${partSuffix} | ${narrationLabel}: ${clip.narration}`
     );
   });
   sections.push(clipLines.join('\n'));

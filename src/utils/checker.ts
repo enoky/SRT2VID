@@ -1,8 +1,18 @@
-import type { ClipIssue, ClipRecord, MotifUsageStat } from '../types';
+import type { ClipIssue, ClipRecord, MotifUsageStat, TreatmentCharacter } from '../types';
 
 export function targetWords(seconds: number): number {
   const raw = Math.round(10 + 8 * seconds);
   return Math.max(35, Math.min(130, raw));
+}
+
+/**
+ * How many distinct physical actions a clip can show clearly: about one every four to five seconds.
+ * A short clip is one action; crowding more in makes the video model rush or drop some.
+ */
+export function actionBudget(seconds: number): number {
+  if (seconds < 7) return 1;
+  if (seconds < 11) return 2;
+  return 3;
 }
 
 export function countWords(text: string): number {
@@ -63,7 +73,7 @@ const RE_STATIC =
   /\b(remains? (?:utterly |perfectly |completely |entirely )?(?:still|motionless|frozen)|motionless|stillness|unmoving|frozen in place|holds? (?:perfectly |utterly )?still|stands? (?:perfectly |utterly )?still|sits? (?:perfectly |utterly )?still|pauses?|stationary|without moving)\b/gi;
 
 const RE_CAMERA_MOVES =
-  /\b(push(?:es)? (?:in|forward|closer)|pull(?:s)? (?:back|away|out)|pans?|panning|tilts?|tilting|tracks? (?:forward|backward|back|alongside|left|right|with|along)|tracking|dolly|dollies|cranes? (?:up|down)|orbits?|arcs? around|zooms?|zooming|glides? (?:forward|back|along|across|toward|towards)|drifts? (?:forward|back|left|right|sideways|laterally|closer|toward|towards))\b/gi;
+  /\b(push(?:es|ing)? (?:in|forward|closer)|pull(?:s|ing)? (?:back|away|out)|pans?|panning|tilts?|tilting|tracks? (?:forward|backward|back|alongside|left|right|with|along)|tracking|dolly|dollies|cranes? (?:up|down)|orbits?|arcs? around|zooms?|zooming|glides? (?:forward|back|along|across|toward|towards)|drifts? (?:forward|back|left|right|sideways|laterally|closer|toward|towards))\b/gi;
 
 const RE_STYLE_WORDS =
   /\b(anime|cel[- ]shaded|cell[- ]shaded|cel|cells?(?= highlights| shading)|watercolou?r|ink outlines?|hand[- ]drawn|hand[- ]painted|two[- ]tone|flat shadows?|line[- ]art|painterly|desaturated|film grain|engraving|cross[- ]hatch(?:ed|ing)?|sumi[- ]e|ink wash|cut[- ]paper|live[- ]action)\b/i;
@@ -73,6 +83,8 @@ interface MotifRule {
   label: string;
   searchTerm: string;
   pattern: RegExp;
+  /** A device that wears thin fast: flag it from this many uses, however long the video. */
+  maxUses?: number;
 }
 
 const RUN_MOTIF_RULES: readonly MotifRule[] = [
@@ -124,11 +136,21 @@ const RUN_MOTIF_RULES: readonly MotifRule[] = [
     searchTerm: 'smoke',
     pattern: /\b(incense|curls? of smoke|wisps? of smoke|smoke rises?)\b/i,
   },
+  {
+    // A pool, mirror or screen that shows a different place: a crutch for carrying a beat from elsewhere.
+    id: 'revealed_elsewhere',
+    label: 'another place shown in a reflection, mirror or screen',
+    searchTerm: 'reveal',
+    pattern:
+      /\b(?:surface|reflections?|reflecting pool|mirror|screen|backdrop|basin|puddle)\b[^.]{0,40}?\b(?:reveal(?:s|ing)?|shifts? to reveal|catch(?:es|ing)? the image of)\b|\breveal(?:s|ing)?\s+(?:a|an)\s+[^.]{0,40}?\breflection\b|\bcatch(?:es|ing)? the image of\b/i,
+    maxUses: 3,
+  },
 ];
 
 function stemCameraVerb(matchText: string): string {
   const firstWord = matchText.toLowerCase().trim().split(/\s+/)[0] || '';
   if (firstWord === 'panning') return 'pan';
+  if (firstWord === 'pulling') return 'pull';
   if (firstWord === 'dollies') return 'dolly';
   if (firstWord.endsWith('ing')) {
     const stripped = firstWord.slice(0, -3);
@@ -146,6 +168,35 @@ function stemCameraVerb(matchText: string): string {
   if (firstWord.endsWith('s')) return firstWord.slice(0, -1);
   return firstWord;
 }
+
+// Words that put a move in the camera's hands when they come right before it: "a slow push in",
+// "a subtle tilt upward". An object's motion has a noun there instead: "the vessels tilt", "the left pan".
+const CAMERA_MOVE_LEAD_WORDS = new Set([
+  'a', 'an', 'slow', 'slowly', 'gentle', 'gently', 'steady', 'steadily', 'subtle', 'subtly', 'smooth',
+  'smoothly', 'lateral', 'single', 'quick', 'brief', 'deliberate', 'gradual', 'gradually', 'soft', 'softly',
+  'sweeping', 'long', 'final', 'careful', 'measured', 'continuous', 'then', 'and', 'handheld', 'graceful',
+  'unhurried', 'leisurely', 'languid', 'tracking', 'upward', 'downward',
+]);
+
+/** Whether a camera-move phrase the regex found is the camera moving, not an object ("vessels tilt", "the left pan"). */
+function isCameraMove(text: string, matchIndex: number, matchText: string): boolean {
+  const after = text.slice(matchIndex + matchText.length, matchIndex + matchText.length + 8).toLowerCase();
+  if (/^\s+shot\b/.test(after)) return true; // "a tracking shot"
+  const clause = text.slice(0, matchIndex).split(/[.;:!?]/).pop() ?? '';
+  if (!clause.trim()) return true; // opens its sentence: "Tilting upward, ..."
+  if (/,\s*$/.test(clause) && /ing\b/i.test(matchText.split(/\s+/)[0])) return true; // "..., pushing in slowly"
+  const prevWords = clause.toLowerCase().match(/[a-z'-]+/g) ?? [];
+  if (prevWords.slice(-4).includes('camera')) return true; // "the camera slowly tilts"
+  const prev = prevWords[prevWords.length - 1] ?? '';
+  return CAMERA_MOVE_LEAD_WORDS.has(prev);
+}
+
+// Numbers above three ("twelve crows", "ten sunbeams"): video models don't keep exact counts.
+const RE_EXACT_COUNT =
+  /\b(four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|[4-9]|[1-9]\d)\s+(?:[a-z-]+\s+){0,3}?[a-z]+s\b/i;
+
+/** Phrases that just count a duration or an age, not things on screen: "four seconds", "five years old". */
+const RE_COUNT_NOT_OBJECTS = /\b(?:seconds|minutes|hours|days|weeks|months|years|decades|centuries|times|steps? apart)\b/i;
 
 export function issues(prompt: string, seconds: number): ClipIssue[] {
   const result: ClipIssue[] = [];
@@ -279,6 +330,7 @@ export function issues(prompt: string, seconds: number): ClipIssue[] {
   RE_CAMERA_MOVES.lastIndex = 0;
   let cm: RegExpExecArray | null;
   while ((cm = RE_CAMERA_MOVES.exec(trimmed)) !== null) {
+    if (!isCameraMove(trimmed, cm.index, cm[0])) continue;
     const stem = stemCameraVerb(cm[0]);
     if (!moveStems.has(stem)) {
       moveStems.add(stem);
@@ -290,6 +342,15 @@ export function issues(prompt: string, seconds: number): ClipIssue[] {
       rule: 'camera_moves',
       severity: 'error',
       message: `Use at most one camera move per clip (found ${moveLabels.join(' and ')}).`,
+    });
+  }
+
+  const countMatch = trimmed.match(RE_EXACT_COUNT);
+  if (countMatch && !RE_COUNT_NOT_OBJECTS.test(countMatch[0])) {
+    result.push({
+      rule: 'exact_count',
+      severity: 'warning',
+      message: `Video models don't keep exact counts ("${countMatch[0]}"); write "a flock", "a row", "a scatter", or show three or fewer.`,
     });
   }
 
@@ -342,9 +403,36 @@ function jaccard(a: Set<string>, b: Set<string>): number {
   return union === 0 ? 0 : intersection / union;
 }
 
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * A character's tag written out more than once in one prompt ("the strategist, early thirties, sleek bob...
+ * ... the strategist, early thirties, sleek bob..."): after the first mention, a pronoun reads better and
+ * leaves the words for motion.
+ */
+export function repeatedTagIssues(prompt: string, characters: TreatmentCharacter[]): ClipIssue[] {
+  const result: ClipIssue[] = [];
+  for (const c of characters) {
+    const tag = (c.tag || '').trim().replace(/^(?:the|a|an)\s+/i, '');
+    if (countWords(tag) < 3) continue;
+    const hits = prompt.match(new RegExp(`\\b${escapeRegExp(tag)}\\b`, 'gi'))?.length ?? 0;
+    if (hits > 1) {
+      result.push({
+        rule: 'repeated_tag',
+        severity: 'warning',
+        message: `${c.name}'s full tag appears ${hits} times; name them once, then use he, she, they or a short form.`,
+      });
+    }
+  }
+  return result;
+}
+
 export function checkSceneClips(
   sceneClips: ClipRecord[],
-  styleFixed: string
+  styleFixed: string,
+  characters: TreatmentCharacter[] = []
 ): Map<number, ClipIssue[]> {
   const result = new Map<number, ClipIssue[]>();
   const hasFixedStyle = Boolean(styleFixed && styleFixed.trim().length > 0);
@@ -365,6 +453,8 @@ export function checkSceneClips(
     const trimmed = clip.prompt.trim();
 
     if (trimmed) {
+      clipIssues.push(...repeatedTagIssues(trimmed, characters));
+
       // Fixed style words check
       if (hasFixedStyle) {
         const styleMatch = trimmed.match(RE_STYLE_WORDS);
@@ -437,6 +527,7 @@ export function analyzeVisualVariety(
 
   const stats: MotifUsageStat[] = [];
   for (const rule of RUN_MOTIF_RULES) {
+    const ruleThreshold = rule.maxUses ? Math.min(threshold, rule.maxUses) : threshold;
     const matchedIndices: number[] = [];
     for (const clip of storyClips) {
       if (rule.pattern.test(clip.prompt)) {
@@ -449,8 +540,8 @@ export function analyzeVisualVariety(
         label: rule.label,
         searchTerm: rule.searchTerm,
         count: matchedIndices.length,
-        threshold,
-        saturated: matchedIndices.length >= threshold,
+        threshold: ruleThreshold,
+        saturated: matchedIndices.length >= ruleThreshold,
         clipIndices: matchedIndices,
       });
     }

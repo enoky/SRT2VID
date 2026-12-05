@@ -28,6 +28,9 @@ import {
   normalizeCharacterKind,
   repairScenes,
   resolveCreativeDirection,
+  sceneSettingIds,
+  shotsAlreadyShown,
+  withFirstNamedCues,
   type RawSceneInput,
 } from '../utils/treatment';
 import { isAbortError, SpendingCapError } from './geminiClient';
@@ -153,7 +156,7 @@ export async function runWriteTreatment(params: {
     texture: lookRaw.look?.texture?.trim() || 'Soft grain and hand-finished tonal shading.',
   };
 
-  const characters: TreatmentCharacter[] = (lookRaw.characters || []).map((c, idx) => {
+  const draftCharacters: TreatmentCharacter[] = (lookRaw.characters || []).map((c, idx) => {
     const kind = normalizeCharacterKind(c.kind);
     return {
       id: (c.id || `C${idx + 1}`).trim(),
@@ -164,6 +167,11 @@ export async function runWriteTreatment(params: {
       appearance: (c.appearance || '').trim(),
     };
   });
+  // Characters the narration introduces by name stay off screen until that line.
+  const characters = withFirstNamedCues(
+    draftCharacters,
+    storyCues.map((c) => ({ number: c.number, text: c.text }))
+  );
 
   const locations: TreatmentLocation[] = (lookRaw.locations || []).map((l, idx) => ({
     id: (l.id || `L${idx + 1}`).trim(),
@@ -335,12 +343,24 @@ export function assignSceneNumbers(
   });
 }
 
+/**
+ * The treatment with each character's first-named line worked out from the clips' narration, for
+ * treatments saved before that was recorded or edited by hand.
+ */
+export function withIntroductions(treatment: Treatment, clips: ClipRecord[]): Treatment {
+  const lines = clips
+    .filter((c) => c.source !== 'brand')
+    .map((c) => ({ number: c.firstCue, text: c.narration }));
+  return { ...treatment, characters: withFirstNamedCues(treatment.characters, lines) };
+}
+
 export function recheckAllClips(clips: ClipRecord[], treatment: Treatment | null): ClipRecord[] {
   const styleFixed = treatment?.styleFixed ?? '';
   const scenes = treatment?.scenes ?? [];
+  const characters = treatment?.characters ?? [];
 
   if (scenes.length === 0) {
-    const map = checkSceneClips(clips, styleFixed);
+    const map = checkSceneClips(clips, styleFixed, characters);
     return overlayRunVarietyIssues(
       clips.map((c) => ({
         ...c,
@@ -352,7 +372,7 @@ export function recheckAllClips(clips: ClipRecord[], treatment: Treatment | null
   const byScene = groupClipsByScene(clips, scenes);
   const issueMap = new Map<number, ClipRecord['issues']>();
   for (const sceneClips of byScene.values()) {
-    const checked = checkSceneClips(sceneClips, styleFixed);
+    const checked = checkSceneClips(sceneClips, styleFixed, characters);
     for (const [clipIdx, list] of checked.entries()) {
       issueMap.set(clipIdx, list);
     }
@@ -375,7 +395,8 @@ export async function runWritePrompts(params: {
   onLog: (level: 'info' | 'warn' | 'error', message: string) => void;
   signal?: AbortSignal;
 }): Promise<{ clips: ClipRecord[]; stoppedByCap: boolean; aborted: boolean }> {
-  const { treatment, modelSettings, askJson, onSceneComplete, onLog, signal } = params;
+  const { modelSettings, askJson, onSceneComplete, onLog, signal } = params;
+  const treatment = withIntroductions(params.treatment, params.clips);
   const workingClips = assignSceneNumbers(
     params.clips.map((c) => ({ ...c })),
     treatment.scenes
@@ -440,6 +461,14 @@ export async function runWritePrompts(params: {
         .filter((m) => m.saturated)
         .map((m) => m.label);
 
+      // What earlier scenes already showed in the places this scene is staged in.
+      const alreadyShown = shotsAlreadyShown(
+        treatment,
+        workingClips,
+        sceneSettingIds(treatment, scene, currentSceneClips),
+        new Set(currentSceneClips.map((c) => c.index))
+      );
+
       const userMessage = buildSceneUserMessage({
         treatment,
         scene,
@@ -448,6 +477,7 @@ export async function runWritePrompts(params: {
         sceneClips: clipsToAsk,
         openingHookClipIndices,
         avoidMotifs: saturatedSoFar,
+        alreadyShown,
       });
 
       try {
@@ -481,7 +511,7 @@ export async function runWritePrompts(params: {
         }
 
         // First check
-        let checked = checkSceneClips(currentSceneClips, treatment.styleFixed);
+        let checked = checkSceneClips(currentSceneClips, treatment.styleFixed, treatment.characters);
         for (const clip of currentSceneClips) {
           clip.issues = checked.get(clip.index) ?? [];
         }
@@ -518,6 +548,7 @@ export async function runWritePrompts(params: {
             rewriteProblems,
             openingHookClipIndices,
             avoidMotifs: saturatedSoFar,
+            alreadyShown,
           });
 
           try {
@@ -553,7 +584,7 @@ export async function runWritePrompts(params: {
             }
 
             // Re-check once after rewrite
-            checked = checkSceneClips(currentSceneClips, treatment.styleFixed);
+            checked = checkSceneClips(currentSceneClips, treatment.styleFixed, treatment.characters);
             for (const clip of currentSceneClips) {
               clip.issues = checked.get(clip.index) ?? [];
             }
@@ -625,7 +656,8 @@ export async function runRegenerateSingleClip(params: {
   onLog: (level: 'info' | 'warn' | 'error', message: string) => void;
   signal?: AbortSignal;
 }): Promise<ClipRecord[]> {
-  const { allClips, targetClipIndex, treatment, modelSettings, askJson, onLog, signal } = params;
+  const { allClips, targetClipIndex, modelSettings, askJson, onLog, signal } = params;
+  const treatment = withIntroductions(params.treatment, allClips);
   const target = allClips.find((c) => c.index === targetClipIndex);
   if (!target) {
     throw new Error(`Clip ${targetClipIndex} not found.`);
@@ -656,7 +688,7 @@ export async function runRegenerateSingleClip(params: {
       target.index,
       existingFlags.length > 0
         ? existingFlags
-        : ['write a visually fresher, more compelling LTX 2.5 alternative with a distinct framing and light source'],
+        : ['write a visually fresher, more compelling alternative with a distinct framing and light source that shows this narration more exactly'],
     ],
   ]);
 
@@ -676,6 +708,13 @@ export async function runRegenerateSingleClip(params: {
     }
   }
 
+  const alreadyShown = shotsAlreadyShown(
+    treatment,
+    allClips,
+    sceneSettingIds(treatment, scene, sceneClips),
+    new Set(sceneClips.map((c) => c.index))
+  );
+
   const userMsg = buildSceneUserMessage({
     treatment,
     scene,
@@ -685,6 +724,7 @@ export async function runRegenerateSingleClip(params: {
     rewriteProblems,
     openingHookClipIndices,
     avoidMotifs,
+    alreadyShown,
   });
 
   const maxOutputTokens = 8000 + 4 * targetWords(target.actualSeconds);
@@ -715,7 +755,7 @@ export async function runRegenerateSingleClip(params: {
       : c
   );
 
-  const checked = checkSceneClips(updatedSceneClips, treatment.styleFixed);
+  const checked = checkSceneClips(updatedSceneClips, treatment.styleFixed, treatment.characters);
   const updatedByIdx = new Map<number, ClipRecord>();
   for (const c of updatedSceneClips) {
     updatedByIdx.set(c.index, {

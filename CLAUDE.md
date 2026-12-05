@@ -1,4 +1,5 @@
 - Type-check with `npm run lint`, which runs `tsc --noEmit`.
+- Run the tests with `npm test` (Node's test runner via `tsx`, files matching `src/utils/*.test.ts`).
 - Set clip frame counts on the run's frame grid, chosen on the Setup tab (`cutSettings.frameGrid`), all at 24 fps:
   - LTX 2.x (`ltx2`, the default): `8k + 1` values between `17` and `481` frames.
   - MiniMax H3 (`minimax_h3`): `17k + 5` values between `107` and `362` frames.

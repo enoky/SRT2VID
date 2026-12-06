@@ -189,6 +189,7 @@ export function StoryboardCard({
               ...(settings.firstFrames
                 ? ([
                     ['continuityFrames', 'Draw each first frame from the previous frame of its scene too, so clothes, props and light carry over (the runner makes the frames in waves)'],
+                    ['cameraViews', "Draw each story place from its fixed camera views and start frames from them (experimental: check the views stage, the image model may keep the place picture's angle)"],
                     ['pauseAfterFrames', 'Pause after the first frames, so I can check, remake or replace them before the video'],
                   ] as const)
                 : []),

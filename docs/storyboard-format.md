@@ -161,22 +161,34 @@ a start image before the general references, so the frame is `<Picture 1>` of th
 `pause_after` lists `frames` by default, so the frames can be checked, set aside for regeneration or
 replaced in the runner before the video stage.
 
-With continuity on (the default), a frame also gets the frame of the previous clip when both are in
-the same scene and setting: its placeholder goes last in `image_refs`, so the other pictures keep
-their numbers, and the prompt says `<Picture N> is the previous shot of this scene: carry over
-clothes, props and their state, and the light; not its framing.` The first frame of each scene
-starts afresh. The frames then run in waves, one per shot of the longest scene, and the bundle is
+With continuity on (the default), a frame also gets the latest earlier frame of the same scene in
+the same place, when the planned images of both clips name that place themselves (by ID or in
+words). A clip that only took the scene's place by default, such as a flashback, is no
+continuation and is not chained; object shots with no place are never chained; and a car frame
+after a cutaway still follows the car frame before it. The placeholder goes last in `image_refs`,
+so the other pictures keep their numbers, and the prompt says `<Picture N> is the previous shot of
+this scene: carry over clothes, props and their state; keep its light unless this frame describes
+another; not its framing.` The first frame of each scene starts afresh. The frames then run in waves, one per shot of the longest scene, and the bundle is
 version 2. The clips keep their own pictures: only the frames chain. Setting a frame aside in the
 runner also sets aside the later frames drawn from it, unless that is unticked.
 
 ## Camera views
 
 A story place can have a layout (where its fixed things are) and two or three fixed camera views,
-from the treatment's `LAYOUTS` and `VIEWS` sections. When a clip's first frame is seen from one of
-them (the view the shot writer picked, else the one the frame's words name), the bundle:
+from the treatment's `LAYOUTS` and `VIEWS` sections. The layout always goes into the place's picture
+and every frame there. The views are drawn only with the "camera views" option, off by default: in
+the first run, H3-Image kept the place picture's camera in every view, so the views added no angle
+and contradicted the frames that named them. Without it, a frame gets the place's own picture
+("seen from the angle this frame needs") and its own words set the camera.
+
+With camera views on, when a clip's first frame is seen from one of them (the view the shot writer
+picked, else the one the frame's words name), the bundle:
 
 - draws the view in the `views` stage, editing the place's own picture (`image_refs: ["@loc_L1"]`,
-  `video_prompt_type` `I`), so every view keeps the one layout;
+  `video_prompt_type` `I`) with the camera moved: the prompt calls the place's picture an overview
+  from one camera position, says where the new camera stands, tells the model not to keep the old
+  camera's position, angle or framing, and keeps every fixed thing, design, material and color.
+  People named in the view's camera line are taken out, since the view is drawn empty;
 - gives the frame and the clip that view's picture in place of the place's own.
 
 `pause_after` names `views` rather than `references` when there are views, so the check before the

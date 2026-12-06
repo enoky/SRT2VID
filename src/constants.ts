@@ -419,6 +419,7 @@ export const DEFAULT_STORYBOARD_SETTINGS: StoryboardSettings = {
   firstFrames: true,
   pauseAfterFrames: true,
   continuityFrames: true,
+  cameraViews: false,
   fastImages: true,
   applyLoras: false,
   writeForReferences: false,
@@ -546,7 +547,7 @@ For each story place given, answer:
 - "views": two or three fixed camera positions that between them cover the shots the story needs there. Each has:
   "key": one short lowercase word (passenger, windshield, doorway),
   "name": a few words the shot writer picks it by (from the passenger seat),
-  "camera": one sentence: where the camera stands, at what height, which way it looks, and which fixed things fill the frame from there, consistent with the layout.
+  "camera": one sentence: where the camera stands, at what height, which way it looks, and which fixed things fill the frame from there, consistent with the layout. Name seats and fixed things, never a person: the view is drawn empty ("toward the driver's seat and the steering wheel", not "toward Lena at the wheel").
 Choose positions a real camera could take in that place: inside a car, from the passenger seat, from the back seat between the front seats, or through the windshield from outside.
 
 Answer with one JSON object and nothing else:

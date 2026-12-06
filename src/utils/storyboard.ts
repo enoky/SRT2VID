@@ -439,14 +439,42 @@ export function locationSheetPrompt(location: TreatmentLocation, visualStyle: st
 }
 
 /**
- * A story place seen from one of its fixed views, redrawn from the place's own picture (<Picture 1>), so the
- * layout stays the same from every camera position.
+ * A view's camera line with the people taken out, since the view is drawn empty: "toward Lena in the driver's
+ * seat" becomes "toward the driver's seat"; a person named any other way becomes an empty seat.
  */
-export function viewSheetPrompt(location: TreatmentLocation, view: LocationView, visualStyle: string): string {
+export function emptyViewCamera(camera: string, characters: Pick<TreatmentCharacter, 'name' | 'tag'>[]): string {
+  let text = camera;
+  const names = characters
+    .flatMap((c) => [c.tag, c.name])
+    .map((n) => (n || '').trim())
+    .filter((n) => n.length > 1)
+    .sort((a, b) => b.length - a.length);
+  for (const name of names) {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    text = text
+      .replace(new RegExp(`\\b${escaped}(?:'s)?\\s+(?:in|on|at|behind|by)\\s+`, 'gi'), '')
+      .replace(new RegExp(`\\b${escaped}\\b`, 'gi'), 'the empty seat');
+  }
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * A story place seen from one of its fixed views, redrawn from the place's own picture (<Picture 1>) with the
+ * camera moved: an edit model keeps a picture's framing unless told plainly that the camera has moved, so the
+ * prompt says where the camera was, where it goes, and that what was ahead may now be at the side.
+ */
+export function viewSheetPrompt(
+  location: TreatmentLocation,
+  view: LocationView,
+  visualStyle: string,
+  characters: Pick<TreatmentCharacter, 'name' | 'tag'>[] = []
+): string {
   return [
-    `<Picture 1> shows ${locationPhrase(location)}. The same place, empty, seen ${view.name}: ${endWithPeriod(view.camera)}`,
-    `Keep every fixed thing, material and color of <Picture 1> exactly where and as it is${location.layout?.trim() ? `: ${endWithPeriod(location.layout)}` : '.'}`,
-    'No people, no text.',
+    `<Picture 1> is an overview of ${locationPhrase(location)} from one camera position.`,
+    `Redraw the same place from a different camera position, seen ${view.name}: ${endWithPeriod(emptyViewCamera(view.camera, characters))}`,
+    "The camera has moved and turned: do not keep <Picture 1>'s camera position, angle or framing. Things that were ahead of the old camera may now be beside or behind the new one, some of the place is out of view, and the things near the new camera are large in the frame.",
+    `Keep the place itself: every fixed thing in the same spot${location.layout?.trim() ? ` (${location.layout.trim().replace(/[.\s]+$/, '')})` : ''}, with the same design, materials and colors as in <Picture 1>.`,
+    'Every seat empty, no people, no text.',
     visualStyle ? `Visual style: ${endWithPeriod(visualStyle)}` : '',
   ]
     .filter(Boolean)
@@ -501,7 +529,7 @@ export function buildFramePrompt(still: string, subjects: Subject[], visualStyle
   if (previousFrame) {
     // Last, so the numbers of the other pictures stay as the video prompt has them.
     pictures.push(
-      `<Picture ${subjects.length + 1}> is the previous shot of this scene: carry over clothes, props and their state, and the light; not its framing.`
+      `<Picture ${subjects.length + 1}> is the previous shot of this scene: carry over clothes, props and their state; keep its light unless this frame describes another; not its framing.`
     );
   }
   const place = subjects.find((s) => s.location)?.location;
@@ -570,7 +598,16 @@ export function buildStoryboard(
     const open = setting ? isOpenSetting(beats, setting) : false;
     const location =
       setting && (!open || locationNamedIn(whole, treatment, 2) === setting.id) ? setting : undefined;
-    return { scene, beats, characters, location };
+    // Whether the clip's own images name its place, rather than taking the scene's place by default: only
+    // then is it surely the same moment as a neighbour in that place (a flashback names none).
+    const placeNamed = Boolean(
+      location &&
+        beats.some(
+          (b) =>
+            b.locationId?.toUpperCase() === location.id.toUpperCase() && (b.placeSource === 'image' || b.placeSource === 'words')
+        )
+    );
+    return { scene, beats, characters, location, placeNamed };
   });
 
   const referenceModel = settings.referenceModelType.trim();
@@ -598,12 +635,13 @@ export function buildStoryboard(
     return `@${locationKey(s.location!)}`;
   };
   const frameTasks: StoryboardTask[] = [];
-  // The latest frame of the scene being built, for the next frame of the same scene and setting.
-  let previous: { scene: TreatmentScene | undefined; locationId: string | undefined; key: string } | undefined;
+  // The latest frame of each scene in each place, for the next frame there: a car frame after a flashback or a
+  // cutaway to the boardroom still follows the car frame before it.
+  const lastFrameIn = new Map<string, string>();
 
   const videoTasks: StoryboardTask[] = clips.map((clip, i) => {
     const queueId = startId + i;
-    const { scene, beats, characters, location } = plans[i];
+    const { scene, beats, characters, location, placeNamed } = plans[i];
     const isBrand = clip.brandSlot !== undefined || clip.source === 'brand';
     // An intro or outro clip keeps its own plain prompt; every story clip opens on a frame drawn for it.
     const startFrame = settings.firstFrames && !isBrand && Boolean(clip.prompt.trim());
@@ -616,7 +654,7 @@ export function buildStoryboard(
     const subjects: Subject[] = characters.map((character) => ({ kind: 'character' as const, character }));
     if (settings.includeLocations && location) {
       // A frame is seen from one of its story place's fixed views; the clip gets that view's picture too.
-      const view = startFrame ? chooseView(location.views || [], clip.view, frameStill(clip)) : undefined;
+      const view = startFrame && settings.cameraViews ? chooseView(location.views || [], clip.view, frameStill(clip)) : undefined;
       subjects.push({ kind: 'location', location, ...(view ? { view } : {}) });
     }
     // The start frame takes one of Ref2VA's picture slots.
@@ -642,10 +680,10 @@ export function buildStoryboard(
     }
     if (startFrame) {
       const key = frameKey(queueId);
-      const after =
-        settings.continuityFrames && scene && previous?.scene === scene && previous.locationId === location?.id
-          ? previous.key
-          : undefined;
+      // Only between clips whose own images put them in the same place of the same scene: not into a flashback
+      // that took the scene's place by default, nor between object shots that have no place at all.
+      const placeKey = scene && location && placeNamed ? `${scene.number}|${location.id}` : undefined;
+      const after = settings.continuityFrames && placeKey ? lastFrameIn.get(placeKey) : undefined;
       const refs = [...subjects.map(refOf), ...(after ? [`@${after}`] : [])];
       const frameParams: Record<string, unknown> = {
         ...imageParams(buildFramePrompt(frameStill(clip), subjects, visualStyle, Boolean(after)), exportSettings.resolution),
@@ -654,7 +692,7 @@ export function buildStoryboard(
       };
       if (refs.length > 0) frameParams.image_refs = refs;
       if (after) continuityFrames += 1;
-      previous = { scene, locationId: location?.id, key };
+      if (placeKey) lastFrameIn.set(placeKey, key);
       frameTasks.push({
         key,
         label: `First frame of clip ${clip.index} (cues ${clip.firstCue}-${clip.lastCue})`,
@@ -700,7 +738,7 @@ export function buildStoryboard(
     key,
     label: `${location.name.trim()} (${location.id}), ${view.name}`,
     params: {
-      ...imageParams(viewSheetPrompt(location, view, visualStyle), settings.locationResolution),
+      ...imageParams(viewSheetPrompt(location, view, visualStyle, treatment.characters), settings.locationResolution),
       video_prompt_type: 'I',
       image_refs: [`@${locationKey(location)}`],
     },

@@ -57,6 +57,7 @@ import {
   buildStoryboard,
   charactersInClip,
   chooseView,
+  emptyViewCamera,
   checkStoryboard,
   clipSummary,
   imageAccelerator,
@@ -2424,7 +2425,7 @@ test('Continuity: each frame is also drawn from the previous frame of its scene,
     'a new scene starts afresh'
   );
   const second = String(frames[1].params.prompt);
-  assert.match(second, /<Picture 3> is the previous shot of this scene: carry over clothes, props and their state, and the light; not its framing\./);
+  assert.match(second, /<Picture 3> is the previous shot of this scene: carry over clothes, props and their state; keep its light unless this frame describes another; not its framing\./);
   assert.doesNotMatch(String(frames[0].params.prompt), /previous shot/);
   // The clips keep their own pictures: only the frames chain.
   assert.deepEqual(stageOf(storyboard, 'video').tasks[1].params.image_refs, ['@char_C1', '@loc_L1']);
@@ -2438,6 +2439,17 @@ test('Continuity: each frame is also drawn from the previous frame of its scene,
   assert.equal(off.storyboard.version, 1, 'older runners still take a bundle without such a placeholder');
   assert.equal(off.summary.continuityFrames, 0);
   assert.deepEqual(stageOf(off.storyboard, 'frames').tasks[1].params.image_refs, ['@char_C1', '@loc_L1']);
+
+  // A flashback that names no place takes the scene's place by default, but is no continuation of it; the car
+  // frame after it follows the car frame before it. Object shots with no place never chain.
+  const flash = idTreatment(
+    { 1: 'In L1, C1 grips the wheel.', 2: 'Behind a rolled-down car window, C1 sings.', 3: 'In L1, C1 sighs.', 4: 'A brass rod tilts.', 5: 'A ribbon of silver twists.' },
+    [{ number: 1, first_cue: 1, last_cue: 5, location: 'L1', characters: ['C1'], idea: 'Lena in her car.' }]
+  );
+  const flashClips = [1, 2, 3, 4, 5].map((cue) => sceneClip(cue, cue, cue, cue < 4 ? `The woman in the trench coat sits at the wheel, shot ${cue}.` : `An object turns, shot ${cue}.`));
+  const chained = stageOf(buildStoryboard({ ...run, treatment: flash } as RunRecord, flashClips, DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS).storyboard, 'frames').tasks;
+  const previousOf = (task: (typeof chained)[number]) => ((task.params.image_refs as string[] | undefined) || []).find((r) => r.startsWith('@frame_'));
+  assert.deepEqual(chained.map(previousOf), [undefined, undefined, '@frame_clip0001', undefined, undefined]);
 });
 
 test('First frames: the writer gives each clip a still frame and a motion, and a frame that moves is rewritten', async () => {
@@ -2554,7 +2566,13 @@ test('Camera views: a story place keeps one layout, its views are drawn from its
     cutSettings: { ...DEFAULT_CUT_SETTINGS, frameGrid: 'minimax_h3' as const },
   } as unknown as RunRecord;
   const written = { ...clip1, writtenForFirstFrame: true, framePrompt: 'A side-on frame across the cabin.', view: 'windshield' } as ClipRecord;
-  const exportSettings = { ...DEFAULT_EXPORT_SETTINGS, storyboard: { ...DEFAULT_STORYBOARD_SETTINGS, pauseAfterReferences: true } };
+  // Off by default: the frame gets the place's own picture and its words set the camera.
+  const plain = buildStoryboard(run, [written], DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS).storyboard;
+  assert.deepEqual(plain.stages.map((s) => s.name), ['references', 'frames', 'video']);
+  assert.deepEqual(stageOf(plain, 'frames').tasks[0].params.image_refs, ['@char_C1', '@loc_L1']);
+  assert.match(String(stageOf(plain, 'frames').tasks[0].params.prompt), /seen from the angle this frame needs/);
+
+  const exportSettings = { ...DEFAULT_EXPORT_SETTINGS, storyboard: { ...DEFAULT_STORYBOARD_SETTINGS, pauseAfterReferences: true, cameraViews: true } };
   const { storyboard, summary } = buildStoryboard(run, [written], exportSettings, DEFAULT_STYLE_SETTINGS);
   assert.deepEqual(storyboard.stages.map((s) => s.name), ['references', 'views', 'frames', 'video']);
   assert.deepEqual(storyboard.pause_after, ['views', 'frames'], 'the reference pause waits for the views');
@@ -2565,7 +2583,17 @@ test('Camera views: a story place keeps one layout, its views are drawn from its
   assert.equal(view.key, 'loc_L1_windshield');
   assert.deepEqual(view.params.image_refs, ['@loc_L1']);
   assert.equal(view.params.video_prompt_type, 'I');
-  assert.match(String(view.params.prompt), /^<Picture 1> shows the Parked Car Interior\. The same place, empty, seen through the windshield: Outside the windshield/);
+  // The view says the camera has moved, so the edit does not keep the place picture's framing.
+  const viewPrompt = String(view.params.prompt);
+  assert.match(viewPrompt, /^<Picture 1> is an overview of the Parked Car Interior from one camera position\. Redraw the same place from a different camera position, seen through the windshield: Outside the windshield, looking in at the driver\./);
+  assert.match(viewPrompt, /The camera has moved and turned: do not keep <Picture 1>'s camera position, angle or framing\./);
+  assert.match(viewPrompt, /Keep the place itself: every fixed thing in the same spot \(The driver's seat on the left with the steering wheel directly in front of it\), with the same design/);
+  assert.match(viewPrompt, /Every seat empty, no people, no text\./);
+  // A view is drawn empty: the people in its camera line are taken out.
+  const cast = [{ name: 'Lena', tag: 'the architect in the charcoal coat' }];
+  assert.equal(emptyViewCamera("Looking across the console toward Lena in the driver's seat.", cast), "Looking across the console toward the driver's seat.");
+  assert.equal(emptyViewCamera('Looking back toward the architect in the charcoal coat at the steering wheel.', cast), 'Looking back toward the steering wheel.');
+  assert.equal(emptyViewCamera('Looking forward between Lena and the empty passenger seat.', cast), 'Looking forward between the empty seat and the empty passenger seat.');
   const [frame] = stageOf(storyboard, 'frames').tasks;
   assert.deepEqual(frame.params.image_refs, ['@char_C1', '@loc_L1_windshield']);
   assert.match(String(frame.params.prompt), /<Picture 2> shows the Parked Car Interior seen through the windshield: keep its layout, fixtures, materials and colors, and frame the picture from this same viewpoint\./);

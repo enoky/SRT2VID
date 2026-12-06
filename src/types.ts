@@ -152,6 +152,12 @@ export interface StoryboardSettings {
    * frames in waves: the first frame of every scene, then the second, and so on.
    */
   continuityFrames: boolean;
+  /**
+   * Draw each story place from its fixed camera views (a views stage, edited from the place's picture with the
+   * camera moved), and give a frame the view it is seen from. Off: a frame gets the place's own picture and its
+   * own words set the camera. Off by default: H3-Image kept the place picture's angle in every view.
+   */
+  cameraViews: boolean;
   /** Draw H3-Image pictures in 4 steps with its pDMD accelerator LoRA instead of the default 6. */
   fastImages: boolean;
   /** Put the Export tab's LoRAs (and their trigger words) on the video stage too. */

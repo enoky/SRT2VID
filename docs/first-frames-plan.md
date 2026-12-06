@@ -41,6 +41,18 @@ references  ->  first frames  ->  [review]  ->  video
 | 5 | both | **Review polish.** The runner shows the first frames in a gallery of their own, apart from the reference images, each captioned with its clip's narration (frame and video tasks now carry `narration`). Clicking an image shows what it was asked to show (narration, pictures, prompt, what uses it) and adds it to the list to make again, so several are set aside in one go; it also fills in the key to replace. The pause message points at the gallery to check. | Done |
 | 6 | | **Maybe later.** Gemini looks at each frame and flags layout errors before the video stage. | |
 
+### After the first run (X001)
+
+- **Camera views did not work.** All three car views came out as the place picture's own angle (from the back
+  seat), so frames that named the passenger or windshield view got a picture that contradicted their words;
+  frame 1 put Lena in the passenger seat. Views are now off by default ("camera views" option); when on, each
+  view is drawn with the camera moved explicitly and without the people its camera line named. To test: turn
+  the option on, run to the pause after the views, and check that `loc_L1_passenger` shows the driver's side
+  from the passenger seat with the same dashboard as `loc_L1`.
+- **Continuity** now chains only clips whose own images name the place, to the latest frame of that scene and
+  place: no chain into a flashback or between object shots, and car frames reconnect across cutaways. The
+  light carries over unless the frame describes another.
+
 ## To check on the first frames run
 
 - WanGP accepts LoRA URLs in task settings. Check that it downloads the pDMD LoRA when a queue task

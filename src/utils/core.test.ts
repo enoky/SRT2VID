@@ -55,6 +55,7 @@ import { parseSrt } from './srt';
 import {
   buildStoryboard,
   charactersInClip,
+  chooseView,
   checkStoryboard,
   clipSummary,
   imageAccelerator,
@@ -66,6 +67,8 @@ import {
 } from './storyboard';
 import {
   buildSceneUserMessage,
+  clipSettingViews,
+  normalizeViews,
   checkContextFor,
   getSuggestedShot,
   placeBreaks,
@@ -1130,7 +1133,7 @@ test('Storyboard export binds recurring characters and locations to Ref2VA refer
   assert.deepEqual(references.tasks.map((t) => t.key), ['char_C1', 'loc_L1', 'loc_L2']);
   assert.equal(references.tasks[0].params.resolution, '1024x1536');
   assert.match(String(references.tasks[0].params.prompt), /rust-red shawl.*plain light grey background.*Visual style: Hand-drawn pencil animation\./);
-  assert.deepEqual(summary, { characterReferences: 1, locationReferences: 2, clipsWithReferences: storyIndexes.length, clipsWithoutReferences: clips.length - storyIndexes.length, firstFrames: 0 });
+  assert.deepEqual(summary, { characterReferences: 1, locationReferences: 2, clipsWithReferences: storyIndexes.length, clipsWithoutReferences: clips.length - storyIndexes.length, firstFrames: 0, viewReferences: 0 });
 
   assert.equal(video.tasks.length, clips.length);
   video.tasks.forEach((task, i) => {
@@ -1596,6 +1599,22 @@ test('Treatment chunks are balanced, and later chunks carry the story on', async
       assert.match(user, /^LOCATIONS\nL1: Parked Car Interior: Car cabin, dashboard\./);
       return { locations: [{ id: 'L1', kind: 'story' }, { id: 'l2', kind: 'symbolic' }] } as T;
     }
+    if (schema === 'layouts') {
+      // Only the story place is laid out.
+      assert.match(user, /^STORY PLACES\nL1: Parked Car Interior: Car cabin, dashboard\.\n\nCAST\nC1: Lena/);
+      assert.doesNotMatch(user, /L2:/);
+      return {
+        places: [{
+          id: 'L1',
+          layout: "The driver's seat on the left with the steering wheel directly in front of it",
+          views: [
+            { key: 'Passenger', name: 'from the passenger seat', camera: 'At the passenger seat, looking left across the cabin.' },
+            { key: 'windshield', name: 'through the windshield', camera: 'Outside the windshield, looking in.' },
+            { key: 'bad', name: 'no camera' },
+          ],
+        }],
+      } as T;
+    }
     const range = user.match(/\((\d+) to (\d+)\)/)!;
     const [first, last] = [Number(range[1]), Number(range[2])];
     if (schema === 'images') {
@@ -1618,9 +1637,14 @@ test('Treatment chunks are balanced, and later chunks carry the story on', async
   });
   const labels = calls.map((c) => c.label);
   // The look gave no kinds, so one small call sorts the places before any image is planned.
-  assert.deepEqual(labels.slice(1, 4), ['Story and symbolic places', 'Line images (chunk 1/2)', 'Line images (chunk 2/2)']);
+  assert.deepEqual(labels.slice(1, 5), ['Story and symbolic places', 'Story place layouts', 'Line images (chunk 1/2)', 'Line images (chunk 2/2)']);
   assert.deepEqual(res.treatment.locations.map((l) => l.kind), ['story', 'symbolic']);
-  assert.match(calls[2].user, /L1: Parked Car Interior \[story place\]: /);
+  // The story place gets its layout and its views (keys tidied, a view without a camera dropped).
+  const car = res.treatment.locations[0];
+  assert.equal(car.layout, "The driver's seat on the left with the steering wheel directly in front of it");
+  assert.deepEqual(car.views?.map((v) => v.key), ['passenger', 'windshield']);
+  assert.equal(res.treatment.locations[1].layout, undefined);
+  assert.match(calls[3].user, /L1: Parked Car Interior \[story place\]: Car cabin, dashboard\. Layout: The driver's seat on the left with the steering wheel directly in front of it\./);
   assert.equal(labels.filter((l) => l.startsWith('Scenes')).length, 2);
   const [firstImages, secondImages] = calls.filter((c) => c.label.startsWith('Line images'));
   assert.doesNotMatch(firstImages.user, /THE STORY SO FAR/);
@@ -2375,7 +2399,7 @@ test('First frames: the writer gives each clip a still frame and a motion, and a
   });
 
   assert.match(systems[0], /FIRST FRAMES: every clip starts on a still picture/);
-  assert.match(systems[0], /\{"clip": 12, "frame": "\.\.\.", "prompt": "\.\.\."\}/);
+  assert.match(systems[0], /\{"clip": 12, "frame": "\.\.\.", "prompt": "\.\.\.", "view": "passenger"\}/);
   assert.doesNotMatch(shotsSystemPrompt(false), /FIRST FRAMES/);
   assert.match(users[0], /^clip \d+ \| [\d.]+ s \| frame: about 80 words \| prompt: about \d+ words of motion \|/m);
   assert.equal(users.length, 2, 'one rewrite for the moving frame');
@@ -2411,4 +2435,63 @@ test('First frames: the writer gives each clip a still frame and a motion, and a
   assert.equal(shotPrompt(story[0]), `${still(story[0].index)} ${motion(story[0].index)}`);
   assert.equal(writesFirstFrames(run, DEFAULT_EXPORT_SETTINGS), true);
   assert.equal(writesFirstFrames({ ...run, cutSettings: DEFAULT_CUT_SETTINGS }, DEFAULT_EXPORT_SETTINGS), false, 'an LTX run keeps whole-shot prompts');
+});
+
+test('Camera views: a story place keeps one layout, its views are drawn from its picture, and each frame uses one', () => {
+  const scenes: Treatment['scenes'] = [
+    { number: 1, first_cue: 1, last_cue: 2, location: 'L1', characters: ['C1'], idea: 'Lena in her car.' },
+  ];
+  const t = idTreatment({ 1: 'In L1, C1 grips the wheel.', 2: 'In L1, the charm swings.' }, scenes);
+  t.locations[0].layout = "The driver's seat on the left with the steering wheel directly in front of it";
+  t.locations[0].views = [
+    { key: 'passenger', name: 'from the passenger seat', camera: 'At the passenger seat, looking left across the cabin at the driver.' },
+    { key: 'windshield', name: 'through the windshield', camera: 'Outside the windshield, looking in at the driver.' },
+  ];
+
+  // The treatment text keeps the layout and the views.
+  const text = serializeTreatment(t);
+  assert.match(text, /\nLAYOUTS {2}\(location id \| where its fixed things are, seen by someone in it\)\nL1 \| The driver's seat on the left/);
+  assert.match(text, /\nVIEWS {2}\(location id \| key \| name \| where the camera stands and what it sees\)\nL1 \| passenger \| from the passenger seat \| At the passenger seat/);
+  const parsed = parseTreatmentText(text, 1, 2, '', false).treatment!;
+  assert.equal(parsed.locations[0].layout, t.locations[0].layout);
+  assert.deepEqual(parsed.locations[0].views, t.locations[0].views);
+  assert.equal(parsed.locations[1].views, undefined);
+
+  // The writer sees the layout, and with first frames the views to pick from.
+  const clip1 = sceneClip(1, 1, 1, 'The woman in the trench coat grips the wheel.');
+  const msg = buildSceneUserMessage({ treatment: t, scene: scenes[0], sceneClips: [clip1], firstFrames: true });
+  assert.match(msg, /LOCATION\nParked Car Interior \[story place\]: Cutout car cabin[^\n]*Layout: The driver's seat on the left with the steering wheel directly in front of it\./);
+  assert.match(msg, /\| views \(give the key of the one the frame is seen from\): passenger = from the passenger seat; windshield = through the windshield \|/);
+  assert.doesNotMatch(buildSceneUserMessage({ treatment: t, scene: scenes[0], sceneClips: [clip1] }), /\| views/);
+  assert.deepEqual(clipSettingViews(clip1, t).map((v) => v.key), ['passenger', 'windshield']);
+
+  // A frame seen from a view gets that view's picture, drawn from the place's own picture.
+  const run = {
+    id: 'r', name: 'car', srtFileName: 'car.srt', treatment: t,
+    cutSettings: { ...DEFAULT_CUT_SETTINGS, frameGrid: 'minimax_h3' as const },
+  } as unknown as RunRecord;
+  const written = { ...clip1, writtenForFirstFrame: true, framePrompt: 'A side-on frame across the cabin.', view: 'windshield' } as ClipRecord;
+  const exportSettings = { ...DEFAULT_EXPORT_SETTINGS, storyboard: { ...DEFAULT_STORYBOARD_SETTINGS, pauseAfterReferences: true } };
+  const { storyboard, summary } = buildStoryboard(run, [written], exportSettings, DEFAULT_STYLE_SETTINGS);
+  assert.deepEqual(storyboard.stages.map((s) => s.name), ['references', 'views', 'frames', 'video']);
+  assert.deepEqual(storyboard.pause_after, ['views', 'frames'], 'the reference pause waits for the views');
+  assert.equal(summary.viewReferences, 1);
+  assert.deepEqual(stageOf(storyboard, 'references').tasks.map((task) => task.key), ['char_C1', 'loc_L1']);
+  assert.match(String(stageOf(storyboard, 'references').tasks[1].params.prompt), /Layout: The driver's seat on the left/);
+  const [view] = stageOf(storyboard, 'views').tasks;
+  assert.equal(view.key, 'loc_L1_windshield');
+  assert.deepEqual(view.params.image_refs, ['@loc_L1']);
+  assert.equal(view.params.video_prompt_type, 'I');
+  assert.match(String(view.params.prompt), /^<Picture 1> shows the Parked Car Interior\. The same place, empty, seen through the windshield: Outside the windshield/);
+  const [frame] = stageOf(storyboard, 'frames').tasks;
+  assert.deepEqual(frame.params.image_refs, ['@char_C1', '@loc_L1_windshield']);
+  assert.match(String(frame.params.prompt), /<Picture 2> shows the Parked Car Interior seen through the windshield: keep its layout, fixtures, materials and colors, and frame the picture from this same viewpoint\./);
+  assert.match(String(frame.params.prompt), /Layout of the place: The driver's seat on the left with the steering wheel directly in front of it\./);
+  assert.deepEqual(stageOf(storyboard, 'video').tasks[0].params.image_refs, ['@char_C1', '@loc_L1_windshield']);
+
+  // Without the writer's pick, the frame's words choose the view, else the place's own picture is used.
+  const views = t.locations[0].views!;
+  assert.equal(chooseView(views, undefined, 'A frame from the passenger side looks across at her.')?.key, 'passenger');
+  assert.equal(chooseView(views, 'nowhere', 'A tight close-up of her hands.'), undefined);
+  assert.deepEqual(normalizeViews([{ key: 'Back Seat!', name: 'from the back seat', camera: 'Behind her.' }, { key: 'back seat', name: 'again', camera: 'Also behind.' }]).map((v) => v.key), ['back-seat', 'back-seat-2']);
 });

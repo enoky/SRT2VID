@@ -249,6 +249,8 @@ export interface ClipRecord extends CutClipPlan {
   framePrompt?: string;
   /** Whether the AI wrote this clip as a first frame and a motion from it. Missing on older prompts. */
   writtenForFirstFrame?: boolean;
+  /** The key of the camera view of its story place the first frame is seen from, when that place has views. */
+  view?: string;
 }
 
 export interface TreatmentLook {
@@ -286,6 +288,23 @@ export interface TreatmentLocation {
    * real events and objects. "symbolic": built for the essay's metaphors. Missing on older treatments.
    */
   kind?: LocationKind;
+  /**
+   * Where a story place's fixed things are, seen by someone in it ("the driver's seat on the left with the
+   * steering wheel directly in front of it"), so every shot of it keeps one geography. Story places only.
+   */
+  layout?: string;
+  /** Fixed camera positions of a story place, each drawn once as a reference picture of the same layout. */
+  views?: LocationView[];
+}
+
+/** One fixed camera position in a story place: its reference picture is the same layout seen from there. */
+export interface LocationView {
+  /** Short, file-name safe ("passenger"), unique within its location. */
+  key: string;
+  /** What the shot writer picks it by: "from the passenger seat". */
+  name: string;
+  /** Where the camera stands and what it sees, for its reference picture. */
+  camera: string;
 }
 
 export type LocationKind = 'story' | 'symbolic';
@@ -356,7 +375,7 @@ export interface LoraSpec {
   trigger: string;
 }
 
-export type SchemaId = 'ping' | 'look' | 'places' | 'images' | 'scenes' | 'shots';
+export type SchemaId = 'ping' | 'look' | 'places' | 'layouts' | 'images' | 'scenes' | 'shots';
 
 export interface AskJsonOptions {
   maxOutputTokens: number;

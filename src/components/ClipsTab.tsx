@@ -11,7 +11,7 @@ import {
 import type { ClipRecord, RunRecord } from '../types';
 import { analyzeVisualVariety, countWords, targetWords } from '../utils/checker';
 import { HelpPopover } from './HelpPopover';
-import { FRAME_WORDS } from '../utils/treatment';
+import { FRAME_WORDS, clipSettingViews } from '../utils/treatment';
 
 type ClipFilter = 'all' | 'errors' | 'flagged' | 'unwritten' | 'failed' | 'manual';
 
@@ -23,8 +23,11 @@ interface ClipsTabProps {
   regeneratingClipIndex: number | null;
   isBusy: boolean;
   onGoToSetup: () => void;
-  /** newFrame is the first frame's still description, given only for a clip written with one. */
-  onSaveClipEdit: (clipIndex: number, newPrompt: string, newFrame?: string) => void;
+  /**
+   * newFrame is the first frame's still description and newView the key of the view it is seen from ('' for
+   * none), given only for a clip written with a frame.
+   */
+  onSaveClipEdit: (clipIndex: number, newPrompt: string, newFrame?: string, newView?: string) => void;
   onRegenerateClip: (clipIndex: number) => void;
 }
 
@@ -42,12 +45,14 @@ export function ClipsTab({
   const [page, setPage] = useState(1);
   const [drafts, setDrafts] = useState<Record<number, string>>({});
   const [frameDrafts, setFrameDrafts] = useState<Record<number, string>>({});
+  const [viewDrafts, setViewDrafts] = useState<Record<number, string>>({});
   const [savedClipId, setSavedClipId] = useState<number | null>(null);
 
   // Reset drafts when run changes
   useEffect(() => {
     setDrafts({});
     setFrameDrafts({});
+    setViewDrafts({});
     setPage(1);
   }, [run?.id]);
 
@@ -272,9 +277,13 @@ export function ClipsTab({
             const hasFrame = Boolean(clip.writtenForFirstFrame);
             const currentFrame =
               frameDrafts[clip.index] !== undefined ? frameDrafts[clip.index] : clip.framePrompt || '';
+            // The fixed views of the clip's story place the frame can be seen from.
+            const views = hasFrame && run.treatment ? clipSettingViews(clip, run.treatment) : [];
+            const currentView = viewDrafts[clip.index] !== undefined ? viewDrafts[clip.index] : clip.view || '';
             const isDirty =
               (drafts[clip.index] !== undefined && drafts[clip.index] !== clip.prompt) ||
-              (frameDrafts[clip.index] !== undefined && frameDrafts[clip.index] !== (clip.framePrompt || ''));
+              (frameDrafts[clip.index] !== undefined && frameDrafts[clip.index] !== (clip.framePrompt || '')) ||
+              (viewDrafts[clip.index] !== undefined && viewDrafts[clip.index] !== (clip.view || ''));
             const words = countWords(currentPrompt);
             const target = targetWords(clip.actualSeconds);
             const isRegenerating = regeneratingClipIndex === clip.index;
@@ -397,6 +406,26 @@ export function ClipsTab({
                       placeholder="The still picture this clip opens on: who and what is where, the camera angle and light, no motion…"
                       className="w-full rounded-lg border border-[#D4CEC2] dark:border-[#34303B] bg-[#FAF8F4] dark:bg-[#121116] px-3.5 py-2.5 text-sm leading-relaxed text-[#1C1917] dark:text-[#EDE8DF] focus:outline-none focus:border-[#9A742B] dark:focus:border-[#C5A059]"
                     />
+                    {views.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-[#78716C] dark:text-[#A69F93]">
+                        <label htmlFor={`clip-view-${clip.index}`} className="font-medium">
+                          Seen from
+                        </label>
+                        <select
+                          id={`clip-view-${clip.index}`}
+                          value={currentView}
+                          onChange={(e) => setViewDrafts((prev) => ({ ...prev, [clip.index]: e.target.value }))}
+                          className="min-h-[36px] rounded-md border border-[#D4CEC2] dark:border-[#34303B] bg-[#FAF8F4] dark:bg-[#121116] px-2 py-1 text-xs text-[#1C1917] dark:text-[#EDE8DF]"
+                        >
+                          <option value="">matched from the frame's words</option>
+                          {views.map((v) => (
+                            <option key={v.key} value={v.key}>
+                              {v.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -459,13 +488,23 @@ export function ClipsTab({
                     <button
                       type="button"
                       onClick={() => {
-                        onSaveClipEdit(clip.index, currentPrompt, hasFrame ? currentFrame : undefined);
+                        onSaveClipEdit(
+                          clip.index,
+                          currentPrompt,
+                          hasFrame ? currentFrame : undefined,
+                          hasFrame ? currentView : undefined
+                        );
                         setDrafts((prev) => {
                           const next = { ...prev };
                           delete next[clip.index];
                           return next;
                         });
                         setFrameDrafts((prev) => {
+                          const next = { ...prev };
+                          delete next[clip.index];
+                          return next;
+                        });
+                        setViewDrafts((prev) => {
                           const next = { ...prev };
                           delete next[clip.index];
                           return next;

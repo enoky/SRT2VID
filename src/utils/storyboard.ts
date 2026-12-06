@@ -21,6 +21,7 @@ import type {
   StoryboardSettings,
   StyleSettings,
   Treatment,
+  LocationView,
   TreatmentCharacter,
   TreatmentLocation,
   TreatmentScene,
@@ -57,7 +58,7 @@ export interface StoryboardTask {
 }
 
 export interface StoryboardStage {
-  name: 'references' | 'frames' | 'video';
+  name: 'references' | 'views' | 'frames' | 'video';
   tasks: StoryboardTask[];
 }
 
@@ -79,6 +80,8 @@ export interface StoryboardSummary {
   clipsWithoutReferences: number;
   /** Clips that start on a first frame drawn for them (0 when first frames are off). */
   firstFrames: number;
+  /** Pictures of story places seen from their fixed camera views, drawn from each place's own picture. */
+  viewReferences: number;
 }
 
 export interface StoryboardResult {
@@ -104,6 +107,29 @@ export function characterKey(character: TreatmentCharacter): string {
 
 export function locationKey(location: TreatmentLocation): string {
   return `loc_${safeKeyPart(location.id)}`;
+}
+
+/** A story place seen from one of its fixed views: loc_L1_passenger. */
+export function viewKey(location: TreatmentLocation, view: LocationView): string {
+  return `${locationKey(location)}_${safeKeyPart(view.key)}`;
+}
+
+/**
+ * The view a clip's first frame is seen from: the one the writer chose, else the one whose name the frame's words
+ * point to alone ("from the passenger seat" for a frame "from the passenger side"), else none.
+ */
+export function chooseView(views: LocationView[], chosen: string | undefined, frameText: string): LocationView | undefined {
+  if (views.length === 0) return undefined;
+  const picked = views.find((v) => v.key === chosen);
+  if (picked) return picked;
+  const lower = (frameText || '').toLowerCase();
+  const nameWords = (v: LocationView) => new Set(words(`${v.key} ${v.name}`).filter((w) => w.length >= 4 && !TAG_STOPWORDS.has(w)));
+  const scored = views.map((v) => {
+    const others = new Set(views.filter((o) => o !== v).flatMap((o) => [...nameWords(o)]));
+    return { v, score: [...nameWords(v)].filter((w) => !others.has(w) && containsPhrase(lower, w)).length };
+  });
+  const best = scored.reduce((a, b) => (b.score > a.score ? b : a));
+  return best.score > 0 ? best.v : undefined;
 }
 
 export function clipKey(queueId: number): string {
@@ -254,6 +280,8 @@ interface Subject {
   kind: 'character' | 'location';
   character?: TreatmentCharacter;
   location?: TreatmentLocation;
+  /** The fixed view of the location its picture shows, when the clip's frame is seen from one. */
+  view?: LocationView;
 }
 
 function firstSentence(text: string, maxChars = 240): string {
@@ -393,7 +421,23 @@ export function characterSheetPrompt(character: TreatmentCharacter, visualStyle:
 export function locationSheetPrompt(location: TreatmentLocation, visualStyle: string): string {
   return [
     `An empty view of ${locationPhrase(location)}: ${endWithPeriod(location.description)}`,
+    location.layout?.trim() ? `Layout: ${endWithPeriod(location.layout)}` : '',
     'A wide eye-level view that shows the whole space, no people, no text.',
+    visualStyle ? `Visual style: ${endWithPeriod(visualStyle)}` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+/**
+ * A story place seen from one of its fixed views, redrawn from the place's own picture (<Picture 1>), so the
+ * layout stays the same from every camera position.
+ */
+export function viewSheetPrompt(location: TreatmentLocation, view: LocationView, visualStyle: string): string {
+  return [
+    `<Picture 1> shows ${locationPhrase(location)}. The same place, empty, seen ${view.name}: ${endWithPeriod(view.camera)}`,
+    `Keep every fixed thing, material and color of <Picture 1> exactly where and as it is${location.layout?.trim() ? `: ${endWithPeriod(location.layout)}` : '.'}`,
+    'No people, no text.',
     visualStyle ? `Visual style: ${endWithPeriod(visualStyle)}` : '',
   ]
     .filter(Boolean)
@@ -440,11 +484,16 @@ export function buildFramePrompt(still: string, subjects: Subject[], visualStyle
       const c = subject.character;
       return `${picture} shows ${c.tag.trim()} (${c.name.trim()}): keep their face, hair, build, clothing and accessories exactly.`;
     }
+    if (subject.view) {
+      return `${picture} shows ${locationPhrase(subject.location!)} seen ${subject.view.name}: keep its layout, fixtures, materials and colors, and frame the picture from this same viewpoint.`;
+    }
     return `${picture} shows ${locationPhrase(subject.location!)}: keep its layout, fixtures, materials and colors, seen from the angle this frame needs.`;
   });
+  const place = subjects.find((s) => s.location)?.location;
   return [
     ...pictures,
     `${subjects.length > 0 ? 'A new picture made from these' : 'A picture'}: a single still frame, the opening moment of a film shot. ${endWithPeriod(still)}`,
+    place?.layout?.trim() ? `Layout of the place: ${endWithPeriod(place.layout)}` : '',
     'Every object sits where it belongs in the space and the camera angle is physically possible; people are posed naturally, mid-action.',
     visualStyle ? `Visual style: ${endWithPeriod(visualStyle)}` : '',
     'No text, no captions, no borders.',
@@ -480,6 +529,7 @@ export function buildStoryboard(
 
   const usedCharacters = new Map<string, TreatmentCharacter>();
   const usedLocations = new Map<string, TreatmentLocation>();
+  const usedViews = new Map<string, { location: TreatmentLocation; view: LocationView }>();
   let withRefs = 0;
 
   // First pass: who and where each clip shows.
@@ -517,7 +567,13 @@ export function buildStoryboard(
       usedCharacters.set(s.character.id, s.character);
       return `@${characterKey(s.character)}`;
     }
+    // A view is drawn from its place's own picture, so the place's picture is made too.
     usedLocations.set(s.location!.id, s.location!);
+    if (s.view) {
+      const key = viewKey(s.location!, s.view);
+      usedViews.set(key, { location: s.location!, view: s.view });
+      return `@${key}`;
+    }
     return `@${locationKey(s.location!)}`;
   };
   const frameTasks: StoryboardTask[] = [];
@@ -535,7 +591,11 @@ export function buildStoryboard(
     // Every treatment character a clip shows gets a picture, a one-off example included: the picture is
     // what holds them to the look the treatment designed.
     const subjects: Subject[] = characters.map((character) => ({ kind: 'character' as const, character }));
-    if (settings.includeLocations && location) subjects.push({ kind: 'location', location });
+    if (settings.includeLocations && location) {
+      // A frame is seen from one of its story place's fixed views; the clip gets that view's picture too.
+      const view = startFrame ? chooseView(location.views || [], clip.view, frameStill(clip)) : undefined;
+      subjects.push({ kind: 'location', location, ...(view ? { view } : {}) });
+    }
     // The start frame takes one of Ref2VA's picture slots.
     subjects.splice(REF2VA_MAX_IMAGES - (startFrame ? 1 : 0));
 
@@ -599,6 +659,19 @@ export function buildStoryboard(
       })),
   ];
 
+  // Each view redraws its place's own picture from that camera position, so every view keeps one layout.
+  const viewTasks: StoryboardTask[] = [...usedViews.entries()].map(([key, { location, view }]) => ({
+    key,
+    label: `${location.name.trim()} (${location.id}), ${view.name}`,
+    params: {
+      ...imageParams(viewSheetPrompt(location, view, visualStyle), settings.locationResolution),
+      video_prompt_type: 'I',
+      image_refs: [`@${locationKey(location)}`],
+    },
+  }));
+  // Pausing after the reference images waits for the views too, since the frames are drawn from them.
+  const lastReferenceStage = viewTasks.length > 0 ? 'views' : 'references';
+
   return {
     storyboard: {
       format: STORYBOARD_FORMAT,
@@ -607,11 +680,12 @@ export function buildStoryboard(
       title: (treatment.title || run.name).trim(),
       srt_file_name: run.srtFileName,
       pause_after: [
-        ...(settings.pauseAfterReferences ? ['references'] : []),
+        ...(settings.pauseAfterReferences ? [lastReferenceStage] : []),
         ...(settings.pauseAfterFrames && frameTasks.length > 0 ? ['frames'] : []),
       ],
       stages: [
         { name: 'references', tasks: referenceTasks },
+        ...(viewTasks.length > 0 ? [{ name: 'views' as const, tasks: viewTasks }] : []),
         ...(frameTasks.length > 0 ? [{ name: 'frames' as const, tasks: frameTasks }] : []),
         { name: 'video', tasks: videoTasks },
       ],
@@ -622,6 +696,7 @@ export function buildStoryboard(
       clipsWithReferences: withRefs,
       clipsWithoutReferences: clips.length - withRefs,
       firstFrames: frameTasks.length,
+      viewReferences: viewTasks.length,
     },
   };
 }

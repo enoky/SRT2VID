@@ -494,6 +494,20 @@ When the narration has no story thread of its own, every location is symbolic. A
 {"locations": [{"id": "L1", "kind": "story"}]}
 with one entry for every location given. Plain JSON only.`;
 
+export const SYSTEM_PLACE_LAYOUTS = `You fix the geography of the story places of a narrated video essay, so that every shot of a place keeps one layout: the steering wheel is always in front of the driver, the door always at her side, the window always behind the desk.
+
+For each story place given, answer:
+- "layout": one or two sentences placing its fixed things relative to each other and to a person in it, with left and right as seen from that person's seat or usual spot (the driver's seat on the left with the steering wheel directly in front of it below the dashboard; the windshield ahead with the rear-view mirror at its top centre; the driver's door at her left; the passenger seat at her right across the centre console). Name only what the place really has, built the way a real place of that kind is built, and keep to its description.
+- "views": two or three fixed camera positions that between them cover the shots the story needs there. Each has:
+  "key": one short lowercase word (passenger, windshield, doorway),
+  "name": a few words the shot writer picks it by (from the passenger seat),
+  "camera": one sentence: where the camera stands, at what height, which way it looks, and which fixed things fill the frame from there, consistent with the layout.
+Choose positions a real camera could take in that place: inside a car, from the passenger seat, from the back seat between the front seats, or through the windshield from outside.
+
+Answer with one JSON object and nothing else:
+{"places": [{"id": "L1", "layout": "...", "views": [{"key": "passenger", "name": "from the passenger seat", "camera": "..."}]}]}
+with one entry for every place given. Plain JSON only.`;
+
 export const SYSTEM_IMAGES = `You are planning the B-roll imagery for a narrated YouTube video essay on spirituality and Hermeticism, one voiceover line at a time. Each image becomes an LTX 2.5 video clip, so it must be concrete, filmable, visually intriguing, and have visible physical motion.
 
 Work from what each line actually means—its emotional and philosophical turn—while using surrounding lines for context. The test: someone watching the clip while hearing the narration immediately feels both "yes, that fits the line" AND "that shot looks genuinely compelling."
@@ -588,6 +602,7 @@ Unify merged beats & align with narration:
 - Never bring water, rain, tides, waves, steam or weather into a setting that has none, in its entry or in the clip's own beats, and never act out a figure of speech: light that spreads "like a tide" is shown as light, never as a tide on the floor; a narrated mercy is not rain on the desert unless the image shows rain.
 - Each beat keeps its own subject doing its own action. A person never mimes an object's motion (an arm swinging like the metronome, a hand turning the brazier as the ring would turn), and an object's action is never handed to the cast. When two beats cannot share one frame, show the beat whose subject the narration names (its pendulum, its scale) and drop the other, never the reverse.
 - A setting marked "open": use the named place only when what the images show belongs there (glass tubes in a workshop, a tide pool on a cliff); otherwise stage the image on its own against a plain backdrop in the film's light and colours, with nothing of that place (no sailing boat crossing an observatory floor, no river running through a hall). An open clip keeps one backdrop from start to end: never let it give way to, open onto or turn into a landscape or another backdrop; show its images together in that one frame. Its things keep their scale and kind: a still pool never swells into an ocean breaking on a cliff.
+- A setting's "Layout:" fixes where its things are: keep every one of them there in every clip (the steering wheel in front of the driver's seat, the door at her side), whatever the angle.
 - Describe a setting in a few words, never by reciting its LOCATION entry: one telling detail of the place is enough, and the rest of the words go to subject and motion. When an earlier clip in the same place is listed, change the framing: another shot size, angle, or thing in the foreground.
 - Each clip names its "cast": show exactly those people and nobody else. When the cast is nobody, show no person at all, only hands or a distant figure if the image itself names them: never add a hand reaching in or a stranger walking through on your own. When the clip has a cast, a hand in its beats is that person's hand, at their side of the frame, never a second, unowned hand. When the cast says someone is in this place but off screen, frame on the place's things and keep their seat or spot out of frame: never show it empty.
 - Leave out whoever is not in the shot without mentioning them: never write "no figure stands", "nobody", "an empty ledge" or "the empty driver's seat". The video model reads the person or the seat and may draw it; describe only what is there.
@@ -619,12 +634,13 @@ ${SHOTS_ANSWER}`;
 export const SHOTS_FIRST_FRAME_RULES = `FIRST FRAMES: every clip starts on a still picture that an image model draws first, from the reference pictures of its cast and its place, and the video model animates from that picture. So write two texts for each clip:
 - "frame": the clip's opening moment as one still picture, in one present-tense paragraph of about 80 words. Give the shot size and camera angle, and where the camera stands; who is where in the frame, their pose caught mid-action and which way they face; the setting's fixed things placed in the frame relative to the people and to the camera (the steering wheel directly in front of her, the door at her left, the windshield ahead of her with the mirror above it), so the layout is exactly what a real place of that kind has; what is in the foreground, midground and background; the one directional light and the time of day. A still has no motion: no camera move, no "then", nothing that begins or happens after this instant, no sound. Things that keep moving (rain on the glass, a swinging charm) are described as they look in that instant.
 - "prompt": what happens from that frame, for the video model that starts on it: the clip's actions in order within its action budget, the one camera move or a locked-off frame, and how the light or the things in the frame change. Name the cast by their tag the first time, as always. Do not describe the setting again or place its things anew: the frame already holds them, and the prompt says only what moves. Nothing in the frame changes place (the steering wheel stays where the frame put it), and the camera keeps the frame's angle apart from its one move. Never point at the frame ("from this frame", "in the opening image"): begin with the subject or its action.
+- When a clip lists "views" of its setting, pick the one its frame is seen from and give its key as "view": the frame's camera stands exactly there, so its things sit as that view shows them. Pick the view that suits the framing and vary it across the scene's clips.
 - The shot structure above is split between the two: the framing and light go in the frame; the motion, its progression and the camera move go in the prompt.
 - Both texts follow every other rule (the cast, the story facts, no location names, no style or look words, no quality buzzwords, no exact counts above three, no absent people named). The word target given for each clip is the prompt's; the frame has its own. With SOUND: ON, the "Audio:" sentence ends the prompt, never the frame.
 
 Answer with one JSON object and nothing else:
-{"shots": [{"clip": 12, "frame": "...", "prompt": "..."}]}
-with exactly one entry per clip listed, in the order listed.`;
+{"shots": [{"clip": 12, "frame": "...", "prompt": "...", "view": "passenger"}]}
+with exactly one entry per clip listed, in the order listed; leave "view" out when the clip lists no views.`;
 
 /** The shot writer's instructions: with first frames, the answer carries a frame and a motion prompt per clip. */
 export function shotsSystemPrompt(firstFrames = false): string {

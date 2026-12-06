@@ -28,6 +28,7 @@ import {
   runRegenerateSingleClip,
   runWritePrompts,
   runWriteTreatment,
+  withPlaceLayouts,
 } from './services/pipeline';
 import { buildClipRecordsFromCut, planCut, syncBrandingOnExistingClips } from './utils/cut';
 import { resolveStoryboardSettings, writesFirstFrames } from './utils/storyboard';
@@ -469,6 +470,7 @@ export default function App() {
         writtenForReferences: undefined,
         framePrompt: undefined,
         writtenForFirstFrame: undefined,
+        view: undefined,
       };
     });
     await persistRunState(curRun, nextClips);
@@ -537,6 +539,39 @@ export default function App() {
     };
   };
 
+  /** Gives the treatment's story places without one a layout and camera views, keeping everything else. */
+  const handleLayOutPlaces = async () => {
+    const curRun = activeRunRef.current;
+    if (!curRun?.treatment) return;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setIsRunning(true);
+    setRunningLabel('Laying out the story places…');
+    try {
+      const storyCues = getStoryCues(curRun.cues, curRun.brandingApplied, curRun.introCueEnd, curRun.outroCueStart);
+      const locations = curRun.treatment.locations.map((l) => ({ ...l }));
+      await withPlaceLayouts({
+        locations,
+        characters: curRun.treatment.characters,
+        numberedNarration: storyCues.map((c) => `[${c.number}] ${c.text}`).join('\n'),
+        askJson: makeAskJson(),
+        onLog: appendLog,
+        signal: controller.signal,
+      });
+      const latest = activeRunRef.current || curRun;
+      if (latest.treatment) {
+        await persistRunState({ ...latest, treatment: { ...latest.treatment, locations } }, activeClipsRef.current);
+      }
+    } catch (err: unknown) {
+      if (isAbortError(err)) appendLog('warn', 'Laying out the story places stopped.');
+      else appendLog('error', err instanceof Error ? err.message : String(err));
+    } finally {
+      abortRef.current = null;
+      setIsRunning(false);
+      setRunningLabel('');
+    }
+  };
+
   const handleClearTreatment = () => {
     const curRun = activeRunRef.current;
     if (!curRun) return;
@@ -545,7 +580,7 @@ export default function App() {
     appendLog('info', 'Treatment cleared.');
   };
 
-  const handleSaveClipEdit = (clipIndex: number, newPrompt: string, newFrame?: string) => {
+  const handleSaveClipEdit = (clipIndex: number, newPrompt: string, newFrame?: string, newView?: string) => {
     const curRun = activeRunRef.current;
     if (!curRun) return;
     const trimmed = newPrompt.replace(/\s+/g, ' ').trim();
@@ -556,6 +591,7 @@ export default function App() {
             ...c,
             prompt: trimmed,
             ...(newFrame !== undefined ? { framePrompt: newFrame.replace(/\s+/g, ' ').trim() } : {}),
+            ...(newView !== undefined ? { view: newView || undefined } : {}),
             source: 'manual' as const,
             status: trimmed ? ('ready' as const) : ('pending' as const),
             error: undefined,
@@ -749,6 +785,9 @@ export default function App() {
                 }}
                 onSaveTreatmentText={handleSaveTreatmentText}
                 onClearTreatment={handleClearTreatment}
+                onLayOutPlaces={() => {
+                  void handleLayOutPlaces();
+                }}
               />
             )}
 

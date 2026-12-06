@@ -139,6 +139,35 @@ const SCHEMAS: Record<string, Schema> = {
     },
     required: ['scenes'],
   },
+  layouts: {
+    type: Type.OBJECT,
+    properties: {
+      places: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            id: { type: Type.STRING },
+            layout: { type: Type.STRING },
+            views: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  key: { type: Type.STRING },
+                  name: { type: Type.STRING },
+                  camera: { type: Type.STRING },
+                },
+                required: ['key', 'name', 'camera'],
+              },
+            },
+          },
+          required: ['id', 'layout', 'views'],
+        },
+      },
+    },
+    required: ['places'],
+  },
   shots: {
     type: Type.OBJECT,
     properties: {
@@ -148,9 +177,13 @@ const SCHEMAS: Record<string, Schema> = {
           type: Type.OBJECT,
           properties: {
             clip: { type: Type.INTEGER },
+            // With first frames: the still the clip opens on, and the key of the view it is seen from.
+            frame: { type: Type.STRING },
             prompt: { type: Type.STRING },
+            view: { type: Type.STRING },
           },
           required: ['clip', 'prompt'],
+          propertyOrdering: ['clip', 'frame', 'prompt', 'view'],
         },
       },
     },

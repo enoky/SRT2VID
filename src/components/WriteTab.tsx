@@ -10,6 +10,7 @@ import {
   Save,
   Square,
   Trash2,
+  MapPin,
 } from 'lucide-react';
 import type { ClipRecord, RunRecord } from '../types';
 import { placeShareWarnings, poseTagWarnings, serializeTreatment, standInWarnings } from '../utils/treatment';
@@ -28,6 +29,8 @@ interface WriteTabProps {
   onRecheckAll: () => void;
   onSaveTreatmentText: (text: string) => { ok: boolean; message: string };
   onClearTreatment: () => void;
+  /** Gives the story places without one a layout and camera views, keeping the rest of the treatment. */
+  onLayOutPlaces: () => void;
 }
 
 export function WriteTab({
@@ -43,7 +46,9 @@ export function WriteTab({
   onRecheckAll,
   onSaveTreatmentText,
   onClearTreatment,
+  onLayOutPlaces,
 }: WriteTabProps) {
+  const placesToLayOut = (run?.treatment?.locations || []).filter((l) => l.kind === 'story' && !(l.layout || '').trim()).length;
   const [treatmentDraft, setTreatmentDraft] = useState('');
   const [treatmentFeedback, setTreatmentFeedback] = useState<{
     kind: 'ok' | 'error' | 'idle';
@@ -191,6 +196,19 @@ export function WriteTab({
             <RefreshCw className="h-4 w-4" aria-hidden="true" />
             Re-check every prompt
           </button>
+
+          {placesToLayOut > 0 && (
+            <button
+              type="button"
+              disabled={isRunning}
+              onClick={onLayOutPlaces}
+              title="Fixes where each story place's things are (the steering wheel in front of the driver) and gives it two or three camera views for the first frames. Prompts written afterwards use them."
+              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-lg border border-[#D4CEC2] dark:border-[#34303B] hover:bg-[#F3EFE7] dark:hover:bg-[#232028] disabled:opacity-50 px-4 py-2.5 text-sm font-medium text-[#3F3A35] dark:text-[#D9D3C7] transition-colors whitespace-nowrap shrink-0"
+            >
+              <MapPin className="h-4 w-4" aria-hidden="true" />
+              Lay out {placesToLayOut} story place{placesToLayOut === 1 ? '' : 's'}
+            </button>
+          )}
         </div>
 
         {/* Progress bar */}

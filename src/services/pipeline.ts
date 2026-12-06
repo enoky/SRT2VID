@@ -1,4 +1,4 @@
-import { SYSTEM_IMAGES, SYSTEM_LOOK, SYSTEM_PLACE_KINDS, SYSTEM_SCENES, shotsSystemPrompt } from '../constants';
+import { SYSTEM_IMAGES, SYSTEM_LOOK, SYSTEM_PLACE_KINDS, SYSTEM_PLACE_LAYOUTS, SYSTEM_SCENES, shotsSystemPrompt } from '../constants';
 import type {
   AskJsonFn,
   ClipRecord,
@@ -29,6 +29,9 @@ import {
   normalizeCharacterKind,
   normalizeCharacterPronoun,
   normalizeLocationKind,
+  normalizeViewKey,
+  normalizeViews,
+  clipSettingViews,
   placeBreaks,
   placeShareWarnings,
   poseTagWarnings,
@@ -116,13 +119,15 @@ interface ScenesResponse {
 }
 
 interface ShotsResponse {
-  shots?: Array<{ clip?: number | string; prompt?: string; frame?: string }>;
+  shots?: Array<{ clip?: number | string; prompt?: string; frame?: string; view?: string }>;
 }
 
 interface WrittenShot {
   prompt: string;
   /** The first frame's still description; '' when first frames are off or the model left it out. */
   frame: string;
+  /** The key of the view the frame is seen from, as the model gave it; '' when none. */
+  view: string;
 }
 
 /** The shots of a response for the clips asked, by clip number, with whitespace tidied. */
@@ -131,16 +136,20 @@ function readShots(res: ShotsResponse, wanted: (clip: number) => boolean): Map<n
   const shots = new Map<number, WrittenShot>();
   for (const item of res.shots || []) {
     const num = typeof item.clip === 'number' ? Math.trunc(item.clip) : parseInt(String(item.clip), 10);
-    if (wanted(num)) shots.set(num, { prompt: tidy(item.prompt), frame: tidy(item.frame) });
+    if (wanted(num)) shots.set(num, { prompt: tidy(item.prompt), frame: tidy(item.frame), view: normalizeViewKey(item.view) });
   }
   return shots;
 }
 
-/** Marks how a clip was written: for reference pictures, and as a first frame plus a motion from it. */
-function markWritten(clip: ClipRecord, shot: WrittenShot, appearanceFromReferences?: boolean, firstFrames?: boolean): void {
+/**
+ * Marks how a clip was written: for reference pictures, and as a first frame plus a motion from it, seen from
+ * one of its setting's views (a key the setting does not have is dropped).
+ */
+function markWritten(clip: ClipRecord, shot: WrittenShot, treatment: Treatment, appearanceFromReferences?: boolean, firstFrames?: boolean): void {
   clip.writtenForReferences = Boolean(appearanceFromReferences);
   clip.writtenForFirstFrame = Boolean(firstFrames);
   clip.framePrompt = firstFrames ? shot.frame : undefined;
+  clip.view = firstFrames && shot.view && clipSettingViews(clip, treatment).some((v) => v.key === shot.view) ? shot.view : undefined;
 }
 
 export interface WriteTreatmentResult {
@@ -177,6 +186,55 @@ export function balancedChunks<T>(items: T[], max: number): T[][] {
 
 interface PlaceKindsResponse {
   locations?: Array<{ id?: string; kind?: string }>;
+}
+
+interface PlaceLayoutsResponse {
+  places?: Array<{ id?: string; layout?: string; views?: unknown }>;
+}
+
+/**
+ * Gives each story place without one a layout (where its fixed things are) and two or three fixed camera views,
+ * in place. One small call; if it fails, the places keep their descriptions alone.
+ */
+export async function withPlaceLayouts(params: {
+  locations: TreatmentLocation[];
+  characters: TreatmentCharacter[];
+  numberedNarration: string;
+  askJson: AskJsonFn;
+  onLog: (level: 'info' | 'warn' | 'error', message: string) => void;
+  signal?: AbortSignal;
+}): Promise<void> {
+  const { locations, characters, numberedNarration, askJson, onLog, signal } = params;
+  const places = locations.filter((l) => l.kind === 'story' && !(l.layout || '').trim());
+  if (places.length === 0) return;
+  const list = places.map((l) => `${l.id}: ${l.name}: ${l.description}`).join('\n');
+  const cast = characters.map((c) => `${c.id}: ${c.name} (${c.tag})`).join('\n');
+  const user = `STORY PLACES\n${list}\n\nCAST\n${cast || 'none'}\n\nTHE NARRATION:\n${numberedNarration}\n\nGive every story place its layout and views now.`;
+  let res: PlaceLayoutsResponse;
+  try {
+    res = await askJson<PlaceLayoutsResponse>(SYSTEM_PLACE_LAYOUTS, user, 'layouts', {
+      maxOutputTokens: 6000,
+      temperature: 0.3,
+      thinking: 'minimal',
+      label: 'Story place layouts',
+      signal,
+    });
+  } catch (err: unknown) {
+    if (err instanceof SpendingCapError || isAbortError(err) || signal?.aborted) throw err;
+    onLog('warn', `Could not lay out the story places: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+  const byId = new Map((res.places || []).map((p) => [String(p.id || '').trim().toUpperCase(), p]));
+  const done: string[] = [];
+  for (const place of places) {
+    const answer = byId.get(place.id.toUpperCase());
+    const layout = String(answer?.layout || '').trim();
+    const views = normalizeViews(answer?.views);
+    if (layout) place.layout = layout;
+    if (views.length > 0) place.views = views;
+    if (layout || views.length > 0) done.push(`${place.id} (${views.map((v) => v.key).join(', ') || 'no views'})`);
+  }
+  onLog('info', `story place layouts: ${done.join('; ') || 'none given'}`);
 }
 
 /**
@@ -302,6 +360,9 @@ export async function runWriteTreatment(params: {
     onLog,
     signal,
   });
+
+  // Story places get one fixed geography and two or three camera views, so every shot of them agrees.
+  await withPlaceLayouts({ locations, characters, numberedNarration, askJson, onLog, signal });
 
   const fallbackLocation = locations[0]?.id || 'L1';
   const castBlock = buildCastBlock(look, characters, locations);
@@ -728,14 +789,14 @@ export async function runWritePrompts(params: {
 
         for (const clip of currentSceneClips) {
           if (!askedSet.has(clip.index)) continue;
-          const shot = returnedMap.get(clip.index) ?? { prompt: '', frame: '' };
+          const shot = returnedMap.get(clip.index) ?? { prompt: '', frame: '', view: '' };
           const text = shot.prompt;
           clip.prompt = text;
           clip.source = text ? 'ai' : 'pending';
           clip.status = text ? 'ready' : 'failed';
           clip.error = text ? undefined : 'Model omitted this clip from its response.';
           clip.rewritten = false;
-          markWritten(clip, shot, appearanceFromReferences, firstFrames);
+          markWritten(clip, shot, treatment, appearanceFromReferences, firstFrames);
         }
 
         // First check
@@ -801,7 +862,7 @@ export async function runWritePrompts(params: {
                 clip.source = 'ai';
                 clip.status = 'ready';
                 clip.error = undefined;
-                markWritten(clip, shot, appearanceFromReferences, firstFrames);
+                markWritten(clip, shot, treatment, appearanceFromReferences, firstFrames);
               }
               clip.rewritten = true;
             }
@@ -966,7 +1027,7 @@ export async function runRegenerateSingleClip(params: {
     signal,
   });
 
-  const shot = readShots(res, (num) => num === target.index).get(target.index) ?? { prompt: '', frame: '' };
+  const shot = readShots(res, (num) => num === target.index).get(target.index) ?? { prompt: '', frame: '', view: '' };
   const newPrompt = shot.prompt;
   if (!newPrompt) {
     throw new Error(`Gemini did not return a prompt for clip ${target.index}.`);
@@ -984,6 +1045,7 @@ export async function runRegenerateSingleClip(params: {
           writtenForReferences: Boolean(appearanceFromReferences),
           writtenForFirstFrame: Boolean(firstFrames),
           framePrompt: firstFrames ? shot.frame : undefined,
+          view: firstFrames && shot.view && clipSettingViews(c, treatment).some((v) => v.key === shot.view) ? shot.view : undefined,
         }
       : c
   );

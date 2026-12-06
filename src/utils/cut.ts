@@ -409,6 +409,7 @@ export function buildClipRecordsFromCut(
         ...(prev.writtenForReferences !== undefined ? { writtenForReferences: prev.writtenForReferences } : {}),
         ...(prev.writtenForFirstFrame !== undefined ? { writtenForFirstFrame: prev.writtenForFirstFrame } : {}),
         ...(prev.framePrompt !== undefined ? { framePrompt: prev.framePrompt } : {}),
+        ...(prev.view !== undefined ? { view: prev.view } : {}),
       };
     }
 

@@ -12,6 +12,7 @@ import type {
   ClipRecord,
   CreativeDirectionSettings,
   LocationKind,
+  LocationView,
   SrtCue,
   StyleSettings,
   Treatment,
@@ -256,6 +257,39 @@ export function normalizeLocationKind(kind: string | undefined): LocationKind | 
   return undefined;
 }
 
+/** A view key as a short, file-name safe word: "Passenger seat!" becomes "passenger-seat". */
+export function normalizeViewKey(raw: unknown): string {
+  return String(raw ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 20)
+    .replace(/-+$/g, '');
+}
+
+/** Views from a model's answer or a treatment: each with a key unique in its place, a name and a camera. */
+export function normalizeViews(raw: unknown): LocationView[] {
+  if (!Array.isArray(raw)) return [];
+  const views: LocationView[] = [];
+  for (const item of raw) {
+    const v = (item || {}) as { key?: unknown; name?: unknown; camera?: unknown };
+    const name = String(v.name ?? '').trim();
+    const camera = String(v.camera ?? '').trim();
+    let key = normalizeViewKey(v.key || name);
+    if (!key || !camera) continue;
+    for (let n = 2; views.some((x) => x.key === key); n++) key = `${normalizeViewKey(v.key || name).slice(0, 17)}-${n}`;
+    views.push({ key, name: name || key, camera });
+    if (views.length === 3) break;
+  }
+  return views;
+}
+
+/** " Layout: ..." after a story place's description, or '' when it has none. */
+export function locationLayoutNote(location: TreatmentLocation): string {
+  const layout = (location.layout || '').trim();
+  return layout ? ` Layout: ${/[.!?]$/.test(layout) ? layout : `${layout}.`}` : '';
+}
+
 /** "[story place]" or "[symbolic place]" after a location's name, or '' when the treatment does not say. */
 export function locationKindNote(location: TreatmentLocation): string {
   return location.kind ? ` [${location.kind} place]` : '';
@@ -294,7 +328,7 @@ export function buildCastBlock(
     : '';
   const locLines = [
     `LOCATIONS${kinds}`,
-    ...locations.map((l) => `${l.id}: ${l.name}${locationKindNote(l)}: ${l.description}`),
+    ...locations.map((l) => `${l.id}: ${l.name}${locationKindNote(l)}: ${l.description}${locationLayoutNote(l)}`),
   ].join('\n');
 
   return `${lookLines}\n\n${charLines}\n\n${locLines}`;
@@ -551,6 +585,18 @@ export function serializeTreatment(treatment: Treatment): string {
   for (const l of treatment.locations) {
     lines.push(l.kind ? `${l.id} | ${l.name} | ${l.kind} | ${l.description}` : `${l.id} | ${l.name} | ${l.description}`);
   }
+  const laidOut = treatment.locations.filter((l) => (l.layout || '').trim());
+  if (laidOut.length > 0) {
+    lines.push('');
+    lines.push('LAYOUTS  (location id | where its fixed things are, seen by someone in it)');
+    for (const l of laidOut) lines.push(`${l.id} | ${l.layout!.trim()}`);
+  }
+  const viewed = treatment.locations.filter((l) => (l.views || []).length > 0);
+  if (viewed.length > 0) {
+    lines.push('');
+    lines.push('VIEWS  (location id | key | name | where the camera stands and what it sees)');
+    for (const l of viewed) for (const v of l.views!) lines.push(`${l.id} | ${v.key} | ${v.name} | ${v.camera}`);
+  }
   lines.push('');
   lines.push('SCENES  (number | cues | location | characters | idea)');
   for (const s of treatment.scenes) {
@@ -592,7 +638,10 @@ export function parseTreatmentText(
   const rawScenes: RawSceneInput[] = [];
   const images: Record<number, string> = {};
 
-  type Section = 'none' | 'look' | 'characters' | 'locations' | 'scenes' | 'images';
+  const layouts = new Map<string, string>();
+  const rawViews = new Map<string, Array<{ key: string; name: string; camera: string }>>();
+
+  type Section = 'none' | 'look' | 'characters' | 'locations' | 'layouts' | 'views' | 'scenes' | 'images';
   let section: Section = 'none';
 
   for (const rawLine of lines) {
@@ -614,6 +663,14 @@ export function parseTreatmentText(
     }
     if (/^LOCATIONS\b/i.test(line)) {
       section = 'locations';
+      continue;
+    }
+    if (/^LAYOUTS\b/i.test(line)) {
+      section = 'layouts';
+      continue;
+    }
+    if (/^VIEWS\b/i.test(line)) {
+      section = 'views';
       continue;
     }
     if (/^SCENES\b/i.test(line)) {
@@ -668,6 +725,16 @@ export function parseTreatmentText(
           description: parts.slice(kind ? 3 : 2).join(' | ').trim(),
         });
       }
+    } else if (section === 'layouts') {
+      const parts = line.split('|').map((p) => p.trim());
+      if (parts.length >= 2 && parts[1]) layouts.set(parts[0].toUpperCase(), parts.slice(1).join(' | ').trim());
+    } else if (section === 'views') {
+      // "L1 | passenger | from the passenger seat | camera at the passenger seat looking left..."
+      const parts = line.split('|').map((p) => p.trim());
+      if (parts.length >= 4) {
+        const id = parts[0].toUpperCase();
+        rawViews.set(id, [...(rawViews.get(id) || []), { key: parts[1], name: parts[2], camera: parts.slice(3).join(' | ').trim() }]);
+      }
     } else if (section === 'scenes') {
       const parts = line.split('|').map((p) => p.trim());
       if (parts.length >= 5) {
@@ -715,6 +782,13 @@ export function parseTreatmentText(
       error:
         'SCENES is empty. Include at least one scene row in the format "1 | cues 5-12 | L1 | C1 | idea".',
     };
+  }
+
+  for (const l of locations) {
+    const layout = layouts.get(l.id.toUpperCase());
+    const views = normalizeViews(rawViews.get(l.id.toUpperCase()));
+    if (layout) l.layout = layout;
+    if (views.length > 0) l.views = views;
   }
 
   const fallbackLoc = locations[0]?.id || 'L1';
@@ -1551,6 +1625,21 @@ export function clipCast(beats: ClipBeat[], settingId: string | undefined): { sh
  * hall). The shot uses that place only when what the images show belongs in it, else a plain backdrop, and
  * the clip gets no location picture.
  */
+/**
+ * The fixed views a clip's first frame can be seen from: its setting's, when that is a place with views and the
+ * clip is staged in it (not an open backdrop). Empty otherwise.
+ */
+export function clipSettingViews(clip: Pick<ClipRecord, 'firstCue' | 'lastCue' | 'sceneNumber'>, treatment: Treatment): LocationView[] {
+  const scene =
+    treatment.scenes.find((s) => s.number === clip.sceneNumber) ??
+    treatment.scenes.find((s) => s.first_cue <= clip.firstCue && clip.firstCue <= s.last_cue);
+  const beats = clipBeats(clip, treatment, scene);
+  const id = clipSettingFor(clip, treatment, scene, beats);
+  const setting = treatment.locations.find((l) => l.id === id);
+  if (!setting || isOpenSetting(beats, setting)) return [];
+  return setting.views || [];
+}
+
 export function isOpenSetting(beats: ClipBeat[], setting?: TreatmentLocation): boolean {
   return (
     setting?.kind === 'symbolic' &&
@@ -1799,7 +1888,7 @@ export function buildSceneUserMessage(params: {
   const loc = findLocation(scene.location);
   const locationLines = [
     loc
-      ? `LOCATION\n${loc.name}${locationKindNote(loc)}: ${loc.description}`
+      ? `LOCATION\n${loc.name}${locationKindNote(loc)}: ${loc.description}${locationLayoutNote(loc)}`
       : `LOCATION\n${scene.location}: primary setting for this scene`,
   ];
   const otherSettings = clipPlans
@@ -1808,7 +1897,7 @@ export function buildSceneUserMessage(params: {
   if (otherSettings.length > 0) {
     locationLines.push(
       "OTHER SETTINGS, for the clips whose setting names them",
-      ...otherSettings.map((l) => `${l.name}${locationKindNote(l)}: ${l.description}`)
+      ...otherSettings.map((l) => `${l.name}${locationKindNote(l)}: ${l.description}${locationLayoutNote(l)}`)
     );
   }
   if (appearanceFromReferences) {
@@ -1944,6 +2033,11 @@ export function buildSceneUserMessage(params: {
       : open
         ? ` | setting: open (${setting.name}${locationKindNote(setting)} only if what the images show belongs there; otherwise a plain backdrop in the film's light and colours, holding only what the images show)`
         : ` | setting: ${setting.name}${locationKindNote(setting)}`;
+    // A first frame is seen from one of its story place's fixed views, so it matches that view's picture.
+    const viewsField =
+      firstFrames && setting && !open && (setting.views || []).length > 0
+        ? ` | views (give the key of the one the frame is seen from): ${setting.views!.map((v) => `${v.key} = ${v.name}`).join('; ')}`
+        : '';
     // Who the planned images show. With images planned and nobody named, nobody is on screen.
     // A character the narration only names later stays off screen until then.
     const { shown: castIds, elsewhere: awayIds } = clipCast(beats, setting?.id);
@@ -2004,7 +2098,7 @@ export function buildSceneUserMessage(params: {
         : 'narration';
 
     clipLines.push(
-      `clip ${clip.index} | ${clip.actualSeconds.toFixed(1)} s | ${firstFrames ? `frame: about ${FRAME_WORDS} words | prompt: about ${words} words of motion` : `about ${words} words`}${actionsField}${hookTag}${settingField}${factsField}${castField} | ${showDirective} | suggested framing: ${suggested}${partSuffix} | ${narrationLabel}: ${clip.narration}`
+      `clip ${clip.index} | ${clip.actualSeconds.toFixed(1)} s | ${firstFrames ? `frame: about ${FRAME_WORDS} words | prompt: about ${words} words of motion` : `about ${words} words`}${actionsField}${hookTag}${settingField}${viewsField}${factsField}${castField} | ${showDirective} | suggested framing: ${suggested}${partSuffix} | ${narrationLabel}: ${clip.narration}`
     );
   });
   sections.push(clipLines.join('\n'));

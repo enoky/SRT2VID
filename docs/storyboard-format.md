@@ -94,15 +94,17 @@ so the runner only has to run the stages in order and fill in file paths.
 
 - `format` and `version`: a runner refuses a bundle whose format it does not know, or whose
   version is newer than it supports.
-- `stages`: run in the order given. Version 1 has `references`, then `frames` when first frames are
-  on, then `video`. `references` and `video` may be empty; `frames` is left out when it would be.
+- `stages`: run in the order given. Version 1 has `references`, then `views` when a frame is seen
+  from a story place's fixed view, then `frames` when first frames are on, then `video`.
+  `references` and `video` may be empty; `views` and `frames` are left out when they would be.
   A runner should not assume these names: it runs whatever stages the bundle lists.
 - `pause_after`: stage names after which the runner stops and waits for the user to resume, so
   the reference images can be checked or replaced first. Empty means the whole bundle runs
   without stopping.
 - `key`: unique across the bundle and safe in file names (`A-Z a-z 0-9 _ -`). Reference keys
   start with `char_` or `loc_`; video keys are `clip` plus the four-digit queue id, and a clip's first
-  frame is `frame_` plus its video key (`frame_clip0001`).
+  frame is `frame_` plus its video key (`frame_clip0001`). A story place seen from one of its views is
+  its location key plus the view's key (`loc_L1_passenger`).
 - `params`: WanGP task settings, the same as a `params` object of a WanGP `queue.json`. Settings
   left out take the model's defaults.
 
@@ -145,6 +147,20 @@ a start image before the general references, so the frame is `<Picture 1>` of th
 `<Subject N>` is bound to `<Picture N+1>`; a clip carries at most eight references beside its frame.
 `pause_after` lists `frames` by default, so the frames can be checked, set aside for regeneration or
 replaced in the runner before the video stage.
+
+## Camera views
+
+A story place can have a layout (where its fixed things are) and two or three fixed camera views,
+from the treatment's `LAYOUTS` and `VIEWS` sections. When a clip's first frame is seen from one of
+them (the view the shot writer picked, else the one the frame's words name), the bundle:
+
+- draws the view in the `views` stage, editing the place's own picture (`image_refs: ["@loc_L1"]`,
+  `video_prompt_type` `I`), so every view keeps the one layout;
+- gives the frame and the clip that view's picture in place of the place's own.
+
+`pause_after` names `views` rather than `references` when there are views, so the check before the
+frames covers them too. A place's own picture and its views carry its layout in their prompts, as
+does each frame.
 
 ## Video prompts
 

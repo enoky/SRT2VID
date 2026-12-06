@@ -888,10 +888,12 @@ test('createAskJson retries 503 UNAVAILABLE with shared cooldown and recovers cl
 test('Everyday Hermetics & LTX 2.5 defaults and non-destructive settings migration', () => {
   assert.equal(DEFAULT_EXPORT_SETTINGS.modelType, 'ltx2_25_22B_distilled');
   assert.equal(DEFAULT_STYLE_SETTINGS.presetId, 'cel-anime-lora');
-  // The josei preset carries no word the checker flags as an AI buzzword.
   const josei = STYLE_PRESETS.find((p) => p.id === 'josei-manga');
   assert.match(josei?.look ?? '', /^contemporary josei manga illustration in colour: realistic adult proportions/);
-  assert.doesNotMatch(`${josei?.look} ${josei?.line}`, /\b(cinematic|stunning|breathtaking|masterpiece|hyperrealistic|photorealistic|4k|8k)\b/i);
+  // Style lines carry no word the checker flags as an AI buzzword (the fantasy LoRA's look keeps its trained wording).
+  for (const preset of STYLE_PRESETS.filter((p) => p.id !== 'fantasy-anime-lora')) {
+    assert.doesNotMatch(`${preset.look} ${preset.line}`, /\b(cinematic|stunning|breathtaking|masterpiece|hyperrealistic|photorealistic|4k|8k)\b/i, preset.id);
+  }
   assert.equal(DEFAULT_STYLE_SETTINGS.sound, false);
   assert.equal(DEFAULT_STYLE_SETTINGS.visualWorld, 'everyday-hermetics');
   assert.equal(DEFAULT_STYLE_SETTINGS.metaphorBoldness, 'grounded-surreal');

@@ -306,8 +306,8 @@ export const STYLE_PRESETS: StylePreset[] = [
   {
     id: 'photoreal-doc',
     label: 'Photoreal documentary',
-    look: 'photoreal historical reenactment lit like a prestige documentary',
-    line: 'Photorealistic historical reenactment, natural film grain, shot like a prestige documentary.',
+    look: 'live-action historical reenactment filmed like a prestige documentary: real actors in period costume, real locations and props, natural light and natural film grain',
+    line: 'Live-action historical reenactment, real actors in period costume, natural light, natural film grain, shot like a prestige documentary.',
   },
   {
     id: 'none',

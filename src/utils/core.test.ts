@@ -10,6 +10,7 @@ import {
   DEFAULT_STYLE_SETTINGS,
   FRAME_GRIDS,
   MODEL_CATALOG,
+  MODEL_PRICING,
   SAMPLE_SRT_20,
   shotsSystemPrompt,
 } from '../constants';
@@ -692,6 +693,11 @@ test('Calibrated defaults use accessible free-tier model with safe concurrency, 
   assert.equal(calculateCostUsd('gemini-4-hydrogen', 1_000_000, 1_000_000, 0, december), 9);
   assert.equal(calculateCostUsd('gemini-4-hydrogen', 0, 500_000, 500_000, december), 7.5, 'thinking tokens bill as output');
   assert.equal(calculateCostUsd('unknown-custom-model', 1_000_000, 1_000_000, 0, january), 9, 'costed as the default');
+  assert.equal(calculateCostUsd('gemini-3.1-flash-lite', 1_000_000, 1_000_000, 0, december), 1.75);
+  assert.equal(calculateCostUsd('gemini-4-neon', 1_000_000, 1_000_000, 0, december), 18);
+  assert.equal(calculateCostUsd('gemini-4-carbon', 1_000_000, 1_000_000, 0, december), 24);
+  // The catalog shows the same base rates the costs use.
+  for (const preset of MODEL_CATALOG) assert.deepEqual(preset.pricing, MODEL_PRICING[preset.id], preset.id);
   assert.ok(calculateCostUsd('gemini-3.1-flash-lite', 1_000_000, 1_000_000, 0) > 0);
   assert.ok(calculateCostUsd('unknown-custom-model', 1_000_000, 1_000_000, 0) > 0);
 });

@@ -97,7 +97,7 @@ export const MODEL_CATALOG: readonly ModelPresetInfo[] = [
     recommendedRpm: 8,
     recommendedTreatmentThinking: 'medium',
     recommendedShotsThinking: 'low',
-    pricing: { inputPerMillion: 2.0, outputPerMillion: 12.0 },
+    pricing: { inputPerMillion: 3.0, outputPerMillion: 15.0 },
   },
   {
     id: 'gemini-4-carbon',
@@ -108,7 +108,7 @@ export const MODEL_CATALOG: readonly ModelPresetInfo[] = [
     recommendedRpm: 5,
     recommendedTreatmentThinking: 'medium',
     recommendedShotsThinking: 'low',
-    pricing: { inputPerMillion: 3.0, outputPerMillion: 15.0 },
+    pricing: { inputPerMillion: 4.0, outputPerMillion: 20.0 },
   },
 ] as const;
 
@@ -130,9 +130,11 @@ export function getModelPreset(modelId: string): ModelPresetInfo | undefined {
 /** Standard-tier USD per million tokens on the Gemini Developer API (thinking tokens bill as output). */
 export const MODEL_PRICING: Record<string, { inputPerMillion: number; outputPerMillion: number }> = {
   'gemini-4-hydrogen': { inputPerMillion: 1.5, outputPerMillion: 7.5 },
+  // Text input; shut down May 7, 2027, replaced by gemini-3.5-flash-lite.
   'gemini-3.1-flash-lite': { inputPerMillion: 0.25, outputPerMillion: 1.5 },
-  'gemini-4-neon': { inputPerMillion: 2.0, outputPerMillion: 12.0 },
-  'gemini-4-carbon': { inputPerMillion: 3.0, outputPerMillion: 15.0 },
+  'gemini-3.5-flash-lite': { inputPerMillion: 0.3, outputPerMillion: 2.5 },
+  'gemini-4-neon': { inputPerMillion: 3.0, outputPerMillion: 15.0 },
+  'gemini-4-carbon': { inputPerMillion: 4.0, outputPerMillion: 20.0 },
   'gemini-4-argon': { inputPerMillion: 2.0, outputPerMillion: 12.0 },
   'gemini-3.1-pro-preview': { inputPerMillion: 2.0, outputPerMillion: 12.0 },
   'gemini-3.8-flash': { inputPerMillion: 1.5, outputPerMillion: 7.5 },

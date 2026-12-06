@@ -1,4 +1,4 @@
-import type { ClipIssue, ClipRecord, MotifUsageStat, TreatmentCharacter } from '../types';
+import type { ClipIssue, ClipRecord, MotifUsageStat, TreatmentCharacter, TreatmentLocation } from '../types';
 
 export function targetWords(seconds: number): number {
   const raw = Math.round(10 + 8 * seconds);
@@ -191,6 +191,10 @@ function isCameraMove(text: string, matchIndex: number, matchText: string): bool
   return CAMERA_MOVE_LEAD_WORDS.has(prev);
 }
 
+// Something seen beyond or through a window or glass: a second place inside a one-place clip.
+const RE_WINDOW_VIEW =
+  /\b(?:beyond|outside) the (?:[\w-]+ ){0,2}(?:glass|windows?|windshield|windscreen|windowpanes?|panes?)\b|\bthrough the (?:[\w-]+ ){0,2}(?:glass|windows?|windshield|windscreen|windowpanes?),? (?:a|an|distant|far)\b/i;
+
 // Numbers above three ("twelve crows", "ten sunbeams"): video models don't keep exact counts.
 const RE_EXACT_COUNT =
   /\b(four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|[4-9]|[1-9]\d)\s+(?:[a-z-]+\s+){0,3}?[a-z]+s\b/i;
@@ -345,6 +349,15 @@ export function issues(prompt: string, seconds: number): ClipIssue[] {
     });
   }
 
+  const windowMatch = trimmed.match(RE_WINDOW_VIEW);
+  if (windowMatch) {
+    result.push({
+      rule: 'window_view',
+      severity: 'warning',
+      message: `Shows something through a window or glass ("${windowMatch[0]}"); keep the clip in its one setting.`,
+    });
+  }
+
   const countMatch = trimmed.match(RE_EXACT_COUNT);
   if (countMatch && !RE_COUNT_NOT_OBJECTS.test(countMatch[0])) {
     result.push({
@@ -429,10 +442,33 @@ export function repeatedTagIssues(prompt: string, characters: TreatmentCharacter
   return result;
 }
 
+/**
+ * A location's name written into a prompt ("the Starfield Observatory"): the video model has never heard of
+ * it, so those words draw nothing. Names of two words or more, with their capitals.
+ */
+export function locationNameIssues(prompt: string, locations: TreatmentLocation[]): ClipIssue[] {
+  for (const l of locations) {
+    const name = (l.name || '').trim().replace(/^the\s+/i, '');
+    if (name.split(/\s+/).length < 2 || !/[A-Z]/.test(name)) continue;
+    const pattern = new RegExp(`(^|[^A-Za-z])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z])`);
+    if (pattern.test(prompt)) {
+      return [
+        {
+          rule: 'location_name',
+          severity: 'warning',
+          message: `Describe the place instead of naming it ("${name}"): the video model does not know the treatment's names.`,
+        },
+      ];
+    }
+  }
+  return [];
+}
+
 export function checkSceneClips(
   sceneClips: ClipRecord[],
   styleFixed: string,
-  characters: TreatmentCharacter[] = []
+  characters: TreatmentCharacter[] = [],
+  locations: TreatmentLocation[] = []
 ): Map<number, ClipIssue[]> {
   const result = new Map<number, ClipIssue[]>();
   const hasFixedStyle = Boolean(styleFixed && styleFixed.trim().length > 0);
@@ -454,6 +490,7 @@ export function checkSceneClips(
 
     if (trimmed) {
       clipIssues.push(...repeatedTagIssues(trimmed, characters));
+      clipIssues.push(...locationNameIssues(trimmed, locations));
 
       // Fixed style words check
       if (hasFixedStyle) {

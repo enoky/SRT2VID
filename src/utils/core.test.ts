@@ -18,6 +18,7 @@ import {
   analyzeVisualVariety,
   checkSceneClips,
   issues,
+  locationNameIssues,
   overlayRunVarietyIssues,
   stripBuzzwords,
   targetWords,
@@ -1485,18 +1486,19 @@ test('Story people stay where the story last placed them', () => {
     scenes
   );
   const places = resolveImagePlaces(t);
-  assert.deepEqual(places.get(1), { locationId: 'L1', source: 'image' });
+  // Few images here carry IDs, so places written in words count.
+  assert.deepEqual(places.get(1), { locationId: 'L1', source: 'words' });
   assert.deepEqual(places.get(2), { locationId: 'L1', source: 'story' });
   // A scene planned in the pendulum hall does not move Lena out of her car.
   assert.deepEqual(places.get(5), { locationId: 'L1', source: 'story' });
-  assert.deepEqual(places.get(6), { locationId: 'L4', source: 'image' });
+  assert.deepEqual(places.get(6), { locationId: 'L4', source: 'words' });
   // Her scene row says the boardroom, but this scene's next image puts her in the car: the image wins.
   assert.deepEqual(places.get(8), { locationId: 'L1', source: 'story' });
 
   // The clip that joins Lena's line to the pendulum's is staged with her, in the car.
   const pendulumScene = scenes[1];
   const beats = clipBeats({ firstCue: 4, lastCue: 5 }, t, pendulumScene);
-  assert.deepEqual(beats.map((b) => [b.locationId, b.placeSource]), [['L4', 'image'], ['L1', 'story']]);
+  assert.deepEqual(beats.map((b) => [b.locationId, b.placeSource]), [['L4', 'words'], ['L1', 'story']]);
   assert.equal(clipSettingId(beats, pendulumScene), 'L1');
   // Without people, a place the image names beats the scene's location.
   assert.equal(clipSettingId(clipBeats({ firstCue: 6, lastCue: 6 }, t, pendulumScene), pendulumScene), 'L4');
@@ -1532,6 +1534,10 @@ test('Treatment chunks are balanced, and later chunks carry the story on', async
         ],
       } as T;
     }
+    if (schema === 'places') {
+      assert.match(user, /^LOCATIONS\nL1: Parked Car Interior: Car cabin, dashboard\./);
+      return { locations: [{ id: 'L1', kind: 'story' }, { id: 'l2', kind: 'symbolic' }] } as T;
+    }
     const range = user.match(/\((\d+) to (\d+)\)/)!;
     const [first, last] = [Number(range[1]), Number(range[2])];
     if (schema === 'images') {
@@ -1553,7 +1559,10 @@ test('Treatment chunks are balanced, and later chunks carry the story on', async
     modelSettings: { ...DEFAULT_MODEL_SETTINGS, concurrency: 4 },
   });
   const labels = calls.map((c) => c.label);
-  assert.deepEqual(labels.slice(1, 3), ['Line images (chunk 1/2)', 'Line images (chunk 2/2)']);
+  // The look gave no kinds, so one small call sorts the places before any image is planned.
+  assert.deepEqual(labels.slice(1, 4), ['Story and symbolic places', 'Line images (chunk 1/2)', 'Line images (chunk 2/2)']);
+  assert.deepEqual(res.treatment.locations.map((l) => l.kind), ['story', 'symbolic']);
+  assert.match(calls[2].user, /L1: Parked Car Interior \[story place\]: /);
   assert.equal(labels.filter((l) => l.startsWith('Scenes')).length, 2);
   const [firstImages, secondImages] = calls.filter((c) => c.label.startsWith('Line images'));
   assert.doesNotMatch(firstImages.user, /THE STORY SO FAR/);
@@ -1639,7 +1648,21 @@ test('More than two lines in a row of the same people in the same place get new 
     },
     [{ number: 1, first_cue: 1, last_cue: 6, location: 'L4', characters: ['C1'], idea: 'x' }]
   );
-  assert.deepEqual(repeatedImageRuns(t), [{ first: 1, last: 3, characterIds: ['C1'], locationId: 'L4' }]);
+  assert.deepEqual(repeatedImageRuns(t), [{ first: 1, last: 3, cues: [1, 2, 3], characterIds: ['C1'], locationId: 'L4' }]);
+  // Images of something else between them do not hide a repeat, and an unnamed figure in the place the
+  // story has her counts as her.
+  const gaps = placesTreatment(
+    {
+      1: 'In L4, C1 stands on the bridge.',
+      2: 'In L4, the pendulum swings below.',
+      3: 'C1 watches the pendulum.',
+      4: 'A lone figure steadies itself on the bridge.',
+      5: 'In L4, the pendulum slows.',
+      6: 'A lone figure stands at the far end.',
+    },
+    [{ number: 1, first_cue: 1, last_cue: 6, location: 'L4', characters: ['C1'], idea: 'x' }]
+  );
+  assert.deepEqual(repeatedImageRuns(gaps).map((r) => r.cues), [[1, 3, 4, 6]]);
 
   const cues = Array.from({ length: 6 }, (_, i) => ({ number: i + 1, start: i * 3, end: i * 3 + 2.8, text: `Line ${i + 1}.` }));
   const run = {
@@ -1679,18 +1702,104 @@ test('More than two lines in a row of the same people in the same place get new 
     modelSettings: { ...DEFAULT_MODEL_SETTINGS, concurrency: 2 },
   });
   const vary = ok.calls.find((c) => c.label === 'Line images (varying repeats)')!;
-  assert.match(vary.user, /Lines 1 to 4 \(C1 in L2\):\n\[1\] Line 1\.\n     image \(keep\): In L2, C1 waits \(1\)\./);
+  assert.match(vary.user, /Lines 1 to 4 \(C1 in L2\):\n\[1\] Line 1\.\n     image: In L2, C1 waits \(1\)\.\n\[2\] Line 2\.\n     image \(new\): In L2, C1 waits \(2\)\./);
   assert.deepEqual([1, 2, 3, 4].map((cue) => res.treatment.images[cue]), [
     'In L2, C1 waits (1).', 'Her hands alone tighten on the rail.', 'The empty bridge sways.', 'In L2, C1 waits (4).',
   ]);
   assert.deepEqual(res.treatment.locations.map((l) => l.kind), ['story', 'symbolic']);
   assert.ok(logs.some((l) => /^warn: C1's tag "the seated woman" names a pose/.test(l)));
   assert.ok(logs.some((l) => l === 'info: images: varied 2 repeated images in 1 stretch (lines 1-4)'));
-  // The scenes are planned from the varied images.
-  assert.match(ok.calls.find((c) => c.label.startsWith('Scenes'))!.user, /image: Her hands alone tighten on the rail\./);
+  // Repeats are varied once scenes exist, so an unnamed figure can count as the scene's person.
+  const order = ok.calls.map((c) => c.label);
+  assert.ok(order.indexOf('Line images (varying repeats)') > order.findIndex((l) => l.startsWith('Scenes')));
+  assert.ok(!order.includes('Story and symbolic places'), 'the look gave every place a kind');
 
   // A failed varying call keeps the planned images.
   const failing = makeAsk(true);
   const kept = await runWriteTreatment({ run, clips: [], askJson: failing.askJson, onLog: () => {}, modelSettings: DEFAULT_MODEL_SETTINGS });
   assert.equal(kept.treatment.images[2], 'In L2, C1 waits (2).');
+});
+
+// A treatment like EH001a: images write places as IDs, and leave an image placeless on purpose.
+function idTreatment(images: Record<number, string>, scenes: Treatment['scenes'], kinds = true): Treatment {
+  const t = placesTreatment(images, scenes);
+  if (kinds) for (const l of t.locations) l.kind = l.id === 'L1' || l.id === 'L2' ? 'story' : 'symbolic';
+  return t;
+}
+
+test('An explicit location ID beats a place guessed from words', () => {
+  const scenes: Treatment['scenes'] = [
+    { number: 1, first_cue: 1, last_cue: 4, location: 'L5', characters: [], idea: 'The stairs.' },
+  ];
+  const t = idTreatment(
+    {
+      1: 'A heavy book drops open on a dark table.',
+      2: 'In L5, a lone figure climbs the floating stairs.',
+      3: 'Rain darkens the flat desert ground beneath two obelisks.',
+      4: 'In L4, the pendulum sweeps.',
+    },
+    scenes
+  );
+  const places = resolveImagePlaces(t);
+  // Half the images carry IDs, so one word ("table") places nothing; a place written out plainly still does.
+  assert.equal(places.get(1), undefined);
+  assert.deepEqual(places.get(3), { locationId: 'L3', source: 'words' });
+  const scene = scenes[0];
+  assert.equal(clipSettingId(clipBeats({ firstCue: 1, lastCue: 2 }, t, scene), scene), 'L5');
+  // Where both are named, the ID wins over the words.
+  assert.equal(clipSettingId(clipBeats({ firstCue: 3, lastCue: 4 }, t, scene), scene), 'L4');
+  // An adjective of a place's name is weak evidence: "a calm pace" is not the Calm Garden.
+  const garden = idTreatment({ 1: 'Gears turn at a calm pace.', 2: 'In L1, C1 waits.' }, scenes);
+  garden.locations.push({ id: 'L6', name: 'Calm Garden', description: 'Raked gravel and a single maple.' });
+  assert.equal(locationNamedIn('Two gears turn at a calm pace.', garden, 2), undefined);
+  assert.equal(locationNamedIn('Raked gravel rings a single maple.', garden, 2), 'L6');
+});
+
+test('A story beat stays in its story place; a symbolic scene does not move the story person', () => {
+  const scenes: Treatment['scenes'] = [
+    { number: 1, first_cue: 1, last_cue: 2, location: 'L1', characters: ['C1'], idea: 'Lena in her car.' },
+    { number: 2, first_cue: 3, last_cue: 6, location: 'L4', characters: ['C1'], idea: 'The pendulum, and Lena.' },
+  ];
+  const t = idTreatment(
+    {
+      1: 'In L1, C1 grips the wheel.',
+      2: 'In L1, rain beads on the windshield.',
+      3: 'In L4, the pendulum sweeps from gold to indigo.',
+      4: 'In L1, the brass charm traces smaller arcs beneath the mirror.',
+      5: "C1's thumb circles the phone screen.",
+      6: 'In L4, a lone figure stands on the ledge as the pendulum passes.',
+    },
+    scenes
+  );
+  const scene = scenes[1];
+  // Without people, the story's literal event (the charm on her mirror) outranks the metaphor.
+  assert.equal(clipSettingId(clipBeats({ firstCue: 3, lastCue: 4 }, t, scene), scene), 'L1');
+  // The scene is planned in the pendulum hall with Lena in its cast, but her images left her in the car.
+  assert.deepEqual(resolveImagePlaces(t).get(5), { locationId: 'L1', source: 'story' });
+  // Without kinds, the scene still moves her: there is no telling a story place from a symbolic one.
+  const plain = idTreatment(t.images, scenes, false);
+  assert.deepEqual(resolveImagePlaces(plain).get(5), { locationId: 'L4', source: 'scene' });
+
+  // "A lone figure" in the pendulum hall is not Lena, whom the story has in her car.
+  const clip = {
+    id: 'c6', runId: 'r', index: 6, firstCue: 6, lastCue: 6, partIndex: 1, partTotal: 1, frames: 158, actualSeconds: 6.58,
+    narration: 'line', prompt: '', source: 'ai', status: 'ready', issues: [], rewritten: false, sceneNumber: 2,
+  } as unknown as ClipRecord;
+  const msg = buildSceneUserMessage({ treatment: t, scene, sceneClips: [clip] });
+  assert.match(msg, /clip 6 \|[^\n]*setting: Hall of the Colossal Pendulum \[symbolic place\] \| cast: nobody \(no person/);
+  // Back in her car, a figure would be her.
+  const inCar = idTreatment({ ...t.images, 6: 'In L1, a lone figure leans back in the seat.' }, scenes);
+  assert.match(buildSceneUserMessage({ treatment: inCar, scene, sceneClips: [clip] }), /cast: nobody, unless the image shows a person or figure: then that is the woman in the trench coat/);
+});
+
+test('Windows onto another place and location names are flagged', () => {
+  const warn = (p: string) => issues(p, 8).filter((i) => i.rule === 'window_view').map((i) => i.severity);
+  assert.deepEqual(warn('Rain streaks the glass as the charm swings. Beyond the wet glass, a paper kite climbs into gold light.'), ['warning']);
+  assert.deepEqual(warn('Cool dawn light filters through the rain-beaded glass from the left as she grips the wheel.'), []);
+  const locations = [
+    { id: 'L8', name: 'Starfield Observatory', description: '' },
+    { id: 'L3', name: 'Boardroom', description: '' },
+  ];
+  assert.equal(locationNameIssues('A close-up frames the Starfield Observatory as brass rings turn.', locations)[0]?.rule, 'location_name');
+  assert.deepEqual(locationNameIssues('A close-up frames an open stone terrace as the boardroom lights dim.', locations), []);
 });

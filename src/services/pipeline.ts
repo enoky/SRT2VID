@@ -1,4 +1,4 @@
-import { SYSTEM_IMAGES, SYSTEM_LOOK, SYSTEM_SCENES, SYSTEM_SHOTS } from '../constants';
+import { SYSTEM_IMAGES, SYSTEM_LOOK, SYSTEM_PLACE_KINDS, SYSTEM_SCENES, SYSTEM_SHOTS } from '../constants';
 import type {
   AskJsonFn,
   ClipRecord,
@@ -144,6 +144,56 @@ export function balancedChunks<T>(items: T[], max: number): T[][] {
   return chunks;
 }
 
+interface PlaceKindsResponse {
+  locations?: Array<{ id?: string; kind?: string }>;
+}
+
+/**
+ * The locations with a kind each, story or symbolic. When the look gave every location one, they are kept;
+ * otherwise one small call sorts the ones without. If that call fails, they stay without a kind.
+ */
+async function withLocationKinds(params: {
+  locations: TreatmentLocation[];
+  numberedNarration: string;
+  modelSettings: ModelSettings;
+  askJson: AskJsonFn;
+  onLog: (level: 'info' | 'warn' | 'error', message: string) => void;
+  signal?: AbortSignal;
+}): Promise<TreatmentLocation[]> {
+  const { locations, numberedNarration, askJson, onLog, signal } = params;
+  if (locations.length === 0 || locations.every((l) => l.kind)) return locations;
+  const list = locations.map((l) => `${l.id}: ${l.name}: ${l.description}`).join('\n');
+  const user = `LOCATIONS\n${list}\n\nTHE NARRATION:\n${numberedNarration}\n\nGive every location its kind now.`;
+  let res: PlaceKindsResponse;
+  try {
+    res = await askJson<PlaceKindsResponse>(SYSTEM_PLACE_KINDS, user, 'places', {
+      maxOutputTokens: 4000,
+      temperature: 0.2,
+      thinking: 'minimal',
+      label: 'Story and symbolic places',
+      signal,
+    });
+  } catch (err: unknown) {
+    if (err instanceof SpendingCapError || isAbortError(err) || signal?.aborted) throw err;
+    onLog('warn', `Could not sort the locations into story and symbolic places: ${err instanceof Error ? err.message : String(err)}`);
+    return locations;
+  }
+  const kinds = new Map(
+    (res.locations || []).map((e) => [String(e.id || '').trim().toUpperCase(), normalizeLocationKind(e.kind)])
+  );
+  const sorted = locations.map((l) => {
+    const kind = l.kind ?? kinds.get(l.id.toUpperCase());
+    return kind ? { ...l, kind } : l;
+  });
+  const ids = (kind: string) => sorted.filter((l) => l.kind === kind).map((l) => l.id).join(', ') || 'none';
+  const unsorted = sorted.filter((l) => !l.kind).map((l) => l.id);
+  onLog(
+    'info',
+    `places: story ${ids('story')}; symbolic ${ids('symbolic')}${unsorted.length > 0 ? `; no kind given for ${unsorted.join(', ')}` : ''}`
+  );
+  return sorted;
+}
+
 export async function runWriteTreatment(params: {
   run: RunRecord;
   clips: ClipRecord[];
@@ -204,12 +254,22 @@ export async function runWriteTreatment(params: {
     storyCues.map((c) => ({ number: c.number, text: c.text }))
   );
 
-  const locations: TreatmentLocation[] = (lookRaw.locations || []).map((l, idx) => ({
+  const draftLocations: TreatmentLocation[] = (lookRaw.locations || []).map((l, idx) => ({
     id: (l.id || `L${idx + 1}`).trim(),
     name: (l.name || `Location ${idx + 1}`).trim(),
     description: (l.description || '').trim(),
     ...(normalizeLocationKind(l.kind) ? { kind: normalizeLocationKind(l.kind) } : {}),
   }));
+
+  // Story places are kept to the story's own events; the look sometimes leaves the kinds out.
+  const locations = await withLocationKinds({
+    locations: draftLocations,
+    numberedNarration,
+    modelSettings,
+    askJson,
+    onLog,
+    signal,
+  });
 
   const fallbackLocation = locations[0]?.id || 'L1';
   const castBlock = buildCastBlock(look, characters, locations);
@@ -277,59 +337,10 @@ export async function runWriteTreatment(params: {
     signal
   );
 
-  // Lines whose images show the same people in the same place over and over get new images, once.
-  const varyResult =
-    imagesResult.aborted || imagesResult.stoppedByCap
-      ? imagesResult
-      : await runPool(
-          [0],
-          1,
-          async () => {
-            const runs = repeatedImageRuns(placed());
-            if (runs.length === 0) return;
-            const cueText = new Map(storyCues.map((c) => [c.number, c.text]));
-            const groups = runs.map((r) => {
-              const lines = [];
-              for (let cue = r.first; cue <= r.last; cue++) {
-                const keep = cue === r.first ? ' (keep)' : '';
-                lines.push(`[${cue}] ${cueText.get(cue) ?? ''}\n     image${keep}: ${imagesByCue[cue] ?? ''}`);
-              }
-              return `Lines ${r.first} to ${r.last} (${r.characterIds.join(', ')}${r.locationId ? ` in ${r.locationId}` : ''}):\n${lines.join('\n')}`;
-            });
-            const varyUser = `${directionBlock}\n\n${castBlock}\n\nREPEATED IMAGES: in each group below, more than two lines in a row show the same people in the same place, so their clips would look the same. Keep each group's first image. Give every other line a new image that looks clearly different: another scale (the hands alone, the object they hold, the place without them, a wide of the whole room), that line's own claim, or an everyday echo of it. Keep the people where the story has them and keep the narration's exact details.\n\n${groups.join('\n\n')}\n\nGive a new image for every line not marked (keep), and only for those.`;
-            const fixable = new Set(runs.flatMap((r) => Array.from({ length: r.last - r.first }, (_, i) => r.first + 1 + i)));
-            let res: ImagesResponse;
-            try {
-              res = await askJson<ImagesResponse>(SYSTEM_IMAGES, varyUser, 'images', {
-                maxOutputTokens: 12000,
-                temperature: 0.7,
-                thinking: modelSettings.treatmentThinking,
-                label: 'Line images (varying repeats)',
-                signal,
-              });
-            } catch (err: unknown) {
-              if (err instanceof SpendingCapError || isAbortError(err) || signal?.aborted) throw err;
-              onLog('warn', `Could not vary the repeated images, so they stay as planned: ${err instanceof Error ? err.message : String(err)}`);
-              return;
-            }
-            let changed = 0;
-            for (const entry of res.images || []) {
-              const cueNum = typeof entry.cue === 'number' ? Math.trunc(entry.cue) : parseInt(String(entry.cue), 10);
-              const imgText = (entry.image || '').replace(/\s+/g, ' ').trim();
-              if (fixable.has(cueNum) && imgText) {
-                imagesByCue[cueNum] = imgText;
-                changed++;
-              }
-            }
-            onLog('info', `images: varied ${changed} repeated image${changed === 1 ? '' : 's'} in ${runs.length} stretch${runs.length === 1 ? '' : 'es'} (lines ${runs.map((r) => `${r.first}-${r.last}`).join(', ')})`);
-          },
-          signal
-        );
-
   let completedChunks = 0;
   const poolResult =
-    varyResult.aborted || varyResult.stoppedByCap
-      ? varyResult
+    imagesResult.aborted || imagesResult.stoppedByCap
+      ? imagesResult
       : await runPool(
           chunks,
           modelSettings.concurrency,
@@ -379,7 +390,7 @@ export async function runWriteTreatment(params: {
   for (const note of cast.notes) onLog('info', note);
   const allScenes = cast.scenes;
 
-  const treatment: Treatment = {
+  const planned: Treatment = {
     title: (lookRaw.title || run.name || 'Untitled Documentary').trim(),
     look,
     characters: cast.characters,
@@ -390,6 +401,7 @@ export async function runWriteTreatment(params: {
     sound: run.style.sound,
     direction,
   };
+  const treatment = await varyRepeatedImages({ treatment: planned, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal });
 
   // Re-cut after treatment ONLY if no story clip has a prompt yet
   const recut = maybeRecutForTreatment(run, clips, treatment, onLog);
@@ -400,6 +412,74 @@ export async function runWriteTreatment(params: {
     cutSummary: recut.cutSummary,
     recutHappened: recut.recutHappened,
   };
+}
+
+/**
+ * Gives new images to the lines where the same people keep appearing in the same place (repeatedImageRuns),
+ * in one call, keeping the first of each stretch. Runs once the scenes exist, so an unnamed figure counts as
+ * the scene's cast member it will be drawn as. If the call fails, the images stay as planned.
+ */
+async function varyRepeatedImages(params: {
+  treatment: Treatment;
+  storyCues: SrtCue[];
+  directionBlock: string;
+  castBlock: string;
+  modelSettings: ModelSettings;
+  askJson: AskJsonFn;
+  onLog: (level: 'info' | 'warn' | 'error', message: string) => void;
+  signal?: AbortSignal;
+}): Promise<Treatment> {
+  const { treatment, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal } = params;
+  const runs = repeatedImageRuns(treatment);
+  if (runs.length === 0) return treatment;
+  const cueText = new Map(storyCues.map((c) => [c.number, c.text]));
+  const fixable = new Set(runs.flatMap((r) => r.cues.slice(1)));
+  const groups = runs.map((r) => {
+    const lines: string[] = [];
+    for (let cue = r.first; cue <= r.last; cue++) {
+      const image = treatment.images[cue];
+      if (!image) continue;
+      const mark = fixable.has(cue) ? 'image (new)' : 'image';
+      lines.push(`[${cue}] ${cueText.get(cue) ?? ''}\n     ${mark}: ${image}`);
+    }
+    return `Lines ${r.first} to ${r.last} (${r.characterIds.join(', ')}${r.locationId ? ` in ${r.locationId}` : ''}):\n${lines.join('\n')}`;
+  });
+  const varyUser = `${directionBlock}\n\n${castBlock}\n\nREPEATED IMAGES: in each stretch below, the same people keep appearing in the same place, so their clips would look the same. Replace every image marked (new) with one that looks clearly different from the others in its stretch: another scale (the hands alone, the object they hold, the place without them, a wide of the whole room), that line's own claim, or an everyday echo of it. Keep each new image in that line's place and keep the people where the story has them; keep the narration's exact details. An unnamed figure counts as that stretch's person.\n\n${groups.join('\n\n')}\n\nGive a new image for every line marked (new), and only for those.`;
+
+  let res: ImagesResponse;
+  try {
+    res = await askJson<ImagesResponse>(SYSTEM_IMAGES, varyUser, 'images', {
+      maxOutputTokens: 12000,
+      temperature: 0.7,
+      thinking: modelSettings.treatmentThinking,
+      label: 'Line images (varying repeats)',
+      signal,
+    });
+  } catch (err: unknown) {
+    if (err instanceof SpendingCapError) {
+      throw new SpendingCapError('Treatment writing paused because the spending cap was reached.');
+    }
+    if (isAbortError(err) || signal?.aborted) {
+      throw new Error('Treatment writing was stopped before all chunks finished.');
+    }
+    onLog('warn', `Could not vary the repeated images, so they stay as planned: ${err instanceof Error ? err.message : String(err)}`);
+    return treatment;
+  }
+  const images = { ...treatment.images };
+  let changed = 0;
+  for (const entry of res.images || []) {
+    const cueNum = typeof entry.cue === 'number' ? Math.trunc(entry.cue) : parseInt(String(entry.cue), 10);
+    const imgText = (entry.image || '').replace(/\s+/g, ' ').trim();
+    if (fixable.has(cueNum) && imgText) {
+      images[cueNum] = imgText;
+      changed++;
+    }
+  }
+  onLog(
+    'info',
+    `images: varied ${changed} repeated image${changed === 1 ? '' : 's'} in ${runs.length} stretch${runs.length === 1 ? '' : 'es'} (lines ${runs.map((r) => `${r.first}-${r.last}`).join(', ')})`
+  );
+  return { ...treatment, images };
 }
 
 export function maybeRecutForTreatment(
@@ -465,9 +545,10 @@ export function recheckAllClips(clips: ClipRecord[], treatment: Treatment | null
   const styleFixed = treatment?.styleFixed ?? '';
   const scenes = treatment?.scenes ?? [];
   const characters = treatment?.characters ?? [];
+  const locations = treatment?.locations ?? [];
 
   if (scenes.length === 0) {
-    const map = checkSceneClips(clips, styleFixed, characters);
+    const map = checkSceneClips(clips, styleFixed, characters, locations);
     return overlayRunVarietyIssues(
       clips.map((c) => ({
         ...c,
@@ -479,7 +560,7 @@ export function recheckAllClips(clips: ClipRecord[], treatment: Treatment | null
   const byScene = groupClipsByScene(clips, scenes);
   const issueMap = new Map<number, ClipRecord['issues']>();
   for (const sceneClips of byScene.values()) {
-    const checked = checkSceneClips(sceneClips, styleFixed, characters);
+    const checked = checkSceneClips(sceneClips, styleFixed, characters, locations);
     for (const [clipIdx, list] of checked.entries()) {
       issueMap.set(clipIdx, list);
     }
@@ -621,7 +702,7 @@ export async function runWritePrompts(params: {
         }
 
         // First check
-        let checked = checkSceneClips(currentSceneClips, treatment.styleFixed, treatment.characters);
+        let checked = checkSceneClips(currentSceneClips, treatment.styleFixed, treatment.characters, treatment.locations);
         for (const clip of currentSceneClips) {
           clip.issues = checked.get(clip.index) ?? [];
         }
@@ -695,7 +776,7 @@ export async function runWritePrompts(params: {
             }
 
             // Re-check once after rewrite
-            checked = checkSceneClips(currentSceneClips, treatment.styleFixed, treatment.characters);
+            checked = checkSceneClips(currentSceneClips, treatment.styleFixed, treatment.characters, treatment.locations);
             for (const clip of currentSceneClips) {
               clip.issues = checked.get(clip.index) ?? [];
             }
@@ -869,7 +950,7 @@ export async function runRegenerateSingleClip(params: {
       : c
   );
 
-  const checked = checkSceneClips(updatedSceneClips, treatment.styleFixed, treatment.characters);
+  const checked = checkSceneClips(updatedSceneClips, treatment.styleFixed, treatment.characters, treatment.locations);
   const updatedByIdx = new Map<number, ClipRecord>();
   for (const c of updatedSceneClips) {
     updatedByIdx.set(c.index, {

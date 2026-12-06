@@ -330,7 +330,7 @@ export interface LoraSpec {
   trigger: string;
 }
 
-export type SchemaId = 'ping' | 'look' | 'images' | 'scenes' | 'shots';
+export type SchemaId = 'ping' | 'look' | 'places' | 'images' | 'scenes' | 'shots';
 
 export interface AskJsonOptions {
   maxOutputTokens: number;

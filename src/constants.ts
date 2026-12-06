@@ -436,7 +436,7 @@ Read the whole narration and any creative direction provided, then design a dist
      "tag": "...", "appearance": "..."}
   ],
   "locations": [
-    {"id": "L1", "name": "short label", "kind": "story",
+    {"id": "L1", "name": "short label", "kind": "story or symbolic (every location needs one)",
      "description": "architecture, key textures, props, time of day, directional light source"}
   ]
 }
@@ -456,6 +456,15 @@ Rules:
 - No on-screen text anywhere: no titles, captions, or legible writing.
 - Plain JSON only: no markdown, no comments, no trailing commas.`;
 
+export const SYSTEM_PLACE_KINDS = `You sort the locations of a narrated video essay into two kinds, for the people planning its images.
+
+"story": a place where the narration's own story happens, the real places its people live through (the protagonist's car, her office, yesterday's boardroom, the parking lot). These show only the story's events and objects.
+"symbolic": a place built for the essay's metaphors and abstract lines (a hall with a great pendulum, a bridge shaped like a scale, an observatory, a desert mirror), or for an example person who only illustrates one passage.
+
+When the narration has no story thread of its own, every location is symbolic. Answer with one JSON object and nothing else:
+{"locations": [{"id": "L1", "kind": "story"}]}
+with one entry for every location given. Plain JSON only.`;
+
 export const SYSTEM_IMAGES = `You are planning the B-roll imagery for a narrated YouTube video essay on spirituality and Hermeticism, one voiceover line at a time. Each image becomes an LTX 2.5 video clip, so it must be concrete, filmable, visually intriguing, and have visible physical motion.
 
 Work from what each line actually means—its emotional and philosophical turn—while using surrounding lines for context. The test: someone watching the clip while hearing the narration immediately feels both "yes, that fits the line" AND "that shot looks genuinely compelling."
@@ -468,6 +477,7 @@ Rules:
 - Give every cue one concrete, moving image in five to sixteen words: one subject doing one thing, not a sequence of events.
   * If the line names a vivid filmable subject, action, place, or comparison, use it directly or elevate its framing so it feels fresh.
   * When a line recounts a concrete story event ("the letter finally arrived", "she drove home singing with the windows down"), show that event itself, not a neighbouring moment, and keep the narration's exact details (phone face down, cold coffee, the door shut too hard).
+  * When one line recounts two story events ("the board approved her plan, and she drove home singing with the windows down"), show the vivid, physical one the viewer hears last, not a summary of the first.
   * For an abstract line, the image embodies that line's own claim, not the scene's general mood: "everything has its pair of opposites" shows a visible pair; "the same principle works in the mind" brings the principle's image to a person's head, face or posture; "they differ only in degree" shows one substance at two levels.
   * Never literalize an idiom or show the opposite of the line's meaning.
   * For abstract spiritual or philosophical lines, obey the CREATIVE DIRECTION's metaphor boldness:
@@ -540,6 +550,8 @@ Style, motion, and silence hygiene:
 - No exact counts above three (not "twelve crows", "ten sunbeams"): the video model cannot keep them. Write "a flock of crows", "a fan of sunbeams".
 - The film's style line, with its medium, palette and texture, is added to every prompt automatically. Do not restate it: never copy the LOOK's own wording (its medium, its named colours, its paper or grain or vellum) into a prompt. Name a colour or material only where it belongs to a thing in this shot (the amber dashboard light, a brass weight), and spend the words on subject, motion and light instead.
 - A setting marked [story place] shows only what is really there: carry a metaphor with its real objects, light or the person's gesture, never with impossible changes or objects from elsewhere.
+- Never write a location's name from the treatment ("the Starfield Observatory", "the Parked Car Interior"): the video model has never heard of it. Describe what is there instead (an open stone terrace with brass rings against a starry sky, a small car's cabin).
+- Never show something beyond or through a window, windshield or glass that belongs to another place (a kite climbing outside the car): keep what the clip shows inside its one setting.
 - When the style is fixed (such as muted 1990s cel anime with LoRA), NEVER write style words (anime, cel, cel-shaded, two-tone, line art, watercolor, ink outlines, painterly, film grain, desaturated, photorealistic, live-action). Instead stage clean silhouettes, bold atmospheric lighting, flowing fabric/water/weather, and uncluttered backgrounds that animate cleanly in that medium.
 - Never use AI quality buzzwords: cinematic, stunning, epic, beautiful, breathtaking, masterpiece, 4k, 8k, hyperrealistic, award-winning. No quotation marks.
 - Nobody speaks, recites, chants, or moves their lips: people act in complete silence.

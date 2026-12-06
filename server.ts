@@ -72,13 +72,31 @@ const SCHEMAS: Record<string, Schema> = {
           properties: {
             id: { type: Type.STRING },
             name: { type: Type.STRING },
+            kind: { type: Type.STRING, enum: ['story', 'symbolic'] },
             description: { type: Type.STRING },
           },
-          required: ['id', 'name', 'description'],
+          required: ['id', 'name', 'kind', 'description'],
         },
       },
     },
     required: ['title', 'look', 'characters', 'locations'],
+  },
+  places: {
+    type: Type.OBJECT,
+    properties: {
+      locations: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            id: { type: Type.STRING },
+            kind: { type: Type.STRING, enum: ['story', 'symbolic'] },
+          },
+          required: ['id', 'kind'],
+        },
+      },
+    },
+    required: ['locations'],
   },
   images: {
     type: Type.OBJECT,

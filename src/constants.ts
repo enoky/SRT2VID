@@ -374,6 +374,7 @@ export const DEFAULT_STORYBOARD_SETTINGS: StoryboardSettings = {
   pauseAfterReferences: false,
   firstFrames: true,
   pauseAfterFrames: true,
+  continuityFrames: true,
   fastImages: true,
   applyLoras: false,
   writeForReferences: false,

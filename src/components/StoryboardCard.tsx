@@ -187,7 +187,10 @@ export function StoryboardCard({
             [
               ['firstFrames', 'Draw a first frame for each clip from its reference images, and start the clip on it (prompts written from now on get a still frame and a motion from it)'],
               ...(settings.firstFrames
-                ? ([['pauseAfterFrames', 'Pause after the first frames, so I can check, remake or replace them before the video']] as const)
+                ? ([
+                    ['continuityFrames', 'Draw each first frame from the previous frame of its scene too, so clothes, props and light carry over (the runner makes the frames in waves)'],
+                    ['pauseAfterFrames', 'Pause after the first frames, so I can check, remake or replace them before the video'],
+                  ] as const)
                 : []),
               ['fastImages', 'Draw H3-Image pictures in 4 steps (pDMD accelerator) instead of 6'],
               ['includeLocations', 'Also give each clip an image of its location'],
@@ -228,7 +231,11 @@ export function StoryboardCard({
             <span>
               {summary.characterReferences} character and {summary.locationReferences} location reference
               image{summary.characterReferences + summary.locationReferences === 1 ? '' : 's'},{' '}
-              {summary.firstFrames > 0 ? `${summary.firstFrames} first frame${summary.firstFrames === 1 ? '' : 's'}, ` : ''}
+              {summary.firstFrames > 0
+                ? `${summary.firstFrames} first frame${summary.firstFrames === 1 ? '' : 's'}${
+                    summary.continuityFrames > 0 ? ` (${summary.continuityFrames} drawn from the previous frame of their scene)` : ''
+                  }, `
+                : ''}
               then {clips.length} clip
               {clips.length === 1 ? '' : 's'}: {summary.clipsWithReferences} with references,{' '}
               {summary.clipsWithoutReferences} from the prompt alone.

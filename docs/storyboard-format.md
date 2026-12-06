@@ -1,4 +1,4 @@
-# Storyboard bundle format (version 1)
+# Storyboard bundle format (versions 1 and 2)
 
 SRT2VID's Export tab writes `<run>_storyboard.zip` for a chained WanGP queue runner. The runner
 makes a reference image for each returning character and location, then (with first frames on, the
@@ -93,8 +93,10 @@ so the runner only has to run the stages in order and fill in file paths.
 ```
 
 - `format` and `version`: a runner refuses a bundle whose format it does not know, or whose
-  version is newer than it supports.
-- `stages`: run in the order given. Version 1 has `references`, then `views` when a frame is seen
+  version is newer than it supports. Version 2 adds one thing: a placeholder may name a task listed
+  before it in its own stage (see Placeholders). SRT2VID writes version 2 only when a bundle has
+  such a placeholder, so other bundles still run on a version 1 runner.
+- `stages`: run in the order given. SRT2VID writes `references`, then `views` when a frame is seen
   from a story place's fixed view, then `frames` when first frames are on, then `video`.
   `references` and `video` may be empty; `views` and `frames` are left out when they would be.
   A runner should not assume these names: it runs whatever stages the bundle lists.
@@ -111,12 +113,18 @@ so the runner only has to run the stages in order and fill in file paths.
 ## Placeholders
 
 In the `image_start`, `image_end` and `image_refs` params, a string that starts with `@` names
-the `key` of a task in an earlier stage, for example `"@char_C1"`. Before running a stage, the
-runner replaces each placeholder with the absolute path of that task's result. These params may
-be a single string or a list; the runner keeps the shape.
+the `key` of a task in an earlier stage, for example `"@char_C1"`, or (version 2) of a task listed
+before it in the same stage. Before running a stage, the runner replaces each placeholder with the
+absolute path of that task's result. These params may be a single string or a list; the runner
+keeps the shape.
 
-A placeholder that names no earlier task, or a task that produced no result, is an error for that
-task. The runner reports it and skips the task rather than running it without the image.
+A stage whose tasks name tasks of the same stage runs in waves: each wave runs every task whose
+results it needs exist, then the next wave runs those that waited for it, until nothing is left
+that can run. Each wave is one WanGP run, so the model loads once per wave.
+
+A placeholder that names no task listed before it is an error in the bundle. One that names a task
+that produced no result is an error for that task: the runner reports it and skips the task rather
+than running it without the image.
 
 ## Results
 
@@ -147,6 +155,14 @@ a start image before the general references, so the frame is `<Picture 1>` of th
 `<Subject N>` is bound to `<Picture N+1>`; a clip carries at most eight references beside its frame.
 `pause_after` lists `frames` by default, so the frames can be checked, set aside for regeneration or
 replaced in the runner before the video stage.
+
+With continuity on (the default), a frame also gets the frame of the previous clip when both are in
+the same scene and setting: its placeholder goes last in `image_refs`, so the other pictures keep
+their numbers, and the prompt says `<Picture N> is the previous shot of this scene: carry over
+clothes, props and their state, and the light; not its framing.` The first frame of each scene
+starts afresh. The frames then run in waves, one per shot of the longest scene, and the bundle is
+version 2. The clips keep their own pictures: only the frames chain. Setting a frame aside in the
+runner also sets aside the later frames drawn from it, unless that is unticked.
 
 ## Camera views
 

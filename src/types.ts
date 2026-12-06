@@ -146,6 +146,12 @@ export interface StoryboardSettings {
   firstFrames: boolean;
   /** Ask the runner to stop after the first frames, so they can be checked or remade before the video stage. */
   pauseAfterFrames: boolean;
+  /**
+   * Give each first frame the previous frame of its scene (same scene, same setting) as one more picture, so
+   * clothes, props and their state, and the light carry over from shot to shot. The runner then makes the
+   * frames in waves: the first frame of every scene, then the second, and so on.
+   */
+  continuityFrames: boolean;
   /** Draw H3-Image pictures in 4 steps with its pDMD accelerator LoRA instead of the default 6. */
   fastImages: boolean;
   /** Put the Export tab's LoRAs (and their trigger words) on the video stage too. */

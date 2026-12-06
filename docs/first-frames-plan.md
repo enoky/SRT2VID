@@ -27,7 +27,8 @@ references  ->  first frames  ->  [review]  ->  video
 - **Runner:** `enoky/WanGP-runpod`, `plugins/wan2gp-chained-queue-runner`. It already runs any
   list of stages in order, resolves `@key` placeholders in `image_start`, `image_end` and
   `image_refs`, pauses after any stage, and has a gallery with "Set aside for regeneration" and
-  "Replace". A placeholder may only name a task of an earlier stage.
+  "Replace". Since bundle version 2 a placeholder may also name an earlier task of its own stage,
+  and such a stage runs in waves.
 
 ## Stages
 
@@ -36,8 +37,8 @@ references  ->  first frames  ->  [review]  ->  video
 | 1 | SRT2VID | **Frames in the bundle.** The "first frames" option on the Export card (on by default): a `frames` stage of H3-Image edit tasks at the video resolution with the clip's pictures; clips get `image_start` and `image_prompt_type: "S"`, and `<Picture N>` shifts by one; `pause_after: ["frames"]` by default; pDMD 4 steps on H3-Image. The frame prompt is the opening of the shot prompt, before its first camera move. Runs on today's runner. | Done |
 | 2 | SRT2VID | **Writer split.** Two prompts per clip: a still frame (who is where, camera angle, the things in view, light; no motion) and a motion from that frame (one or two actions, the camera move, sound; never placing the setting again). Gemini response schema, checker rules for each, both fields on the Clips tab, hand edits protected for both. Prompts are written this way when first frames are on and the run is on MiniMax H3; an export that does not start on a frame gets the frame and the motion as one prompt. | Done |
 | 3 | SRT2VID | **Camera views and layout.** A layout line for each story place in the treatment ("the steering wheel in front of the driver's seat, the door to her left"). Two or three fixed views of each story place as references (from the passenger seat, through the windshield, the driver in profile), and a view chosen per clip from its framing. Layouts and views come from one call after the place kinds (or "Lay out story places" on the Write tab for an existing treatment) and live in the treatment's LAYOUTS and VIEWS sections; the writer picks a view per frame; the bundle draws each view from the place's picture in a `views` stage. | Done |
-| 4 | both | **Continuity references.** The runner lets a task name an earlier task of its own stage and runs that stage in waves; SRT2VID gives each frame the previous frame of its scene, which carries over clothes, props and light. | Next |
-| 5 | runner | **Review polish.** Gallery grouped by stage, frames captioned with their clip and narration, several frames set aside in one go. Maybe later: Gemini looks at each frame and flags layout errors. | |
+| 4 | both | **Continuity references.** The runner lets a task name an earlier task of its own stage and runs that stage in waves; SRT2VID gives each frame the previous frame of its scene, which carries over clothes, props and light. The "continuity" option on the Export card (on by default): the previous frame of the same scene and setting goes last in the frame's `image_refs` with its own picture line; such a bundle is version 2. The runner accepts a placeholder naming an earlier task of the same stage, makes the stage in waves (one WanGP run per shot of the longest scene), skips what follows a failed frame, and sets aside the later frames drawn from a frame that is set aside. | Done |
+| 5 | runner | **Review polish.** Gallery grouped by stage, frames captioned with their clip and narration, several frames set aside in one go. Maybe later: Gemini looks at each frame and flags layout errors. | Next |
 
 ## To check on the first frames run
 
@@ -47,3 +48,5 @@ references  ->  first frames  ->  [review]  ->  video
 - Whether the frames hold the layout (steering wheel in front of the driver), and whether the clips
   keep it after the opening.
 - Whether a location reference still helps a clip that starts on a frame, or only costs time.
+- Whether the previous frame carries over clothes and props without copying its framing, and how long
+  a model load takes per wave (a scene of eight shots means eight waves).

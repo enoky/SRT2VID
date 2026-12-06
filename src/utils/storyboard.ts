@@ -41,7 +41,12 @@ import { stripBuzzwords } from './checker';
 import { getFrameGrid } from './frameGrid';
 
 export const STORYBOARD_FORMAT = 'srt2vid-storyboard';
-export const STORYBOARD_VERSION = 1;
+/**
+ * The newest bundle version this app writes. Version 2 lets a task name an earlier task of its own stage (each
+ * first frame drawn from the previous one); a bundle without such a placeholder is still written as version 1,
+ * so older runners take it.
+ */
+export const STORYBOARD_VERSION = 2;
 export const STORYBOARD_FILE = 'storyboard.json';
 /** A clip carries at most this many character references, leaving room for its location. */
 export const MAX_CHARACTERS_PER_CLIP = 4;
@@ -64,7 +69,7 @@ export interface StoryboardStage {
 
 export interface Storyboard {
   format: typeof STORYBOARD_FORMAT;
-  version: typeof STORYBOARD_VERSION;
+  version: 1 | typeof STORYBOARD_VERSION;
   generated_by: string;
   title: string;
   srt_file_name: string;
@@ -80,6 +85,8 @@ export interface StoryboardSummary {
   clipsWithoutReferences: number;
   /** Clips that start on a first frame drawn for them (0 when first frames are off). */
   firstFrames: number;
+  /** First frames drawn from the previous frame of their scene as well. */
+  continuityFrames: number;
   /** Pictures of story places seen from their fixed camera views, drawn from each place's own picture. */
   viewReferences: number;
 }
@@ -477,7 +484,7 @@ export function frameStill(clip: Pick<ClipRecord, 'prompt' | 'framePrompt' | 'wr
  * The prompt of a clip's first frame for an image model that edits with references (H3-Image): which picture
  * is who and where, what stays of each, then the whole still described as it should look.
  */
-export function buildFramePrompt(still: string, subjects: Subject[], visualStyle: string): string {
+export function buildFramePrompt(still: string, subjects: Subject[], visualStyle: string, previousFrame = false): string {
   const pictures = subjects.map((subject, i) => {
     const picture = `<Picture ${i + 1}>`;
     if (subject.character) {
@@ -489,10 +496,16 @@ export function buildFramePrompt(still: string, subjects: Subject[], visualStyle
     }
     return `${picture} shows ${locationPhrase(subject.location!)}: keep its layout, fixtures, materials and colors, seen from the angle this frame needs.`;
   });
+  if (previousFrame) {
+    // Last, so the numbers of the other pictures stay as the video prompt has them.
+    pictures.push(
+      `<Picture ${subjects.length + 1}> is the previous shot of this scene: carry over clothes, props and their state, and the light; not its framing.`
+    );
+  }
   const place = subjects.find((s) => s.location)?.location;
   return [
     ...pictures,
-    `${subjects.length > 0 ? 'A new picture made from these' : 'A picture'}: a single still frame, the opening moment of a film shot. ${endWithPeriod(still)}`,
+    `${pictures.length > 0 ? 'A new picture made from these' : 'A picture'}: a single still frame, the opening moment of a film shot. ${endWithPeriod(still)}`,
     place?.layout?.trim() ? `Layout of the place: ${endWithPeriod(place.layout)}` : '',
     'Every object sits where it belongs in the space and the camera angle is physically possible; people are posed naturally, mid-action.',
     visualStyle ? `Visual style: ${endWithPeriod(visualStyle)}` : '',
@@ -531,6 +544,7 @@ export function buildStoryboard(
   const usedLocations = new Map<string, TreatmentLocation>();
   const usedViews = new Map<string, { location: TreatmentLocation; view: LocationView }>();
   let withRefs = 0;
+  let continuityFrames = 0;
 
   // First pass: who and where each clip shows.
   const plans = clips.map((clip) => {
@@ -577,10 +591,12 @@ export function buildStoryboard(
     return `@${locationKey(s.location!)}`;
   };
   const frameTasks: StoryboardTask[] = [];
+  // The latest frame of the scene being built, for the next frame of the same scene and setting.
+  let previous: { scene: TreatmentScene | undefined; locationId: string | undefined; key: string } | undefined;
 
   const videoTasks: StoryboardTask[] = clips.map((clip, i) => {
     const queueId = startId + i;
-    const { beats, characters, location } = plans[i];
+    const { scene, beats, characters, location } = plans[i];
     const isBrand = clip.brandSlot !== undefined || clip.source === 'brand';
     // An intro or outro clip keeps its own plain prompt; every story clip opens on a frame drawn for it.
     const startFrame = settings.firstFrames && !isBrand && Boolean(clip.prompt.trim());
@@ -619,12 +635,19 @@ export function buildStoryboard(
     }
     if (startFrame) {
       const key = frameKey(queueId);
+      const after =
+        settings.continuityFrames && scene && previous?.scene === scene && previous.locationId === location?.id
+          ? previous.key
+          : undefined;
+      const refs = [...subjects.map(refOf), ...(after ? [`@${after}`] : [])];
       const frameParams: Record<string, unknown> = {
-        ...imageParams(buildFramePrompt(frameStill(clip), subjects, visualStyle), exportSettings.resolution),
+        ...imageParams(buildFramePrompt(frameStill(clip), subjects, visualStyle, Boolean(after)), exportSettings.resolution),
         // Edit on the exact output size: the frame must match the video it starts.
-        video_prompt_type: subjects.length > 0 ? 'I' : '',
+        video_prompt_type: refs.length > 0 ? 'I' : '',
       };
-      if (subjects.length > 0) frameParams.image_refs = subjects.map(refOf);
+      if (refs.length > 0) frameParams.image_refs = refs;
+      if (after) continuityFrames += 1;
+      previous = { scene, locationId: location?.id, key };
       frameTasks.push({ key, label: `First frame of clip ${clip.index} (cues ${clip.firstCue}-${clip.lastCue})`, params: frameParams });
       params.image_prompt_type = 'S';
       params.image_start = `@${key}`;
@@ -675,7 +698,7 @@ export function buildStoryboard(
   return {
     storyboard: {
       format: STORYBOARD_FORMAT,
-      version: STORYBOARD_VERSION,
+      version: continuityFrames > 0 ? STORYBOARD_VERSION : 1,
       generated_by: 'SRT2VID',
       title: (treatment.title || run.name).trim(),
       srt_file_name: run.srtFileName,
@@ -696,6 +719,7 @@ export function buildStoryboard(
       clipsWithReferences: withRefs,
       clipsWithoutReferences: clips.length - withRefs,
       firstFrames: frameTasks.length,
+      continuityFrames,
       viewReferences: viewTasks.length,
     },
   };

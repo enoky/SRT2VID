@@ -1133,7 +1133,7 @@ test('Storyboard export binds recurring characters and locations to Ref2VA refer
   assert.deepEqual(references.tasks.map((t) => t.key), ['char_C1', 'loc_L1', 'loc_L2']);
   assert.equal(references.tasks[0].params.resolution, '1024x1536');
   assert.match(String(references.tasks[0].params.prompt), /rust-red shawl.*plain light grey background.*Visual style: Hand-drawn pencil animation\./);
-  assert.deepEqual(summary, { characterReferences: 1, locationReferences: 2, clipsWithReferences: storyIndexes.length, clipsWithoutReferences: clips.length - storyIndexes.length, firstFrames: 0, viewReferences: 0 });
+  assert.deepEqual(summary, { characterReferences: 1, locationReferences: 2, clipsWithReferences: storyIndexes.length, clipsWithoutReferences: clips.length - storyIndexes.length, firstFrames: 0, continuityFrames: 0, viewReferences: 0 });
 
   assert.equal(video.tasks.length, clips.length);
   video.tasks.forEach((task, i) => {
@@ -2355,6 +2355,43 @@ test('First frames: each story clip gets a still of its opening drawn from its p
   assert.deepEqual(imageAccelerator('flux2_klein_9b', DEFAULT_STORYBOARD_SETTINGS), {});
   assert.deepEqual(imageAccelerator('minimax_h3_image', { ...DEFAULT_STORYBOARD_SETTINGS, fastImages: false }), {});
   assert.equal(openingStill('A tight close-up of a brass charm. The glow lifts, then sinks. A slow pull back reveals the empty seat.'), 'A tight close-up of a brass charm. The glow lifts.');
+});
+
+test('Continuity: each frame is also drawn from the previous frame of its scene, and the bundle says so with version 2', () => {
+  const scenes: Treatment['scenes'] = [
+    { number: 1, first_cue: 1, last_cue: 3, location: 'L1', characters: ['C1'], idea: 'Lena in her car.' },
+    { number: 2, first_cue: 4, last_cue: 4, location: 'L1', characters: ['C1'], idea: 'Later, still in the car.' },
+  ];
+  const t = idTreatment({ 1: 'In L1, C1 grips the wheel.', 2: 'In L1, C1 checks the mirror.', 3: 'In L1, C1 sighs.', 4: 'In L1, C1 starts the car.' }, scenes);
+  const run = {
+    id: 'r', name: 'car', srtFileName: 'car.srt', treatment: t,
+    cutSettings: { ...DEFAULT_CUT_SETTINGS, frameGrid: 'minimax_h3' as const },
+  } as unknown as RunRecord;
+  const clips = [1, 2, 3, 4].map((cue) => sceneClip(cue, cue, cue, `The woman in the trench coat sits at the wheel, shot ${cue}. A slow push in.`));
+  const { storyboard, summary } = buildStoryboard(run, clips, DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS);
+  assert.equal(storyboard.version, 2, 'a frame names a task of its own stage');
+  assert.equal(summary.continuityFrames, 2);
+  const frames = stageOf(storyboard, 'frames').tasks;
+  assert.deepEqual(
+    frames.map((task) => task.params.image_refs),
+    [['@char_C1', '@loc_L1'], ['@char_C1', '@loc_L1', '@frame_clip0001'], ['@char_C1', '@loc_L1', '@frame_clip0002'], ['@char_C1', '@loc_L1']],
+    'a new scene starts afresh'
+  );
+  const second = String(frames[1].params.prompt);
+  assert.match(second, /<Picture 3> is the previous shot of this scene: carry over clothes, props and their state, and the light; not its framing\./);
+  assert.doesNotMatch(String(frames[0].params.prompt), /previous shot/);
+  // The clips keep their own pictures: only the frames chain.
+  assert.deepEqual(stageOf(storyboard, 'video').tasks[1].params.image_refs, ['@char_C1', '@loc_L1']);
+
+  const off = buildStoryboard(
+    run,
+    clips,
+    { ...DEFAULT_EXPORT_SETTINGS, storyboard: { ...DEFAULT_STORYBOARD_SETTINGS, continuityFrames: false } },
+    DEFAULT_STYLE_SETTINGS
+  );
+  assert.equal(off.storyboard.version, 1, 'older runners still take a bundle without such a placeholder');
+  assert.equal(off.summary.continuityFrames, 0);
+  assert.deepEqual(stageOf(off.storyboard, 'frames').tasks[1].params.image_refs, ['@char_C1', '@loc_L1']);
 });
 
 test('First frames: the writer gives each clip a still frame and a motion, and a frame that moves is rewritten', async () => {

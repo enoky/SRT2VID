@@ -1967,3 +1967,24 @@ test('A stand-in who carries too many metaphors is flagged', () => {
   // Without kinds there is no telling a stand-in from the story's person.
   assert.deepEqual(standInWarnings(idTreatment(images, [], false)), []);
 });
+
+test('An owner\'s place takes no "the", and robot words for bodies are caught', () => {
+  const locations = [
+    { id: 'L1', name: "Lena's Parked Car", description: '' },
+    { id: 'L2', name: 'The Boardroom', description: '' },
+    { id: 'L3', name: "Hermes' Study", description: '' },
+  ];
+  const characters = [{ id: 'C1', name: 'Lena', kind: 'recurring' as const, tag: 'the woman in the trench coat', appearance: '' }];
+  assert.equal(expandIdsInImage('In L1, C1 hunches over her phone.', characters, locations), "In Lena's Parked Car, the woman in the trench coat hunches over her phone.");
+  assert.equal(expandIdsInImage('Rain streaks across the cold L1 as C1 waits in L2.', characters, locations), "Rain streaks across cold Lena's Parked Car as the woman in the trench coat waits in the Boardroom.");
+  assert.equal(expandIdsInImage("L3's lamp glows.", characters, locations), "Hermes' Study's lamp glows.");
+  assert.equal(locationSheetPrompt(locations[0], '').startsWith("An empty view of Lena's Parked Car:"), true);
+
+  const robot = (p: string) => issues(p, 8).filter((i) => i.rule === 'mechanical_body').map((i) => i.severity);
+  assert.deepEqual(robot('An open articulated hand rests in the amber light, holding a river stone.'), ['error']);
+  assert.deepEqual(robot('Jointed silhouette arms lift slowly.'), ['error']);
+  assert.deepEqual(robot('An articulated brass arm of the orrery swings as her hand rests on the rail.'), []);
+  // The planned image reaches the shot writer without the word.
+  const t = idTreatment({ 1: 'Articulated hands pour water onto a stem.', 2: 'A stone rests in an open articulated silhouette palm.' }, []);
+  assert.deepEqual(clipBeats({ firstCue: 1, lastCue: 2 }, t).map((b) => b.text), ['Hands pour water onto a stem.', 'A stone rests in an open silhouette palm.']);
+});

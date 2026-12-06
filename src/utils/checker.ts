@@ -196,6 +196,10 @@ const RE_WINDOW_VIEW =
   /\b(?:beyond|outside) the (?:[\w-]+ ){0,2}(?:glass|windows?|windshield|windscreen|windowpanes?|panes?)\b|\bthrough the (?:[\w-]+ ){0,2}(?:glass|windows?|windshield|windscreen|windowpanes?),? (?:a|an|distant|far)\b/i;
 
 // Numbers above three ("twelve crows", "ten sunbeams"): video models don't keep exact counts.
+// "articulated hands", "a jointed arm": the video model draws a robot.
+const RE_MECHANICAL_BODY =
+  /\b(?:articulated|jointed|hinged)\s+(?:silhouette\s+|paper\s+|cut-paper\s+)?(?:hands?|palms?|fingers?|arms?|limbs?|wrists?|elbows?|legs?|body|bodies)\b/i;
+
 const RE_EXACT_COUNT =
   /\b(four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|[4-9]|[1-9]\d)\s+(?:[a-z-]+\s+){0,3}?[a-z]+s\b/i;
 
@@ -355,6 +359,15 @@ export function issues(prompt: string, seconds: number): ClipIssue[] {
       rule: 'window_view',
       severity: 'warning',
       message: `Shows something through a window or glass ("${windowMatch[0]}"); keep the clip in its one setting.`,
+    });
+  }
+
+  const bodyMatch = trimmed.match(RE_MECHANICAL_BODY);
+  if (bodyMatch) {
+    result.push({
+      rule: 'mechanical_body',
+      severity: 'error',
+      message: `"${bodyMatch[0]}" reads as a robot; write a hand, a silhouette hand, her fingers.`,
     });
   }
 

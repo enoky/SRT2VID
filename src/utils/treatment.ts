@@ -719,9 +719,13 @@ export function characterPhrase(character: TreatmentCharacter): string {
   return /^(the|a|an)\s/i.test(tag) ? tag : `the ${tag}`;
 }
 
-/** How prompts name a location: "the Quiet Bedroom", never "the The Quiet Bedroom". */
+// A name that starts with an owner ("Lena's Parked Car", "Hermes' Study") takes no "the".
+const POSSESSIVE_NAME = /^[A-Z][\w-]*(?:'s|s')\s/;
+
+/** How prompts name a location: "the Quiet Bedroom", never "the The Quiet Bedroom"; "Lena's Car", never "the Lena's Car". */
 export function locationPhrase(location: TreatmentLocation): string {
   const name = (location.name || '').trim();
+  if (POSSESSIVE_NAME.test(name)) return name;
   return /^the\s/i.test(name) ? `the ${name.slice(4).trim()}` : `the ${name}`;
 }
 
@@ -759,6 +763,11 @@ export function expandIdsInImage(
       if (!l) return match;
       if (isDropped(id)) return '';
       const list = words.trim().split(/\s+/).filter(Boolean);
+      // An owner's place ("in L1" -> "in Lena's Parked Car") takes no determiner of its own.
+      if (POSSESSIVE_NAME.test((l.name || '').trim())) {
+        if (list.length > 0 && DETERMINER.test(list[0])) list.shift();
+        return [preposition, ...list, bareName(l)].join(' ');
+      }
       // "in its quiet L8" keeps its own determiner; otherwise "the" goes before any adjectives.
       const lead = list.length > 0 && DETERMINER.test(list[0]) ? list.shift()! : 'the';
       return [preposition, lead, ...list, bareName(l)].join(' ');
@@ -782,6 +791,15 @@ export function expandIdsInImage(
     .trim();
   // An ID that opened the line ("C4 walks...") now reads "the ...": capitalize the sentence start again.
   return expanded.charAt(0).toUpperCase() + expanded.slice(1);
+}
+
+// "Articulated hands pour water": the shot writer copies the word and the video model draws a robot hand.
+const ROBOT_BODY_WORD =
+  /\b(?:articulated|jointed|hinged)\s+(?=(?:silhouette\s+|paper\s+|cut-paper\s+)?(?:hands?|palms?|fingers?|arms?|limbs?|wrists?|elbows?|legs?|body|bodies)\b)/gi;
+
+function withoutRobotWords(text: string): string {
+  const t = text.replace(ROBOT_BODY_WORD, '');
+  return t.charAt(0).toUpperCase() + t.slice(1);
 }
 
 /**
@@ -1269,7 +1287,7 @@ export function clipBeats(
     const locationId = place?.locationId ?? scene?.location;
     beats.push({
       cue,
-      text: expandIdsInImage(raw, treatment.characters, treatment.locations),
+      text: withoutRobotWords(expandIdsInImage(raw, treatment.characters, treatment.locations)),
       raw,
       locationId,
       ...(locationId ? { placeSource: place?.source ?? 'scene' } : {}),

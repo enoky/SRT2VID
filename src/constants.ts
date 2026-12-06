@@ -14,7 +14,7 @@ import type {
   VisualWorldMode,
 } from './types';
 
-export const SETTINGS_SCHEMA_VERSION = 2;
+export const SETTINGS_SCHEMA_VERSION = 3;
 
 export const FPS = 24;
 
@@ -341,10 +341,12 @@ export const REF2VA_MODEL_SUGGESTIONS = [
 export const REF2VA_MODEL_PATTERN = /ref2va|fasth3|singularity/;
 export const NOT_VIDEO_MODEL_PATTERN = /(^|_)tts_/;
 
+// H3-Image Pruned 20B draws nearly the same pictures as the 33B model from a 40 GB download instead of 66 GB,
+// and shares the video stage's H3 family and LoRAs. Flux 2 Klein 9B (4 distilled steps) is the fast choice.
 export const REFERENCE_IMAGE_MODEL_SUGGESTIONS = [
+  'minimax_h3_image_pruned',
   'minimax_h3_image',
   'flux2_klein_9b',
-  'qwen_image_edit_plus2_20B',
 ] as const;
 
 /** Ref2VA accepts at most 9 reference images per generation (WanGP's Ref2VA notes). */
@@ -353,7 +355,7 @@ export const REF2VA_MAX_IMAGES = 9;
 export const DEFAULT_STORYBOARD_SETTINGS: StoryboardSettings = {
   // FastH3 Omni: 8 steps, faster than Ref2VA PDD at the same VRAM, distilled with reference images.
   videoModelType: 'minimax_h3_fasth3_omni',
-  referenceModelType: 'minimax_h3_image',
+  referenceModelType: 'minimax_h3_image_pruned',
   characterResolution: '1024x1536',
   locationResolution: '1536x1024',
   includeLocations: true,

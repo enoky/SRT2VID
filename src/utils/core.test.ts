@@ -878,6 +878,17 @@ test('Everyday Hermetics & LTX 2.5 defaults and non-destructive settings migrati
     },
   });
   assert.equal(respected.export.modelType, 'ltx2_22B_distilled_1_1');
+
+  // Schema 3: the old H3-Image 33B default moves to the pruned model; another picked model stays.
+  const storyboard = (referenceModelType: string) => ({ ...DEFAULT_STORYBOARD_SETTINGS, referenceModelType });
+  const exportWith = (referenceModelType: string) => ({ ...DEFAULT_EXPORT_SETTINGS, storyboard: storyboard(referenceModelType) });
+  const moved = migrateLoadedSettings({ settingsSchemaVersion: 2, export: exportWith('minimax_h3_image') });
+  assert.equal(moved.export.storyboard?.referenceModelType, 'minimax_h3_image_pruned');
+  assert.equal(moved.settingsSchemaVersion, 3);
+  const kept = migrateLoadedSettings({ settingsSchemaVersion: 2, export: exportWith('flux2_klein_9b') });
+  assert.equal(kept.export.storyboard?.referenceModelType, 'flux2_klein_9b');
+  const chosen = migrateLoadedSettings({ settingsSchemaVersion: 3, export: exportWith('minimax_h3_image') });
+  assert.equal(chosen.export.storyboard?.referenceModelType, 'minimax_h3_image');
 });
 
 test('Calibrated checker permits grounded surrealism while blocking unfilmable jargon, buzzwords, and tag headers', () => {

@@ -31,7 +31,7 @@ so the runner only has to run the stages in order and fill in file paths.
           "key": "char_C1",
           "label": "The seeker (C1)",
           "params": {
-            "model_type": "minimax_h3_image",
+            "model_type": "minimax_h3_image_pruned",
             "settings_version": 2.83,
             "prompt": "A character reference sheet of one person: ...",
             "resolution": "1024x1536",

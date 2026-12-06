@@ -1,6 +1,7 @@
 import {
   DEFAULT_APP_SETTINGS,
   DEFAULT_GEMINI_MODEL,
+  DEFAULT_STORYBOARD_SETTINGS,
   getModelPreset,
   SETTINGS_SCHEMA_VERSION,
   UNAVAILABLE_DEFAULT_MODELS,
@@ -80,7 +81,7 @@ export function migrateLoadedSettings(saved?: Partial<AppSettings>): AppSettings
 
   const savedExport = saved.export || ({} as Partial<AppSettings['export']>);
   const shouldUpgradeLtxModel =
-    savedSchemaVersion < SETTINGS_SCHEMA_VERSION &&
+    savedSchemaVersion < 2 &&
     (!savedExport.modelType || savedExport.modelType === 'ltx2_22B_distilled_1_1');
 
   const mergedExport: AppSettings['export'] = {
@@ -90,6 +91,15 @@ export function migrateLoadedSettings(saved?: Partial<AppSettings>): AppSettings
       ? DEFAULT_APP_SETTINGS.export.modelType
       : (savedExport.modelType || DEFAULT_APP_SETTINGS.export.modelType),
   };
+  // Schema 3 moved the reference images to H3-Image Pruned: settings still on the old 33B default follow it.
+  const savedReferenceModel = savedExport.storyboard?.referenceModelType;
+  if (savedSchemaVersion < 3 && (!savedReferenceModel || savedReferenceModel === 'minimax_h3_image')) {
+    mergedExport.storyboard = {
+      ...DEFAULT_STORYBOARD_SETTINGS,
+      ...(savedExport.storyboard || {}),
+      referenceModelType: DEFAULT_STORYBOARD_SETTINGS.referenceModelType,
+    };
+  }
 
   return {
     settingsSchemaVersion: SETTINGS_SCHEMA_VERSION,

@@ -219,6 +219,30 @@ export function standInWarnings(treatment: Treatment, maxShare = 1 / 6): string[
   return warnings;
 }
 
+/**
+ * Symbolic places that host too many of the images (more than about one in eight): the video keeps going back
+ * to the same bridge, and its metaphors start to look alike. Needs location kinds.
+ */
+export function placeShareWarnings(treatment: Treatment, maxShare = 1 / 8): string[] {
+  const symbolic = treatment.locations.filter((l) => l.kind === 'symbolic');
+  if (symbolic.length === 0) return [];
+  const places = resolveImagePlaces(treatment);
+  const cues = Object.keys(treatment.images || {})
+    .map(Number)
+    .filter((cue) => (treatment.images[cue] || '').trim());
+  if (cues.length < 16) return [];
+  const warnings: string[] = [];
+  for (const l of symbolic) {
+    const count = cues.filter((cue) => places.get(cue)?.locationId === l.id).length;
+    if (count > cues.length * maxShare) {
+      warnings.push(
+        `${l.id} (${l.name}) hosts ${count} of ${cues.length} images: move some of its metaphor lines to other symbolic places or to objects with no place.`
+      );
+    }
+  }
+  return warnings;
+}
+
 export function normalizeCharacterPronoun(pronoun: string | undefined): CharacterPronoun | undefined {
   const p = (pronoun || '').trim().toLowerCase();
   return p === 'he' || p === 'she' || p === 'they' ? p : undefined;
@@ -1372,6 +1396,19 @@ export function clipSettingFor(
 }
 
 /**
+ * Who a clip shows: the people of its images, except those whose every image is set in another place than the
+ * clip's setting (the 1908 authors setting down their book do not walk into Hermes' colonnade). Those are
+ * listed apart: their image is carried by an object, or left out.
+ */
+export function clipCast(beats: ClipBeat[], settingId: string | undefined): { shown: string[]; elsewhere: string[] } {
+  const all = Array.from(new Set(beats.flatMap((b) => b.characterIds)));
+  if (!settingId) return { shown: all, elsewhere: [] };
+  const here = (b: ClipBeat) => !b.locationId || b.locationId.toUpperCase() === settingId.toUpperCase();
+  const shown = all.filter((id) => beats.some((b) => b.characterIds.includes(id) && here(b)));
+  return { shown, elsewhere: all.filter((id) => !shown.includes(id)) };
+}
+
+/**
  * A clip whose images name no place and show nobody, in a scene set in a symbolic place: the scene's place is
  * only a default there (a sailing boat is not in the observatory, a river does not run through the pendulum
  * hall). The shot uses that place only when what the images show belongs in it, else a plain backdrop, and
@@ -1611,11 +1648,15 @@ export function buildSceneUserMessage(params: {
     } else if (beats.length === 1) {
       showDirective = `show: ${beats[0].text}`;
     } else {
-      const numberedBeats = `${beats.map((b, i) => `${i + 1}) ${b.text}`).join(' -> ')} (each beat keeps its own subject and action)`;
-      const onePlace = beats.every((b) => !b.locationId || b.locationId === setting?.id);
+      const elsewhere = (b: ClipBeat) => Boolean(b.locationId) && b.locationId !== setting?.id;
+      // Say which beat is foreign: unmarked, the writer carries its waves or ink into this place as they are.
+      const numberedBeats = `${beats
+        .map((b, i) => `${i + 1}) ${b.text}${elsewhere(b) ? ' [not here: show it only through this place\'s own things, or leave it out]' : ''}`)
+        .join(' -> ')} (each beat keeps its own subject and action)`;
+      const onePlace = !beats.some(elsewhere);
       showDirective = onePlace
         ? `beats (one continuous take, no cuts): ${numberedBeats}`
-        : `beats (one continuous take in its setting, no cuts; a beat planned elsewhere is carried by this setting's own objects, light, or the cast's gesture, never by that other place's landmarks and never by a reflection, mirror, screen or window showing it): ${numberedBeats}`;
+        : `beats (one continuous take in its setting, no cuts; a beat marked [not here] is carried by this setting's own objects, light, or the cast's gesture, never by bringing in that beat's own water, weather, creatures or landmarks, and never by a reflection, mirror, screen or window showing it): ${numberedBeats}`;
     }
     const settingField = !setting
       ? ''
@@ -1624,14 +1665,17 @@ export function buildSceneUserMessage(params: {
         : ` | setting: ${setting.name}${locationKindNote(setting)}`;
     // Who the planned images show. With images planned and nobody named, nobody is on screen.
     // A character the narration only names later stays off screen until then.
-    const castIds = Array.from(new Set(beats.flatMap((b) => b.characterIds)));
-    const planned = castIds.map((id) => charById.get(id)).filter((c): c is TreatmentCharacter => Boolean(c));
+    const { shown: castIds, elsewhere: awayIds } = clipCast(beats, setting?.id);
+    const toChars = (ids: string[]) => ids.map((id) => charById.get(id)).filter((c): c is TreatmentCharacter => Boolean(c));
+    const planned = toChars(castIds);
+    const away = toChars(awayIds);
     const castNames = planned.filter((c) => isIntroducedBy(c, clip.lastCue));
     const notYet = planned.filter((c) => !isIntroducedBy(c, clip.lastCue));
     const leaveOut =
-      notYet.length > 0
+      (notYet.length > 0
         ? ` (leave out ${notYet.map(characterPhrase).join('; ')}: the narration has not introduced them yet)`
-        : '';
+        : '') +
+      (away.length > 0 ? ` (leave out ${away.map(characterPhrase).join('; ')}: their line is set in another place)` : '');
     // When the images name nobody but show "a person" or "a figure", that figure is the scene's cast,
     // not a stranger: a scene built around the commuter shows the commuter.
     // Only someone the story has in this setting, never a story person whose images left them elsewhere.

@@ -24,7 +24,7 @@ export function countWords(text: string): number {
 const RE_QUOTES = /["“”]/;
 
 const RE_CUT =
-  /\b(cut to|cuts to|cutting to|montage|transitions? to|dissolves? (?:to|into)|fades? (?:to|into|out)|the (?:scene|view|setting) (?:then )?(?:changes|shifts|transitions|transforms|dissolves|morphs|gives way)|shifts? in scale|smash cut|jump cut)\b/i;
+  /\b(cut to|cuts to|cutting to|montage|transitions? to|dissolves? (?:to|into)|fades? (?:to|into|out)|the (?:scene|view|setting) (?:then )?(?:changes|shifts|transitions|transforms|dissolves|morphs|gives way)|the (?:open |plain )?(?:backdrop|background) (?:then )?(?:gives way|turns into|opens onto|transforms into|dissolves into|morphs into)|shifts? in scale|smash cut|jump cut)\b/i;
 
 const RE_ON_SCREEN_TEXT =
   /\b(captions?|subtitles?|title card|title page|on-screen text|text reads|which reads|that reads|the words|legible|lettering|printed (?:text|words|title|details|page|letters?)|lines? of (?:text|writing|script)|(?:the|its) text\b|writing notes|writes? (?:a|the|notes)|publication page|book title|signs? reading|letters?|typeset\w*|type case|movable type|lead type|inscri\w+|diagrams?|glyphs?|hieroglyph\w*|calligraph\w*|handwrit\w*|reads? the|reading the|columns? of print)\b/i;
@@ -135,6 +135,13 @@ const RUN_MOTIF_RULES: readonly MotifRule[] = [
     label: 'incense / smoke curls',
     searchTerm: 'smoke',
     pattern: /\b(incense|curls? of smoke|wisps? of smoke|smoke rises?)\b/i,
+  },
+  {
+    id: 'settling_ripples',
+    label: 'ripples settling on still water',
+    searchTerm: 'ripple',
+    pattern: /\bripples?\b[^.]{0,80}?\b(?:slow|fade|settle|smooth|calm|still|flatten|stop)\w*|\b(?:water|pool|surface)\b[^.]{0,60}?\b(?:smooths?|settles?|stills?|calms?|flattens?)\b/i,
+    maxUses: 3,
   },
   {
     // A pool, mirror or screen that shows a different place: a crutch for carrying a beat from elsewhere.
@@ -492,6 +499,39 @@ export function pronounIssues(prompt: string, characters: TreatmentCharacter[]):
 }
 
 /**
+ * A prompt that copies a location's description ("a long graduated stone causeway suspended across a
+ * star-punctured void") instead of naming the place in a few words: the same words in every clip there make
+ * the clips read alike, and with a reference picture they say nothing the picture does not. Six words in a
+ * row from the description, three of them long words other than colours, count.
+ */
+const COLOUR_WORDS = new Set(
+  'amber saffron indigo teal slate gold golden cream parchment burnt muted glowing warm cool cold deep black white crimson ember blue grey gray silver brass'.split(' ')
+);
+
+export function recitedSettingIssues(prompt: string, locations: TreatmentLocation[], runLength = 6): ClipIssue[] {
+  const text = ` ${extractWords(prompt).join(' ')} `;
+  for (const l of locations) {
+    const words = extractWords(l.description || '');
+    for (let i = 0; i + runLength <= words.length; i++) {
+      const run = words.slice(i, i + runLength);
+      // Naming a thing ("a long conference table") or a colour pair is fine; a clause of the description is not.
+      if (run.filter((w) => w.length >= 5 && !COLOUR_WORDS.has(w)).length < 3) continue;
+      const phrase = run.join(' ');
+      if (text.includes(` ${phrase} `)) {
+        return [
+          {
+            rule: 'recited_setting',
+            severity: 'warning',
+            message: `copies the description of ${l.name} ("${phrase}"); name the place in a few words of your own.`,
+          },
+        ];
+      }
+    }
+  }
+  return [];
+}
+
+/**
  * A location's name written into a prompt ("the Starfield Observatory"): the video model has never heard of
  * it, so those words draw nothing. Names of two words or more, with their capitals.
  */
@@ -541,6 +581,7 @@ export function checkSceneClips(
       clipIssues.push(...repeatedTagIssues(trimmed, characters));
       clipIssues.push(...locationNameIssues(trimmed, locations));
       clipIssues.push(...pronounIssues(trimmed, characters));
+      clipIssues.push(...recitedSettingIssues(trimmed, locations));
 
       // Fixed style words check
       if (hasFixedStyle) {

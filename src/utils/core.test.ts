@@ -21,6 +21,7 @@ import {
   locationNameIssues,
   overlayRunVarietyIssues,
   pronounIssues,
+  recitedSettingIssues,
   sameCompositionIssues,
   stripBuzzwords,
   targetWords,
@@ -54,9 +55,11 @@ import {
 import {
   buildSceneUserMessage,
   clipBeats,
+  clipCast,
   clipSettingFor,
   clipSettingId,
   isOpenSetting,
+  placeShareWarnings,
   standInWarnings,
   defensiveJsonParse,
   expandIdsInImage,
@@ -1197,7 +1200,7 @@ test("Storyboard and shot writer follow each line's planned image: its place, it
   const msg = buildSceneUserMessage({ treatment, scene, sceneClips: [clip(1, 2, 3, ''), clip(2, 1, 1, '')] });
   assert.match(msg, /THIS SCENE: The restless man, early forties, slate t-shirt lies awake in the Quiet Bedroom while the young seeker/);
   assert.match(msg, /OTHER SETTINGS, for the clips whose setting names them\nThe Mountain Path: Limestone trail above clouds\./);
-  assert.match(msg, /clip 1 \|[^\n]*\| setting: The Mountain Path \| cast: the young seeker, early twenties, linen tunic \| beats \(one continuous take in its setting, no cuts; a beat planned elsewhere is carried by this setting's own objects, light, or the cast's gesture, never by that other place's landmarks/);
+  assert.match(msg, /clip 1 \|[^\n]*\| setting: The Mountain Path \| cast: the young seeker, early twenties, linen tunic \| beats \(one continuous take in its setting, no cuts; a beat marked \[not here\] is carried by this setting's own objects, light, or the cast's gesture[^\n]*1\) Slow dolly down the Dim Hallway toward the humming fridge \[not here: [^\]]*\] -> 2\) The young seeker[^\[]*\(each beat/);
   assert.match(msg, /clip 1 \|[^\n]*\| actions: at most \d/);
 
   const prompts = [
@@ -1987,4 +1990,72 @@ test('An owner\'s place takes no "the", and robot words for bodies are caught', 
   // The planned image reaches the shot writer without the word.
   const t = idTreatment({ 1: 'Articulated hands pour water onto a stem.', 2: 'A stone rests in an open articulated silhouette palm.' }, []);
   assert.deepEqual(clipBeats({ firstCue: 1, lastCue: 2 }, t).map((b) => b.text), ['Hands pour water onto a stem.', 'A stone rests in an open silhouette palm.']);
+});
+
+test('A clip set in one place leaves out the people and things of a line set elsewhere', () => {
+  const scenes: Treatment['scenes'] = [
+    { number: 1, first_cue: 1, last_cue: 2, location: 'L4', characters: ['C1', 'C2'], idea: 'The book and Hermes.' },
+    { number: 2, first_cue: 3, last_cue: 4, location: 'L3', characters: ['C2'], idea: 'The shore and Hermes.' },
+  ];
+  const t = idTreatment(
+    {
+      1: 'In L2, C1 sets a sealed volume down on the table.',
+      2: 'In L4, C2 strides between the pillars.',
+      3: 'Slow waves glide onto a dark shore.',
+      4: 'In L4, C2 raises his staff.',
+    },
+    scenes
+  );
+  const scene = scenes[0];
+  const clip = sceneClip(1, 1, 2);
+  const beats = clipBeats(clip, t, scene);
+  const setting = clipSettingFor(clip, t, scene, beats);
+  assert.equal(setting, 'L4');
+  // Lena's only line here is set in the boardroom: she is not walked into the pendulum hall.
+  assert.deepEqual(clipCast(beats, setting), { shown: ['C2'], elsewhere: ['C1'] });
+  const msg = buildSceneUserMessage({ treatment: t, scene, sceneClips: [clip] });
+  assert.match(msg, /clip 1 \|[^\n]*cast: the robed master with staff \(leave out the woman in the trench coat: their line is set in another place\)/);
+  assert.match(msg, /clip 1 \|[^\n]*1\) In the Corporate Boardroom, the woman in the trench coat sets a sealed volume down on the table\. \[not here: /);
+  // A line with no place of its own, in a clip set by another line's ID, is marked too: no waves across the hall.
+  const msg2 = buildSceneUserMessage({ treatment: t, scene: scenes[1], sceneClips: [sceneClip(3, 3, 4)] });
+  assert.match(msg2, /clip 3 \|[^\n]*1\) Slow waves glide onto a dark shore\. \[not here: [^\]]*\] -> 2\) In the Hall of the Colossal Pendulum, the robed master with staff raises his staff\. \(each/);
+  // The same person in both places stays: Lena remembering the boardroom, then in her car.
+  const memory = idTreatment({ 1: 'In L2, C1 stands tall.', 2: 'In L1, C1 hunches.' }, []);
+  const mb = clipBeats({ firstCue: 1, lastCue: 2 }, memory);
+  assert.deepEqual(clipCast(mb, 'L1'), { shown: ['C1'], elsewhere: [] });
+});
+
+test('Copied place descriptions, backdrops that give way, settling ripples and an overused place are flagged', () => {
+  const locations = [
+    { id: 'L5', name: 'Scale Bridge', description: 'A long graduated stone causeway suspended across a star-punctured void, with a sun disc at one end.' },
+    { id: 'L2', name: 'Boardroom', description: 'A long conference table and tall gridded windows.' },
+  ];
+  assert.match(
+    recitedSettingIssues('A wide frame shows a long graduated stone causeway suspended across a star-punctured void as a bead slides.', locations)[0].message,
+    /copies the description of Scale Bridge/
+  );
+  // Naming a thing of the place is fine.
+  assert.deepEqual(recitedSettingIssues('She rests a hand on a long conference table as light shifts.', locations), []);
+
+  const cut = (p: string) => issues(p, 8).filter((i) => i.rule === 'cut').length;
+  assert.equal(cut('As the camera pans, the open backdrop gives way to a low desert ridge.'), 1);
+  assert.equal(cut('The backdrop shifts slowly from amber to indigo as the head rocks.'), 0);
+
+  const pool = (n: number, text: string) => sceneClip(n, n, n, text);
+  const clips = [
+    pool(1, 'Ripples across the pool slowly fade into glass.'),
+    pool(2, 'A hand turns a dial.'),
+    pool(3, 'Wind ripples the dark pool, then the surface settles.'),
+    pool(4, 'A gear turns.'),
+    pool(5, 'Restless ripples gradually slow and smooth into a calm reflection.'),
+    pool(6, 'A bird rises.'),
+  ];
+  const stat = analyzeVisualVariety(clips).find((s) => s.id === 'settling_ripples')!;
+  assert.deepEqual([stat.count, stat.saturated], [3, true]);
+
+  const images: Record<number, string> = {};
+  for (let cue = 1; cue <= 16; cue++) images[cue] = cue % 2 === 0 ? `In L5, a bead slides along the stairs.` : 'In L1, rain beads on the glass.';
+  const t = idTreatment(images, []);
+  assert.deepEqual(placeShareWarnings(t), ['L5 (Stairway Above the Deep) hosts 8 of 16 images: move some of its metaphor lines to other symbolic places or to objects with no place.']);
+  assert.deepEqual(placeShareWarnings(idTreatment(images, [], false)), []);
 });

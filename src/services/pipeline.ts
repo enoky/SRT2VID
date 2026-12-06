@@ -28,6 +28,7 @@ import {
   normalizeCharacterKind,
   normalizeCharacterPronoun,
   normalizeLocationKind,
+  placeShareWarnings,
   poseTagWarnings,
   standInWarnings,
   reconcileSceneCast,
@@ -406,7 +407,7 @@ export async function runWriteTreatment(params: {
     direction,
   };
   const treatment = await varyRepeatedImages({ treatment: planned, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal });
-  for (const warning of standInWarnings(treatment)) onLog('warn', warning);
+  for (const warning of [...standInWarnings(treatment), ...placeShareWarnings(treatment)]) onLog('warn', warning);
 
   // Re-cut after treatment ONLY if no story clip has a prompt yet
   const recut = maybeRecutForTreatment(run, clips, treatment, onLog);

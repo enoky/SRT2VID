@@ -12,7 +12,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { ClipRecord, RunRecord } from '../types';
-import { poseTagWarnings, serializeTreatment, standInWarnings } from '../utils/treatment';
+import { placeShareWarnings, poseTagWarnings, serializeTreatment, standInWarnings } from '../utils/treatment';
 import { HelpPopover } from './HelpPopover';
 
 interface WriteTabProps {
@@ -59,7 +59,7 @@ export function WriteTab({
   }, [run?.id, run?.treatment]);
 
   const treatmentWarnings = useMemo(
-    () => (run?.treatment ? [...poseTagWarnings(run.treatment.characters), ...standInWarnings(run.treatment)] : []),
+    () => (run?.treatment ? [...poseTagWarnings(run.treatment.characters), ...standInWarnings(run.treatment), ...placeShareWarnings(run.treatment)] : []),
     [run?.treatment]
   );
 

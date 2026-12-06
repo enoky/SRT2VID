@@ -14,7 +14,7 @@ import type {
   VisualWorldMode,
 } from './types';
 
-export const SETTINGS_SCHEMA_VERSION = 4;
+export const SETTINGS_SCHEMA_VERSION = 5;
 
 export const FPS = 24;
 
@@ -78,15 +78,15 @@ export const MODEL_CATALOG: readonly ModelPresetInfo[] = [
     pricing: { inputPerMillion: 1.5, outputPerMillion: 7.5 },
   },
   {
-    id: 'gemini-3.1-flash-lite',
-    tier: 'free',
-    tierLabel: 'High Quota · Free & Paid',
-    summary: 'Fastest option with the most generous rate limits for long runs',
+    id: 'gemini-3.5-flash-lite',
+    tier: 'paid',
+    tierLabel: 'Lowest cost',
+    summary: 'Fastest and cheapest, for long runs; replaces gemini-3.1-flash-lite',
     recommendedConcurrency: 3,
     recommendedRpm: 15,
     recommendedTreatmentThinking: 'medium',
     recommendedShotsThinking: 'low',
-    pricing: { inputPerMillion: 0.25, outputPerMillion: 1.5 },
+    pricing: { inputPerMillion: 0.3, outputPerMillion: 2.5 },
   },
   {
     id: 'gemini-4-neon',
@@ -121,6 +121,14 @@ export const UNAVAILABLE_DEFAULT_MODELS = new Set<string>();
 
 /** The default before schema 4: settings still on it move to the new default once. */
 export const PREVIOUS_DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
+
+/** The cheapest model in the list, offered when a model is overloaded or out of quota. */
+export const LOW_COST_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+
+/** Models replaced by a successor, with the settings schema that moved them: saved settings follow once. */
+export const REPLACED_GEMINI_MODELS: Record<string, { by: string; schema: number }> = {
+  'gemini-3.1-flash-lite': { by: LOW_COST_GEMINI_MODEL, schema: 5 },
+};
 
 export function getModelPreset(modelId: string): ModelPresetInfo | undefined {
   const normalized = modelId.trim();

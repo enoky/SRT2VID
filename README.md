@@ -34,7 +34,7 @@ Built and calibrated for long-form narrated YouTube video essays (including **Ev
 - **Resilient Long-Run Execution & Local Storage**
   - All settings, runs, treatments, and clips persist locally in **IndexedDB** so multi-hundred-clip scripts survive reloads.
   - Stop and resume any time without losing finished scenes; hand-edited clips are protected from bulk overwrites.
-  - Calibrated Gemini presets (`gemini-4-hydrogen` default, `gemini-3.1-flash-lite`, `gemini-4-neon`, `gemini-4-carbon`) with shared RPM pacing, automatic 429/503 retry backoff, live model health check, and configurable USD spending cap.
+  - Calibrated Gemini presets (`gemini-3.8-flash` default, `gemini-4-hydrogen`, `gemini-3.5-flash-lite`, `gemini-4-neon`, `gemini-4-carbon`) with shared RPM pacing, automatic 429/503 retry backoff, live model health check, and configurable USD spending cap.
 
 - **WanGP Export Bundle**
   - Defaults to `ltx2_25_22B_distilled` with LoRA trigger prepending (e.g. `ANIMSTY`), `1280x704` landscape or `704x1280` portrait resolutions (multiples of 64), and pre-export frame/error validation.

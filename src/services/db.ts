@@ -6,6 +6,7 @@ import {
   SETTINGS_SCHEMA_VERSION,
   UNAVAILABLE_DEFAULT_MODELS,
   PREVIOUS_DEFAULT_GEMINI_MODEL,
+  REPLACED_GEMINI_MODELS,
 } from '../constants';
 import type { AppSettings, ClipRecord, RunRecord } from '../types';
 
@@ -57,7 +58,10 @@ export function migrateLoadedSettings(saved?: Partial<AppSettings>): AppSettings
     typeof saved.settingsSchemaVersion === 'number' ? saved.settingsSchemaVersion : 1;
 
   const savedModel = saved.model || ({} as Partial<AppSettings['model']>);
-  const rawModelName = (savedModel.model || '').trim();
+  const savedModelName = (savedModel.model || '').trim();
+  // A model replaced by a successor (schema 5: gemini-3.1-flash-lite by gemini-3.5-flash-lite) follows it once.
+  const replacement = REPLACED_GEMINI_MODELS[savedModelName];
+  const rawModelName = replacement && savedSchemaVersion < replacement.schema ? replacement.by : savedModelName;
   // Schema 4 made gemini-3.8-flash the default: settings still on the old default follow it once.
   const needsModelMigration =
     !rawModelName ||

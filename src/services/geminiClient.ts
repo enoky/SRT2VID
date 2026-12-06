@@ -1,4 +1,4 @@
-import { modelPricing } from '../constants';
+import { LOW_COST_GEMINI_MODEL, modelPricing } from '../constants';
 import type { AskJsonFn, AskJsonOptions, SchemaId, UsageStats } from '../types';
 import { defensiveJsonParse } from '../utils/treatment';
 
@@ -178,26 +178,26 @@ function humanizeGeminiError(
     return `${label}: Gemini rejected the API key. Check your key in AI Studio Settings > Secrets.`;
   }
   if (status === 404 || /NOT_FOUND/i.test(rawMessage)) {
-    return `${label}: Gemini model ${modelLabel} was not found or is not accessible on this key. Pick gemini-4-hydrogen or gemini-3.1-flash-lite in Setup.`;
+    return `${label}: Gemini model ${modelLabel} was not found or is not accessible on this key. Pick gemini-3.8-flash or gemini-4-hydrogen in Setup.`;
   }
   if (quotaScope === 'zero' || /limit:\s*0\b/i.test(rawMessage)) {
-    return `${label}: ${modelLabel} has no free-tier quota on this API key. Switch to gemini-4-hydrogen or gemini-3.1-flash-lite in Setup, or attach a paid API key in Settings > Secrets.`;
+    return `${label}: ${modelLabel} has no free-tier quota on this API key. Switch to gemini-3.8-flash or gemini-4-hydrogen in Setup, or attach a paid API key in Settings > Secrets.`;
   }
   if (quotaScope === 'daily' || /PerDay|RequestsPerDay|daily\s+quota/i.test(rawMessage)) {
-    return `${label}: Daily Gemini quota reached for ${modelLabel}. Switch to gemini-3.1-flash-lite in Setup or resume once quota resets.`;
+    return `${label}: Daily Gemini quota reached for ${modelLabel}. Switch to ${LOW_COST_GEMINI_MODEL} in Setup or resume once quota resets.`;
   }
   if (status === 429 || /RESOURCE_EXHAUSTED/i.test(rawMessage)) {
     return `${label}: Gemini's rate limit stayed busy after all retries. Lower "Max requests per minute" or "Scenes written at once" in Setup and resume.`;
   }
   if (isOverloadError(status, code, rawMessage)) {
     if (label === 'Model check') {
-      return `${label}: ${modelLabel} is temporarily overloaded on Gemini (503 high demand) after retrying. Try again shortly or switch to gemini-3.1-flash-lite.`;
+      return `${label}: ${modelLabel} is temporarily overloaded on Gemini (503 high demand) after retrying. Try again shortly or switch to ${LOW_COST_GEMINI_MODEL}.`;
     }
-    return `${label}: ${modelLabel} stayed temporarily overloaded on Gemini (503 high demand) after all retries. Resume in a minute or switch to gemini-3.1-flash-lite in Setup.`;
+    return `${label}: ${modelLabel} stayed temporarily overloaded on Gemini (503 high demand) after all retries. Resume in a minute or switch to ${LOW_COST_GEMINI_MODEL} in Setup.`;
   }
   if (status >= 500) {
     if (label === 'Model check') {
-      return `${label}: Gemini had a temporary server error (${status}). Try checking again in a moment or switch to gemini-3.1-flash-lite.`;
+      return `${label}: Gemini had a temporary server error (${status}). Try checking again in a moment or switch to ${LOW_COST_GEMINI_MODEL}.`;
     }
     return `${label}: Gemini had a temporary server error (${status}). Resume when ready to retry this step.`;
   }

@@ -14,6 +14,7 @@ import {
   FPS,
   FRAME_GRIDS,
   getModelPreset,
+  LOW_COST_GEMINI_MODEL,
   METAPHOR_BOLDNESS_OPTIONS,
   MODEL_CATALOG,
   MODEL_OPTIONS,
@@ -1064,7 +1065,7 @@ export function SetupTab({
           </div>
           <HelpPopover
             title="Gemini Model & Guardrails"
-            text="gemini-3.8-flash is the default: half the price of gemini-4-hydrogen through December 31, 2026, then the same. gemini-3.8-flash, gemini-4-hydrogen and gemini-3.1-flash-lite work on both free and paid keys. gemini-4-neon and gemini-4-carbon require a paid API key. Request pacing spreads concurrent scenes smoothly and pauses all workers together if Gemini returns a rate limit."
+            text="gemini-3.8-flash is the default: half the price of gemini-4-hydrogen through December 31, 2026, then the same. gemini-3.8-flash and gemini-4-hydrogen work on both free and paid keys; gemini-3.5-flash-lite is the cheapest and fastest. gemini-4-neon and gemini-4-carbon require a paid API key. Request pacing spreads concurrent scenes smoothly and pauses all workers together if Gemini returns a rate limit."
           />
         </div>
 
@@ -1192,14 +1193,14 @@ export function SetupTab({
                 </div>
                 {modelCheckStatus.state === 'error' &&
                   modelCheckStatus.overloaded &&
-                  settings.model.model.trim() !== 'gemini-3.1-flash-lite' && (
+                  settings.model.model.trim() !== LOW_COST_GEMINI_MODEL && (
                     <div>
                       <button
                         type="button"
-                        onClick={() => applyModelPreset('gemini-3.1-flash-lite')}
+                        onClick={() => applyModelPreset(LOW_COST_GEMINI_MODEL)}
                         className="inline-flex min-h-[38px] items-center justify-center rounded-lg border border-[#C5A059]/60 bg-[#C5A059]/10 hover:bg-[#C5A059]/20 px-3.5 py-1.5 text-xs font-medium text-[#7A5B1F] dark:text-[#DFC180] transition-colors"
                       >
-                        Switch to gemini-3.1-flash-lite
+                        Switch to {LOW_COST_GEMINI_MODEL}
                       </button>
                     </div>
                   )}

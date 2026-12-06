@@ -21,6 +21,7 @@ import { buildClipRecordsFromCut, planCut } from '../utils/cut';
 import {
   buildCastBlock,
   buildCreativeDirectionBlock,
+  buildWhereaboutsBlock,
   buildSceneUserMessage,
   getStoryCues,
   groupClipsByScene,
@@ -31,6 +32,7 @@ import {
   sceneSettingIds,
   shotsAlreadyShown,
   withFirstNamedCues,
+  type PlacedImages,
   type RawSceneInput,
 } from '../utils/treatment';
 import { isAbortError, SpendingCapError } from './geminiClient';
@@ -113,6 +115,31 @@ export interface WriteTreatmentResult {
   recutHappened: boolean;
 }
 
+/** The most story cues one treatment call plans; a longer narration is split into balanced chunks. */
+export const TREATMENT_CHUNK_MAX = 120;
+/** Narration lines and images from before a chunk that its images call sees, for context. */
+const STORY_CONTEXT_LINES = 30;
+const STORY_CONTEXT_IMAGES = 5;
+
+/**
+ * Splits items into the fewest chunks of at most max, as even as can be: 110 stays one chunk, 130 is
+ * 65 + 65 (never 120 + 10, which would leave a short tail planned with almost no story around it).
+ */
+export function balancedChunks<T>(items: T[], max: number): T[][] {
+  if (items.length === 0) return [];
+  const count = Math.ceil(items.length / Math.max(1, max));
+  const base = Math.floor(items.length / count);
+  const extra = items.length % count;
+  const chunks: T[][] = [];
+  let at = 0;
+  for (let i = 0; i < count; i++) {
+    const size = base + (i < extra ? 1 : 0);
+    chunks.push(items.slice(at, at + size));
+    at += size;
+  }
+  return chunks;
+}
+
 export async function runWriteTreatment(params: {
   run: RunRecord;
   clips: ClipRecord[];
@@ -183,31 +210,44 @@ export async function runWriteTreatment(params: {
   const castBlock = buildCastBlock(look, characters, locations);
   onLog('info', 'look written');
 
-  // Stage 6b: Chunks of 100 story cues (run in parallel)
-  const CHUNK_SIZE = 100;
-  const chunks: SrtCue[][] = [];
-  for (let i = 0; i < storyCues.length; i += CHUNK_SIZE) {
-    chunks.push(storyCues.slice(i, i + CHUNK_SIZE));
-  }
-
+  // Stage 6b: Chunks of story cues. Images go in order, each chunk told where the last left the story;
+  // scenes then run in parallel, since every image is known by then.
+  const chunks = balancedChunks(storyCues, TREATMENT_CHUNK_MAX);
   const imagesByCue: Record<number, string> = {};
   const scenesByChunk: TreatmentScene[][] = Array.from({ length: chunks.length }, () => []);
-  let completedChunks = 0;
+  const placed = (): PlacedImages => ({ images: { ...imagesByCue }, locations, characters, look, scenes: [] });
+  const storySoFar = (chunkIdx: number): string => {
+    if (chunkIdx === 0) return '';
+    const firstNum = chunks[chunkIdx][0].number;
+    const before = storyCues.filter((c) => c.number < firstNum);
+    const narration = before
+      .slice(-STORY_CONTEXT_LINES)
+      .map((c) => `[${c.number}] ${c.text}`)
+      .join('\n');
+    const images = before
+      .filter((c) => imagesByCue[c.number])
+      .slice(-STORY_CONTEXT_IMAGES)
+      .map((c) => `[${c.number}] ${imagesByCue[c.number]}`)
+      .join('\n');
+    const whereabouts = buildWhereaboutsBlock(placed(), firstNum);
+    return [
+      `THE STORY SO FAR (the narration just before this stretch, for context only):\n${narration}`,
+      images ? `THE LAST IMAGES BEFORE THIS STRETCH:\n${images}` : '',
+      whereabouts,
+    ]
+      .filter(Boolean)
+      .join('\n\n') + '\n\n';
+  };
 
-  const poolResult = await runPool(
+  let completedImages = 0;
+  const imagesResult = await runPool(
     chunks,
-    modelSettings.concurrency,
+    1,
     async (chunk, chunkIdx) => {
       const firstNum = chunk[0].number;
       const lastNum = chunk[chunk.length - 1].number;
-      const prevCue = chunkIdx > 0 ? chunks[chunkIdx - 1][chunks[chunkIdx - 1].length - 1] : null;
-      const prevLine = prevCue
-        ? `The narration just before this stretch ends: ${prevCue.text}\n\n`
-        : '';
-
-      // Call 1: Line images
       const linesBlock = chunk.map((c) => `[${c.number}] ${c.text}`).join('\n');
-      const imagesUser = `${directionBlock}\n\n${castBlock}\n\n${prevLine}THE LINES (${firstNum} to ${lastNum}):\n${linesBlock}\n\nGive every line its image now.`;
+      const imagesUser = `${directionBlock}\n\n${castBlock}\n\n${storySoFar(chunkIdx)}THE LINES (${firstNum} to ${lastNum}):\n${linesBlock}\n\nGive every line from ${firstNum} to ${lastNum} its image now.`;
 
       const imgRes = await askJson<ImagesResponse>(SYSTEM_IMAGES, imagesUser, 'images', {
         maxOutputTokens: 24000,
@@ -218,48 +258,57 @@ export async function runWriteTreatment(params: {
       });
 
       const chunkCueSet = new Set(chunk.map((c) => c.number));
-      const chunkImages: Record<number, string> = {};
       for (const entry of imgRes.images || []) {
         const cueNum =
           typeof entry.cue === 'number' ? Math.trunc(entry.cue) : parseInt(String(entry.cue), 10);
         const imgText = (entry.image || '').replace(/\s+/g, ' ').trim();
-        if (chunkCueSet.has(cueNum) && imgText) {
-          chunkImages[cueNum] = imgText;
-          imagesByCue[cueNum] = imgText;
-        }
+        if (chunkCueSet.has(cueNum) && imgText) imagesByCue[cueNum] = imgText;
       }
-
-      // Call 2: Scenes
-      const cuesWithImages = chunk
-        .map((c) => {
-          const img = chunkImages[c.number];
-          return img ? `[${c.number}] ${c.text}\n     image: ${img}` : `[${c.number}] ${c.text}`;
-        })
-        .join('\n');
-
-      const scenesUser = `${directionBlock}\n\n${castBlock}\n\n${prevLine}THE CUES TO DIVIDE (${firstNum} to ${lastNum}):\n${cuesWithImages}\n\nDivide cues ${firstNum} to ${lastNum} into scenes now.`;
-
-      const sceneRes = await askJson<ScenesResponse>(SYSTEM_SCENES, scenesUser, 'scenes', {
-        maxOutputTokens: 24000,
-        temperature: 0.7,
-        thinking: modelSettings.treatmentThinking,
-        label: `Scenes (chunk ${chunkIdx + 1}/${chunks.length})`,
-        signal,
-      });
-
-      scenesByChunk[chunkIdx] = repairScenes(
-        sceneRes.scenes || [],
-        firstNum,
-        lastNum,
-        fallbackLocation
-      );
-
-      completedChunks++;
-      onLog('info', `scenes: chunk ${completedChunks} of ${chunks.length}`);
-      onProgress?.(`Scenes planned: chunk ${completedChunks} of ${chunks.length}`);
+      completedImages++;
+      onLog('info', `images: chunk ${completedImages} of ${chunks.length}`);
+      onProgress?.(`Line images planned: chunk ${completedImages} of ${chunks.length}`);
     },
     signal
   );
+
+  let completedChunks = 0;
+  const poolResult =
+    imagesResult.aborted || imagesResult.stoppedByCap
+      ? imagesResult
+      : await runPool(
+          chunks,
+          modelSettings.concurrency,
+          async (chunk, chunkIdx) => {
+            const firstNum = chunk[0].number;
+            const lastNum = chunk[chunk.length - 1].number;
+            const prevCue = chunkIdx > 0 ? chunks[chunkIdx - 1][chunks[chunkIdx - 1].length - 1] : null;
+            const prevLine = prevCue ? `The narration just before this stretch ends: ${prevCue.text}\n\n` : '';
+            const whereabouts = chunkIdx > 0 ? buildWhereaboutsBlock(placed(), firstNum) : '';
+            const cuesWithImages = chunk
+              .map((c) => {
+                const img = imagesByCue[c.number];
+                return img ? `[${c.number}] ${c.text}\n     image: ${img}` : `[${c.number}] ${c.text}`;
+              })
+              .join('\n');
+
+            const scenesUser = `${directionBlock}\n\n${castBlock}\n\n${prevLine}${whereabouts ? `${whereabouts}\n\n` : ''}THE CUES TO DIVIDE (${firstNum} to ${lastNum}):\n${cuesWithImages}\n\nDivide cues ${firstNum} to ${lastNum} into scenes now.`;
+
+            const sceneRes = await askJson<ScenesResponse>(SYSTEM_SCENES, scenesUser, 'scenes', {
+              maxOutputTokens: 24000,
+              temperature: 0.7,
+              thinking: modelSettings.treatmentThinking,
+              label: `Scenes (chunk ${chunkIdx + 1}/${chunks.length})`,
+              signal,
+            });
+
+            scenesByChunk[chunkIdx] = repairScenes(sceneRes.scenes || [], firstNum, lastNum, fallbackLocation);
+
+            completedChunks++;
+            onLog('info', `scenes: chunk ${completedChunks} of ${chunks.length}`);
+            onProgress?.(`Scenes planned: chunk ${completedChunks} of ${chunks.length}`);
+          },
+          signal
+        );
 
   if (poolResult.aborted) {
     throw new Error('Treatment writing was stopped before all chunks finished.');

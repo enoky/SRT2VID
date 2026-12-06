@@ -60,11 +60,13 @@ import {
   repairScenes,
   serializeTreatment,
   charactersNamedIn,
+  locationNamedIn,
+  resolveImagePlaces,
   shotsAlreadyShown,
   withFirstNamedCues,
 } from './treatment';
 import { migrateLoadedSettings } from '../services/db';
-import { runWritePrompts } from '../services/pipeline';
+import { balancedChunks, runWritePrompts, runWriteTreatment } from '../services/pipeline';
 import {
   calculateCostUsd,
   createAskJson,
@@ -1415,3 +1417,152 @@ test('Scenes keep the characters they were built around, even when example lines
   assert.match(msg, /clip 1 \|[^\n]*\| cast: nobody, unless the image shows a person or figure: then that is the person with a briefcase/);
 });
 
+
+// A treatment like EH001's: Lena's story happens in her car, the essay's images in symbolic places.
+function placesTreatment(images: Record<number, string>, scenes: Treatment['scenes']): Treatment {
+  return {
+    title: 'Polarity',
+    look: {
+      style: 'silhouette shadow-puppet animation: flat black cut-paper figures against glowing backdrops',
+      palette: 'amber, lapis, rain-washed slate',
+      camera: 'side-on framing',
+      light: 'strong backlighting through translucent vellum',
+      texture: 'paper grain, water drops on glass',
+    },
+    characters: [
+      { id: 'C1', name: 'Lena', kind: 'recurring', tag: 'the woman in the trench coat', appearance: 'Paper cutout.' },
+      { id: 'C2', name: 'Hermes', kind: 'recurring', tag: 'the robed master with staff', appearance: 'Shadow figure.' },
+    ],
+    locations: [
+      { id: 'L1', name: 'Parked Car Interior', description: 'Cutout car cabin, rain streaks on glass, dashboard console, brass charm on the rear-view bracket.' },
+      { id: 'L2', name: 'Corporate Boardroom', description: 'Long conference table, rows of angular chairs, glass curtain wall.' },
+      { id: 'L3', name: 'Desert of Twin Pillars', description: 'Flat desert ground with two towering obelisks, distant paper dunes.' },
+      { id: 'L4', name: 'Hall of the Colossal Pendulum', description: 'Arched stone colonnade beneath a vast cavern, a gigantic pendulum beneath an elevated bridge.' },
+      { id: 'L5', name: 'Stairway Above the Deep', description: 'Floating stone stairs across an open void, still water below, a circular moon.' },
+    ],
+    scenes,
+    images,
+    styleFixed: '',
+    sound: false,
+  };
+}
+
+test('Places written in words count: by name, or by things only that place has', () => {
+  const t = placesTreatment({}, []);
+  assert.equal(locationNamedIn('In L4, the bob swings.', t), 'L4');
+  assert.equal(locationNamedIn('In the boardroom, a hand rises across the table.', t), 'L2');
+  assert.equal(locationNamedIn("Lena's finger taps the car steering wheel.", t), 'L1');
+  assert.equal(locationNamedIn('Two towering obelisks cast long shadows toward each other.', t), 'L3');
+  assert.equal(locationNamedIn('The shadow of a massive pendulum sweeps across a stone floor.', t), 'L4');
+  // Light, colour, paper and stone are everywhere; a tie between two places names neither.
+  assert.equal(locationNamedIn('A glowing amber shape drifts across black paper and stone.', t), undefined);
+  assert.equal(locationNamedIn('A figure stands on a narrow bridge while water rushes beneath.', t), undefined);
+  // A person's own words (her trench coat) never place her; two things of one place do.
+  assert.equal(locationNamedIn('The trench coat flares in the wind.', t), undefined);
+  assert.equal(locationNamedIn('Rain streams down the cabin glass.', t, 2), 'L1');
+  assert.equal(locationNamedIn('A dashboard light, reflected.', t, 2), undefined);
+});
+
+test('Story people stay where the story last placed them', () => {
+  const scenes: Treatment['scenes'] = [
+    { number: 1, first_cue: 1, last_cue: 3, location: 'L1', characters: ['C1'], idea: 'Lena in her car.' },
+    { number: 2, first_cue: 4, last_cue: 7, location: 'L4', characters: [], idea: 'The pendulum.' },
+    { number: 3, first_cue: 8, last_cue: 10, location: 'L2', characters: ['C1'], idea: 'The meeting.' },
+  ];
+  const t = placesTreatment(
+    {
+      1: 'C1 sits in the car tapping her phone as rain streaks the glass.',
+      2: 'C1 grips the wheel.',
+      4: 'The colossal pendulum begins its arc.',
+      5: 'C1 stares at her glowing phone.',
+      6: 'A lone figure stands on the elevated bridge as the pendulum rushes past.',
+      8: 'C1 lowers her phone and lifts her chin.',
+      9: 'In L1, C1 sets the phone face down on the passenger seat.',
+    },
+    scenes
+  );
+  const places = resolveImagePlaces(t);
+  assert.deepEqual(places.get(1), { locationId: 'L1', source: 'image' });
+  assert.deepEqual(places.get(2), { locationId: 'L1', source: 'story' });
+  // A scene planned in the pendulum hall does not move Lena out of her car.
+  assert.deepEqual(places.get(5), { locationId: 'L1', source: 'story' });
+  assert.deepEqual(places.get(6), { locationId: 'L4', source: 'image' });
+  // Her scene row says the boardroom, but this scene's next image puts her in the car: the image wins.
+  assert.deepEqual(places.get(8), { locationId: 'L1', source: 'story' });
+
+  // The clip that joins Lena's line to the pendulum's is staged with her, in the car.
+  const pendulumScene = scenes[1];
+  const beats = clipBeats({ firstCue: 4, lastCue: 5 }, t, pendulumScene);
+  assert.deepEqual(beats.map((b) => [b.locationId, b.placeSource]), [['L4', 'image'], ['L1', 'story']]);
+  assert.equal(clipSettingId(beats, pendulumScene), 'L1');
+  // Without people, a place the image names beats the scene's location.
+  assert.equal(clipSettingId(clipBeats({ firstCue: 6, lastCue: 6 }, t, pendulumScene), pendulumScene), 'L4');
+});
+
+test('Treatment chunks are balanced, and later chunks carry the story on', async () => {
+  assert.deepEqual(balancedChunks(Array.from({ length: 110 }, (_, i) => i), 120).map((c) => c.length), [110]);
+  assert.deepEqual(balancedChunks(Array.from({ length: 130 }, (_, i) => i), 120).map((c) => c.length), [65, 65]);
+  assert.deepEqual(balancedChunks(Array.from({ length: 241 }, (_, i) => i), 120).map((c) => c.length), [81, 80, 80]);
+  assert.deepEqual(balancedChunks([], 120), []);
+
+  const cues = Array.from({ length: 130 }, (_, i) => ({
+    number: i + 1,
+    start: i * 3,
+    end: i * 3 + 2.8,
+    text: i === 0 ? 'Lena sat in her car.' : `Line ${i + 1} of the essay.`,
+  }));
+  const run = {
+    id: 'run-chunks', name: 'Chunks', cues, brandingApplied: false, introCueEnd: 0, outroCueStart: 0,
+    style: DEFAULT_STYLE_SETTINGS, cutSettings: DEFAULT_CUT_SETTINGS, branding: DEFAULT_BRANDING,
+  } as unknown as RunRecord;
+  const calls: Array<{ label: string; user: string }> = [];
+  let imagesInFlight = 0;
+  const askJson: AskJsonFn = async <T,>(_sys: string, user: string, schema: string, opts: { label: string }) => {
+    calls.push({ label: opts.label, user });
+    if (schema === 'look') {
+      return {
+        look: { style: 'Shadow puppets.' },
+        characters: [{ id: 'C1', name: 'Lena', kind: 'recurring', tag: 'the woman in the trench coat' }],
+        locations: [
+          { id: 'L1', name: 'Parked Car Interior', description: 'Car cabin, dashboard.' },
+          { id: 'L2', name: 'Hall of the Pendulum', description: 'A great pendulum.' },
+        ],
+      } as T;
+    }
+    const range = user.match(/\((\d+) to (\d+)\)/)!;
+    const [first, last] = [Number(range[1]), Number(range[2])];
+    if (schema === 'images') {
+      imagesInFlight++;
+      assert.equal(imagesInFlight, 1, 'image chunks run one after another');
+      await new Promise((r) => setTimeout(r, 5));
+      imagesInFlight--;
+      const images = [];
+      for (let cue = first; cue <= last; cue++) {
+        images.push({ cue, image: cue === 60 ? 'In L1, C1 grips the wheel.' : 'The pendulum swings in L2.' });
+      }
+      return { images } as T;
+    }
+    return { scenes: [{ first_cue: first, last_cue: last, location: 'L2', characters: [], idea: 'x' }] } as T;
+  };
+
+  const res = await runWriteTreatment({
+    run, clips: [], askJson, onLog: () => {},
+    modelSettings: { ...DEFAULT_MODEL_SETTINGS, concurrency: 4 },
+  });
+  const labels = calls.map((c) => c.label);
+  assert.deepEqual(labels.slice(1, 3), ['Line images (chunk 1/2)', 'Line images (chunk 2/2)']);
+  assert.equal(labels.filter((l) => l.startsWith('Scenes')).length, 2);
+  const [firstImages, secondImages] = calls.filter((c) => c.label.startsWith('Line images'));
+  assert.doesNotMatch(firstImages.user, /THE STORY SO FAR/);
+  assert.match(secondImages.user, /THE LINES \(66 to 130\)/);
+  assert.match(secondImages.user, /THE STORY SO FAR[^\n]*\n\[36\] Line 36 of the essay\.\n[\s\S]*\[65\] Line 65/);
+  assert.match(secondImages.user, /THE LAST IMAGES BEFORE THIS STRETCH:\n\[61\]/);
+  assert.match(secondImages.user, /WHERE THE STORY LEFT ITS PEOPLE[^\n]*\n- C1 \(Lena\): in L1 \(Parked Car Interior\), last shown in line 60/);
+  const secondScenes = calls.find((c) => c.label === 'Scenes (chunk 2/2)')!;
+  assert.match(secondScenes.user, /WHERE THE STORY LEFT ITS PEOPLE/);
+  assert.equal(Object.keys(res.treatment.images).length, 130);
+  const scenes = res.treatment.scenes;
+  assert.equal(scenes[0].first_cue, 1);
+  assert.equal(scenes[scenes.length - 1].last_cue, 130);
+  assert.ok(scenes.some((s) => s.first_cue === 66), 'a scene starts where the second chunk does');
+});

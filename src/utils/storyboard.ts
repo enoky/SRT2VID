@@ -1,9 +1,18 @@
 /**
  * Builds the storyboard bundle for a chained WanGP queue runner: a first stage of reference images
- * (one per character seen in more than one clip or marked recurring, and per location), then a MiniMax H3 Ref2VA video stage whose clips
- * name those images by placeholder. The format is described in docs/storyboard-format.md.
+ * (one per character seen in more than one clip or marked recurring, and per location), then, in first-frame
+ * mode, a still of each clip's opening drawn from those images, then a MiniMax H3 Ref2VA video stage whose
+ * clips name those images by placeholder and start on their frame. The format is described in
+ * docs/storyboard-format.md.
  */
-import { DEFAULT_STORYBOARD_SETTINGS, NOT_VIDEO_MODEL_PATTERN, REF2VA_MAX_IMAGES, REF2VA_MODEL_PATTERN } from '../constants';
+import {
+  DEFAULT_STORYBOARD_SETTINGS,
+  H3_IMAGE_MODEL_PATTERN,
+  H3_IMAGE_PDMD_4_STEPS,
+  NOT_VIDEO_MODEL_PATTERN,
+  REF2VA_MAX_IMAGES,
+  REF2VA_MODEL_PATTERN,
+} from '../constants';
 import type {
   ClipRecord,
   ExportSettings,
@@ -48,7 +57,7 @@ export interface StoryboardTask {
 }
 
 export interface StoryboardStage {
-  name: 'references' | 'video';
+  name: 'references' | 'frames' | 'video';
   tasks: StoryboardTask[];
 }
 
@@ -68,6 +77,8 @@ export interface StoryboardSummary {
   locationReferences: number;
   clipsWithReferences: number;
   clipsWithoutReferences: number;
+  /** Clips that start on a first frame drawn for them (0 when first frames are off). */
+  firstFrames: number;
 }
 
 export interface StoryboardResult {
@@ -89,6 +100,17 @@ export function locationKey(location: TreatmentLocation): string {
 
 export function clipKey(queueId: number): string {
   return `clip${String(queueId).padStart(4, '0')}`;
+}
+
+/** The first frame of a clip: frame_clip0007 for clip0007. */
+export function frameKey(queueId: number): string {
+  return `frame_${clipKey(queueId)}`;
+}
+
+/** The pDMD 4-step settings for an H3-Image task, or none for other image models or when fast images are off. */
+export function imageAccelerator(modelType: string, settings: StoryboardSettings): Record<string, unknown> {
+  if (!settings.fastImages || !H3_IMAGE_MODEL_PATTERN.test((modelType || '').trim())) return {};
+  return { ...H3_IMAGE_PDMD_4_STEPS, activated_loras: [...H3_IMAGE_PDMD_4_STEPS.activated_loras] };
 }
 
 function safeKeyPart(id: string): string {
@@ -260,13 +282,21 @@ export function buildRef2vaPrompt(
   description: string,
   subjects: Subject[],
   clipIdea: string,
-  audio: string
+  audio: string,
+  startFrame = false
 ): string {
   const definitions: string[] = [];
   const retention: string[] = [];
+  // A start image comes before the references: it is <Picture 1> and the subjects' pictures follow it.
+  const offset = startFrame ? 1 : 0;
+  if (startFrame) {
+    definitions.push(
+      '<Picture 1> is the first frame of [Shot 1]: the video opens exactly on it, keeping its layout, camera angle, people, objects and light, and moves on from there.'
+    );
+  }
   subjects.forEach((subject, i) => {
     const label = `<Subject ${i + 1}>`;
-    const picture = `<Picture ${i + 1}>`;
+    const picture = `<Picture ${i + 1 + offset}>`;
     if (subject.character) {
       const c = subject.character;
       definitions.push(
@@ -362,6 +392,53 @@ export function locationSheetPrompt(location: TreatmentLocation, visualStyle: st
     .join(' ');
 }
 
+// ------------------------------------------------------------------------------------ first frames
+
+// A sentence that moves the camera ends the opening: what it reveals is not in the first frame.
+const RE_CAMERA_MOVE =
+  /\b(?:camera|push(?:es)? in|pull(?:s)? back|pull back|pans?|tilts?|tracks?|tracking|dolly|dollies|glides?|drifts? (?:in|closer|toward)|widens?|zooms?|cranes?|orbits?|reveals?|revealing)\b/i;
+
+/**
+ * The opening moment of a shot description, for its first frame: the sentences before the first camera move,
+ * each cut before a later change (", then ..."). "A tight close-up of a brass charm. The glow lifts, then
+ * sinks. A slow pull back reveals the empty seat." keeps "A tight close-up of a brass charm. The glow lifts."
+ */
+export function openingStill(description: string): string {
+  const sentences = (description || '').replace(/\s+/g, ' ').trim().match(/[^.!?]+[.!?]+(?=\s|$)|[^.!?]+$/g) || [];
+  const kept: string[] = [];
+  for (const raw of sentences) {
+    const sentence = raw.trim();
+    if (kept.length > 0 && RE_CAMERA_MOVE.test(sentence)) break;
+    const cut = sentence.replace(/,?\s+(?:and\s+)?then\b[^.!?]*/i, '');
+    kept.push(/[.!?]$/.test(cut) ? cut : `${cut}.`);
+  }
+  return kept.join(' ');
+}
+
+/**
+ * The prompt of a clip's first frame for an image model that edits with references (H3-Image): which picture
+ * is who and where, what stays of each, then the whole still described as it should look.
+ */
+export function buildFramePrompt(still: string, subjects: Subject[], visualStyle: string): string {
+  const pictures = subjects.map((subject, i) => {
+    const picture = `<Picture ${i + 1}>`;
+    if (subject.character) {
+      const c = subject.character;
+      return `${picture} shows ${c.tag.trim()} (${c.name.trim()}): keep their face, hair, build, clothing and accessories exactly.`;
+    }
+    return `${picture} shows ${locationPhrase(subject.location!)}: keep its layout, fixtures, materials and colors, seen from the angle this frame needs.`;
+  });
+  return [
+    ...pictures,
+    `${subjects.length > 0 ? 'A new picture made from these' : 'A picture'}: a single still frame, the opening moment of a film shot. ${endWithPeriod(still)}`,
+    'Every object sits where it belongs in the space and the camera angle is physically possible; people are posed naturally, mid-action.',
+    visualStyle ? `Visual style: ${endWithPeriod(visualStyle)}` : '',
+    'No text, no captions, no borders.',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
 // ------------------------------------------------------------------------------------ the bundle
 
 export function buildStoryboard(
@@ -409,16 +486,40 @@ export function buildStoryboard(
     return { scene, beats, characters, location };
   });
 
+  const referenceModel = settings.referenceModelType.trim();
+  const imageParams = (prompt: string, resolution: string) => ({
+    model_type: referenceModel,
+    settings_version: settingsVersion,
+    prompt,
+    resolution: resolution.trim(),
+    image_mode: 1,
+    batch_size: 1,
+    ...imageAccelerator(referenceModel, settings),
+  });
+  const refOf = (s: Subject) => {
+    if (s.character) {
+      usedCharacters.set(s.character.id, s.character);
+      return `@${characterKey(s.character)}`;
+    }
+    usedLocations.set(s.location!.id, s.location!);
+    return `@${locationKey(s.location!)}`;
+  };
+  const frameTasks: StoryboardTask[] = [];
+
   const videoTasks: StoryboardTask[] = clips.map((clip, i) => {
     const queueId = startId + i;
     const finalPrompt = assembleFinalPrompt(clip.prompt, style, loras);
     const { beats, characters, location } = plans[i];
+    const isBrand = clip.brandSlot !== undefined || clip.source === 'brand';
+    // An intro or outro clip keeps its own plain prompt; every story clip opens on a frame drawn for it.
+    const startFrame = settings.firstFrames && !isBrand && Boolean(clip.prompt.trim());
 
     // Every treatment character a clip shows gets a picture, a one-off example included: the picture is
     // what holds them to the look the treatment designed.
     const subjects: Subject[] = characters.map((character) => ({ kind: 'character' as const, character }));
     if (settings.includeLocations && location) subjects.push({ kind: 'location', location });
-    subjects.splice(REF2VA_MAX_IMAGES);
+    // The start frame takes one of Ref2VA's picture slots.
+    subjects.splice(REF2VA_MAX_IMAGES - (startFrame ? 1 : 0));
 
     const params: Record<string, unknown> = {
       model_type: settings.videoModelType.trim(),
@@ -434,16 +535,21 @@ export function buildStoryboard(
       const { description, audio } = splitAudioSentence(clip.prompt);
       const shot = assembleFinalPrompt(description, style, loras);
       const clipIdea = clipSummary(beats, treatment, location?.id);
-      params.prompt = buildRef2vaPrompt(shot, subjects, clipIdea, audio || ambienceOf(location));
+      params.prompt = buildRef2vaPrompt(shot, subjects, clipIdea, audio || ambienceOf(location), startFrame);
       params.video_prompt_type = 'I';
-      params.image_refs = subjects.map((s) => {
-        if (s.character) {
-          usedCharacters.set(s.character.id, s.character);
-          return `@${characterKey(s.character)}`;
-        }
-        usedLocations.set(s.location!.id, s.location!);
-        return `@${locationKey(s.location!)}`;
-      });
+      params.image_refs = subjects.map(refOf);
+    }
+    if (startFrame) {
+      const key = frameKey(queueId);
+      const frameParams: Record<string, unknown> = {
+        ...imageParams(buildFramePrompt(openingStill(splitAudioSentence(clip.prompt).description), subjects, visualStyle), exportSettings.resolution),
+        // Edit on the exact output size: the frame must match the video it starts.
+        video_prompt_type: subjects.length > 0 ? 'I' : '',
+      };
+      if (subjects.length > 0) frameParams.image_refs = subjects.map(refOf);
+      frameTasks.push({ key, label: `First frame of clip ${clip.index} (cues ${clip.firstCue}-${clip.lastCue})`, params: frameParams });
+      params.image_prompt_type = 'S';
+      params.image_start = `@${key}`;
     }
     if (loras.length > 0) {
       params.activated_loras = loras.map((l) => l.file);
@@ -457,15 +563,6 @@ export function buildStoryboard(
     };
   });
 
-  const referenceModel = settings.referenceModelType.trim();
-  const imageParams = (prompt: string, resolution: string) => ({
-    model_type: referenceModel,
-    settings_version: settingsVersion,
-    prompt,
-    resolution: resolution.trim(),
-    image_mode: 1,
-    batch_size: 1,
-  });
   // Keep the treatment's order, so C1 comes before C2 whatever clip used it first.
   const referenceTasks: StoryboardTask[] = [
     ...treatment.characters
@@ -491,9 +588,13 @@ export function buildStoryboard(
       generated_by: 'SRT2VID',
       title: (treatment.title || run.name).trim(),
       srt_file_name: run.srtFileName,
-      pause_after: settings.pauseAfterReferences ? ['references'] : [],
+      pause_after: [
+        ...(settings.pauseAfterReferences ? ['references'] : []),
+        ...(settings.pauseAfterFrames && frameTasks.length > 0 ? ['frames'] : []),
+      ],
       stages: [
         { name: 'references', tasks: referenceTasks },
+        ...(frameTasks.length > 0 ? [{ name: 'frames' as const, tasks: frameTasks }] : []),
         { name: 'video', tasks: videoTasks },
       ],
     },
@@ -502,6 +603,7 @@ export function buildStoryboard(
       locationReferences: usedLocations.size,
       clipsWithReferences: withRefs,
       clipsWithoutReferences: clips.length - withRefs,
+      firstFrames: frameTasks.length,
     },
   };
 }

@@ -1,0 +1,49 @@
+# First-frames plan
+
+## Why
+
+Clips made from reference images alone are often physically wrong: Lena's steering wheel on the side
+door, things that change places between shots. A video model sets out the shot and moves it at the
+same time. An image model is much better at layout, and a still costs seconds to remake where a clip
+costs minutes. So each clip first gets a still of its opening, drawn from the character and location
+pictures, and the video model starts on it.
+
+## Pipeline
+
+```
+references  ->  first frames  ->  [review]  ->  video
+(sheets)        H3-Image edit                   FastH3 Omni (Ref2VA)
+                refs: location + cast           image_start = the frame
+                                                image_refs  = cast + location
+```
+
+- **Image model:** H3-Image Pruned 20B (`minimax_h3_image_pruned`) with WanGP's pDMD 4 Steps
+  profile, for both the reference sheets and the frames. It follows long descriptions best, shares
+  the video model's H3 family, and its INT8 checkpoint fits a 32 GB RTX 5090. Anything under 4 MP
+  costs the same as 4 MP.
+- **Video model:** FastH3 Omni, or another Ref2VA preset. It takes a start image together with
+  references: the start image is `<Picture 1>` and the references follow it, so identity holds for
+  the whole clip and the frame fixes only the opening.
+- **Runner:** `enoky/WanGP-runpod`, `plugins/wan2gp-chained-queue-runner`. It already runs any
+  list of stages in order, resolves `@key` placeholders in `image_start`, `image_end` and
+  `image_refs`, pauses after any stage, and has a gallery with "Set aside for regeneration" and
+  "Replace". A placeholder may only name a task of an earlier stage.
+
+## Stages
+
+| # | Repo | What | Status |
+|---|---|---|---|
+| 1 | SRT2VID | **Frames in the bundle.** The "first frames" option on the Export card (on by default): a `frames` stage of H3-Image edit tasks at the video resolution with the clip's pictures; clips get `image_start` and `image_prompt_type: "S"`, and `<Picture N>` shifts by one; `pause_after: ["frames"]` by default; pDMD 4 steps on H3-Image. The frame prompt is the opening of the shot prompt, before its first camera move. Runs on today's runner. | Done |
+| 2 | SRT2VID | **Writer split.** Two prompts per clip: a still frame (who is where, camera angle, the things in view, light; no motion) and a motion from that frame (one or two actions, the camera move, sound; never placing the setting again). Gemini response schema, checker rules for each, both fields on the Shots tab, hand edits protected for both. | Next |
+| 3 | SRT2VID | **Camera views and layout.** A layout line for each story place in the treatment ("the steering wheel in front of the driver's seat, the door to her left"). Two or three fixed views of each story place as references (from the passenger seat, through the windshield, the driver in profile), and a view chosen per clip from its framing. | |
+| 4 | both | **Continuity references.** The runner lets a task name an earlier task of its own stage and runs that stage in waves; SRT2VID gives each frame the previous frame of its scene, which carries over clothes, props and light. | |
+| 5 | runner | **Review polish.** Gallery grouped by stage, frames captioned with their clip and narration, several frames set aside in one go. Maybe later: Gemini looks at each frame and flags layout errors. | |
+
+## To check on the first frames run
+
+- WanGP accepts LoRA URLs in task settings. Check that it downloads the pDMD LoRA when a queue task
+  asks for it, as it does when the profile is picked by hand. If not, the runner should fetch it
+  first, or pick the profile once in WanGP before the run.
+- Whether the frames hold the layout (steering wheel in front of the driver), and whether the clips
+  keep it after the opening.
+- Whether a location reference still helps a clip that starts on a frame, or only costs time.

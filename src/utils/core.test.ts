@@ -54,8 +54,10 @@ import {
   charactersInClip,
   checkStoryboard,
   clipSummary,
+  imageAccelerator,
   isRef2vaModelType,
   locationSheetPrompt,
+  openingStill,
   splitAudioSentence,
 } from './storyboard';
 import {
@@ -1086,7 +1088,12 @@ test('Storyboard export binds recurring characters and locations to Ref2VA refer
     doneCount: clips.length,
     errorCount: 0,
   };
-  const exportSettings = { ...DEFAULT_EXPORT_SETTINGS, firstQueueId: 7 };
+  // Video from references alone; first frames have their own test.
+  const exportSettings = {
+    ...DEFAULT_EXPORT_SETTINGS,
+    firstQueueId: 7,
+    storyboard: { ...DEFAULT_STORYBOARD_SETTINGS, firstFrames: false },
+  };
   const style = { ...DEFAULT_STYLE_SETTINGS, line: 'Soft graphite lines.', linePosition: 'end' as const };
 
   assert.deepEqual(checkStoryboard(run, exportSettings), []);
@@ -1119,7 +1126,7 @@ test('Storyboard export binds recurring characters and locations to Ref2VA refer
   assert.deepEqual(references.tasks.map((t) => t.key), ['char_C1', 'loc_L1', 'loc_L2']);
   assert.equal(references.tasks[0].params.resolution, '1024x1536');
   assert.match(String(references.tasks[0].params.prompt), /rust-red shawl.*plain light grey background.*Visual style: Hand-drawn pencil animation\./);
-  assert.deepEqual(summary, { characterReferences: 1, locationReferences: 2, clipsWithReferences: storyIndexes.length, clipsWithoutReferences: clips.length - storyIndexes.length });
+  assert.deepEqual(summary, { characterReferences: 1, locationReferences: 2, clipsWithReferences: storyIndexes.length, clipsWithoutReferences: clips.length - storyIndexes.length, firstFrames: 0 });
 
   assert.equal(video.tasks.length, clips.length);
   video.tasks.forEach((task, i) => {
@@ -1152,7 +1159,7 @@ test('Storyboard export binds recurring characters and locations to Ref2VA refer
   const noLocations = buildStoryboard(
     run,
     clips,
-    { ...exportSettings, storyboard: { ...DEFAULT_STORYBOARD_SETTINGS, includeLocations: false, pauseAfterReferences: true } },
+    { ...exportSettings, storyboard: { ...DEFAULT_STORYBOARD_SETTINGS, firstFrames: false, includeLocations: false, pauseAfterReferences: true } },
     style
   ).storyboard;
   assert.deepEqual(noLocations.pause_after, ['references']);
@@ -1238,7 +1245,8 @@ test("Storyboard and shot writer follow each line's planned image: its place, it
     cutSettings: { ...DEFAULT_CUT_SETTINGS, frameGrid: 'minimax_h3' as const },
   } as unknown as RunRecord;
   const { storyboard } = buildStoryboard(run, clips, DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS);
-  const [references, video] = storyboard.stages;
+  const references = stageOf(storyboard, 'references');
+  const video = stageOf(storyboard, 'video');
   // Every character a clip shows gets a picture, examples included: Tat in two clips, the typographer in one.
   // The hallway gets its own picture instead of the scene's bedroom.
   assert.deepEqual(references.tasks.map((t) => t.key), ['char_C1', 'char_C5', 'char_C6', 'loc_L1', 'loc_L2', 'loc_L3']);
@@ -1767,6 +1775,12 @@ test('More than two lines in a row of the same people in the same place get new 
 });
 
 // A treatment like EH001a: images write places as IDs, and leave an image placeless on purpose.
+function stageOf(storyboard: { stages: { name: string; tasks: { key: string; label: string; params: Record<string, unknown> }[] }[] }, name: string) {
+  const stage = storyboard.stages.find((st) => st.name === name);
+  assert.ok(stage, `the storyboard has a ${name} stage`);
+  return stage!;
+}
+
 function idTreatment(images: Record<number, string>, scenes: Treatment['scenes'], kinds = true): Treatment {
   const t = placesTreatment(images, scenes);
   if (kinds) for (const l of t.locations) l.kind = l.id === 'L1' || l.id === 'L2' ? 'story' : 'symbolic';
@@ -1890,11 +1904,11 @@ test('Images that name no place: only names count, and the shot may leave the sc
   // The open clip gets no location picture; the clip set in the hall by ID does.
   const run = { id: 'r', name: 'x', srtFileName: 'x.srt', treatment: t } as unknown as RunRecord;
   const { storyboard } = buildStoryboard(run, [sceneClip(3, 3, 3, 'A shot.'), sceneClip(4, 4, 4, 'A shot.')], DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS);
-  const refs = storyboard.stages[1].tasks.map((task) => (task.params.image_refs as string[] | undefined) ?? []);
+  const refs = stageOf(storyboard, 'video').tasks.map((task) => (task.params.image_refs as string[] | undefined) ?? []);
   assert.deepEqual(refs, [['@loc_L4'], []]);
   // An open clip whose prompt stages it in the hall after all (its pendulum, its colonnade) gets the hall's picture.
   const staged = buildStoryboard(run, [sceneClip(4, 4, 4, 'A dark boat drifts past the colossal pendulum beneath the arched colonnade.')], DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS);
-  assert.deepEqual(staged.storyboard.stages[1].tasks[0].params.image_refs, ['@loc_L4']);
+  assert.deepEqual(stageOf(staged.storyboard, 'video').tasks[0].params.image_refs, ['@loc_L4']);
 });
 
 test('A clip of a memory and then the present is staged where the story goes on', () => {
@@ -2258,4 +2272,59 @@ test('An empty shot of a place where the story has someone keeps them off screen
   assert.equal(absentFigureIssues('No figure stands on the stone ledge.')[0].rule, 'absent_figure');
   assert.equal(absentFigureIssues("Rain runs past the empty driver's seat.")[0].rule, 'absent_figure');
   assert.deepEqual(absentFigureIssues('Her phone lies on the empty passenger seat.'), []);
+});
+
+test('First frames: each story clip gets a still of its opening drawn from its pictures, and starts on it', () => {
+  const scenes: Treatment['scenes'] = [
+    { number: 1, first_cue: 1, last_cue: 2, location: 'L1', characters: ['C1'], idea: 'Lena in her car.' },
+  ];
+  const t = idTreatment({ 1: 'In L1, C1 grips the wheel.', 2: 'In L1, the charm swings.' }, scenes);
+  const run = {
+    id: 'r', name: 'car', srtFileName: 'car.srt', treatment: t,
+    cutSettings: { ...DEFAULT_CUT_SETTINGS, frameGrid: 'minimax_h3' as const },
+  } as unknown as RunRecord;
+  const prompt =
+    'Rain streaks the windshield as a side-on frame looks across the car, where the woman in the trench coat grips the wheel, then glances at the mirror. ' +
+    'A slow push in glides toward the swinging charm. Audio: rain drums on the roof.';
+  const brand = { ...sceneClip(2, 2, 2, 'The channel logo.'), source: 'brand', brandSlot: 'intro' } as unknown as ClipRecord;
+  const exportSettings = { ...DEFAULT_EXPORT_SETTINGS, resolution: '960x544' };
+  const { storyboard, summary } = buildStoryboard(run, [sceneClip(1, 1, 1, prompt), brand], exportSettings, DEFAULT_STYLE_SETTINGS);
+
+  assert.deepEqual(storyboard.stages.map((s) => s.name), ['references', 'frames', 'video']);
+  assert.deepEqual(storyboard.pause_after, ['frames'], 'the run stops so the frames can be checked');
+  assert.equal(summary.firstFrames, 1, 'the intro keeps its own prompt and gets no frame');
+
+  // The references and frames are drawn in 4 steps with H3-Image's pDMD LoRA.
+  const sheet = stageOf(storyboard, 'references').tasks[0].params;
+  assert.equal(sheet.model_type, 'minimax_h3_image_pruned');
+  assert.equal(sheet.num_inference_steps, 4);
+  assert.match(String((sheet.activated_loras as string[])[0]), /minimax_h3_pdmd_2nfe_bf16\.safetensors$/);
+
+  const [frame] = stageOf(storyboard, 'frames').tasks;
+  assert.equal(frame.key, 'frame_clip0001');
+  assert.equal(frame.params.resolution, '960x544', 'the frame matches the video it starts');
+  assert.equal(frame.params.video_prompt_type, 'I');
+  assert.deepEqual(frame.params.image_refs, ['@char_C1', '@loc_L1']);
+  const still = String(frame.params.prompt);
+  assert.match(still, /^<Picture 1> shows the woman in the trench coat \(Lena\): keep their face/);
+  assert.match(still, /<Picture 2> shows the Parked Car Interior: keep its layout/);
+  // Only the opening: the later glance, the camera move and the sound stay out.
+  assert.match(still, /the opening moment of a film shot\. Rain streaks the windshield as a side-on frame looks across the car, where the woman in the trench coat grips the wheel\. Every object/);
+  assert.doesNotMatch(still, /glances|push in|Audio|rain drums/);
+
+  const [clip, intro] = stageOf(storyboard, 'video').tasks;
+  assert.equal(clip.params.image_start, '@frame_clip0001');
+  assert.equal(clip.params.image_prompt_type, 'S');
+  assert.deepEqual(clip.params.image_refs, ['@char_C1', '@loc_L1']);
+  const video = String(clip.params.prompt);
+  // The frame is <Picture 1>, so the subjects' pictures move up by one.
+  assert.match(video, /^subject_definitions:\n<Picture 1> is the first frame of \[Shot 1\]/);
+  assert.match(video, /\n<Subject 1> is the person in <Picture 2>, known as Lena/);
+  assert.match(video, /\n<Subject 2> is the place shown in <Picture 3>: Parked Car Interior\./);
+  assert.equal('image_start' in intro.params, false);
+
+  // An H3-Image accelerator only goes on H3-Image, and only when fast images are on.
+  assert.deepEqual(imageAccelerator('flux2_klein_9b', DEFAULT_STORYBOARD_SETTINGS), {});
+  assert.deepEqual(imageAccelerator('minimax_h3_image', { ...DEFAULT_STORYBOARD_SETTINGS, fastImages: false }), {});
+  assert.equal(openingStill('A tight close-up of a brass charm. The glow lifts, then sinks. A slow pull back reveals the empty seat.'), 'A tight close-up of a brass charm. The glow lifts.');
 });

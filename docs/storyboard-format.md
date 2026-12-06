@@ -1,8 +1,9 @@
 # Storyboard bundle format (version 1)
 
 SRT2VID's Export tab writes `<run>_storyboard.zip` for a chained WanGP queue runner. The runner
-makes a reference image for each returning character and location, then generates every clip
-with a MiniMax H3 Ref2VA model that is given those images. The bundle holds all the story logic,
+makes a reference image for each returning character and location, then (with first frames on, the
+default) a still of each clip's opening drawn from those images, then generates every clip with a
+MiniMax H3 Ref2VA model that is given those images and starts on its frame. The bundle holds all the story logic,
 so the runner only has to run the stages in order and fill in file paths.
 
 ## Zip layout
@@ -36,7 +37,32 @@ so the runner only has to run the stages in order and fill in file paths.
             "prompt": "A character reference sheet of one person: ...",
             "resolution": "1024x1536",
             "image_mode": 1,
-            "batch_size": 1
+            "batch_size": 1,
+            "activated_loras": ["https://huggingface.co/DeepBeepMeep/MiniMax-H3/resolve/main/loras/minimax_h3_pdmd_2nfe_bf16.safetensors"],
+            "loras_multipliers": "1.0",
+            "num_inference_steps": 4,
+            "guidance_phases": 1,
+            "guidance_scale": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "frames",
+      "tasks": [
+        {
+          "key": "frame_clip0001",
+          "label": "First frame of clip 1 (cues 1-3)",
+          "params": {
+            "model_type": "minimax_h3_image_pruned",
+            "settings_version": 2.83,
+            "prompt": "<Picture 1> shows the seeker in the belted tunic (The seeker): keep their face, ... A new picture made from these: a single still frame, the opening moment of a film shot. ...",
+            "resolution": "1280x704",
+            "image_mode": 1,
+            "batch_size": 1,
+            "num_inference_steps": 4,
+            "video_prompt_type": "I",
+            "image_refs": ["@char_C1", "@loc_L3"]
           }
         }
       ]
@@ -51,11 +77,13 @@ so the runner only has to run the stages in order and fill in file paths.
           "params": {
             "model_type": "minimax_h3_fasth3_omni",
             "settings_version": 2.83,
-            "prompt": "subject_definitions:\n<Subject 1> is the person in <Picture 1>, ...",
+            "prompt": "subject_definitions:\n<Picture 1> is the first frame of [Shot 1]: ...\n<Subject 1> is the person in <Picture 2>, ...",
             "video_length": 141,
             "resolution": "1280x704",
             "video_prompt_type": "I",
-            "image_refs": ["@char_C1", "@loc_L3"]
+            "image_refs": ["@char_C1", "@loc_L3"],
+            "image_prompt_type": "S",
+            "image_start": "@frame_clip0001"
           }
         }
       ]
@@ -66,13 +94,15 @@ so the runner only has to run the stages in order and fill in file paths.
 
 - `format` and `version`: a runner refuses a bundle whose format it does not know, or whose
   version is newer than it supports.
-- `stages`: run in the order given. Version 1 always has `references` then `video`. Either may be
-  empty.
+- `stages`: run in the order given. Version 1 has `references`, then `frames` when first frames are
+  on, then `video`. `references` and `video` may be empty; `frames` is left out when it would be.
+  A runner should not assume these names: it runs whatever stages the bundle lists.
 - `pause_after`: stage names after which the runner stops and waits for the user to resume, so
   the reference images can be checked or replaced first. Empty means the whole bundle runs
   without stopping.
 - `key`: unique across the bundle and safe in file names (`A-Z a-z 0-9 _ -`). Reference keys
-  start with `char_` or `loc_`; video keys are `clip` plus the four-digit queue id.
+  start with `char_` or `loc_`; video keys are `clip` plus the four-digit queue id, and a clip's first
+  frame is `frame_` plus its video key (`frame_clip0001`).
 - `params`: WanGP task settings, the same as a `params` object of a WanGP `queue.json`. Settings
   left out take the model's defaults.
 
@@ -84,7 +114,7 @@ runner replaces each placeholder with the absolute path of that task's result. T
 be a single string or a list; the runner keeps the shape.
 
 A placeholder that names no earlier task, or a task that produced no result, is an error for that
-video task. The runner reports it and skips the task rather than running it without the image.
+task. The runner reports it and skips the task rather than running it without the image.
 
 ## Results
 
@@ -92,6 +122,24 @@ The runner names each result after its task: WanGP's `output_filename` is set to
 `<key>_seed{seed}`, so a reference comes out as `char_C1_seed123456789.png` and a clip as
 `clip0001_seed987654321.mp4`. A task whose result already exists is skipped, so a run can
 resume after an interruption. If several results exist for one key, the newest is used.
+
+## First frames
+
+With first frames on, every story clip (not an intro or outro clip) gets a task in the `frames`
+stage that draws its opening still with the image model (H3-Image Pruned by default). The frame:
+
+- is drawn at the video's own `resolution`, editing with the same pictures the clip gets
+  (`video_prompt_type` `I`: the exact output size), or from text alone when the clip has none;
+- is described by the opening of the clip's prompt: its sentences before the first camera move, each
+  cut before a later change (", then ..."), with a line naming what each picture is and what to keep;
+- uses the pDMD 4-step settings of WanGP's "pDMD 4 Steps" profile when the image model is H3-Image
+  and fast images are on, as the reference images do.
+
+The clip then starts on it: `image_prompt_type` `S` and `image_start` naming the frame. Ref2VA shows
+a start image before the general references, so the frame is `<Picture 1>` of the video prompt and
+`<Subject N>` is bound to `<Picture N+1>`; a clip carries at most eight references beside its frame.
+`pause_after` lists `frames` by default, so the frames can be checked, set aside for regeneration or
+replaced in the runner before the video stage.
 
 ## Video prompts
 

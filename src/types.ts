@@ -139,6 +139,15 @@ export interface StoryboardSettings {
   includeLocations: boolean;
   /** Ask the runner to stop after the reference images, so they can be checked before the video stage. */
   pauseAfterReferences: boolean;
+  /**
+   * Draw a first frame for each clip from its reference images, and start the clip on it: the still fixes the
+   * layout of the shot (where the steering wheel is) before the video model moves anything.
+   */
+  firstFrames: boolean;
+  /** Ask the runner to stop after the first frames, so they can be checked or remade before the video stage. */
+  pauseAfterFrames: boolean;
+  /** Draw H3-Image pictures in 4 steps with its pDMD accelerator LoRA instead of the default 6. */
+  fastImages: boolean;
   /** Put the Export tab's LoRAs (and their trigger words) on the video stage too. */
   applyLoras: boolean;
   /**

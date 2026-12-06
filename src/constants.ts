@@ -352,6 +352,18 @@ export const REFERENCE_IMAGE_MODEL_SUGGESTIONS = [
 /** Ref2VA accepts at most 9 reference images per generation (WanGP's Ref2VA notes). */
 export const REF2VA_MAX_IMAGES = 9;
 
+/** WanGP image presets of H3-Image (full and pruned), which take the pDMD accelerator. */
+export const H3_IMAGE_MODEL_PATTERN = /^minimax_h3_image/;
+
+/** WanGP's "pDMD 4 Steps" profile for H3-Image: crisper than 2 steps, faster than the default 6. */
+export const H3_IMAGE_PDMD_4_STEPS = {
+  activated_loras: ['https://huggingface.co/DeepBeepMeep/MiniMax-H3/resolve/main/loras/minimax_h3_pdmd_2nfe_bf16.safetensors'],
+  loras_multipliers: '1.0',
+  num_inference_steps: 4,
+  guidance_phases: 1,
+  guidance_scale: 1,
+} as const;
+
 export const DEFAULT_STORYBOARD_SETTINGS: StoryboardSettings = {
   // FastH3 Omni: 8 steps, faster than Ref2VA PDD at the same VRAM, distilled with reference images.
   videoModelType: 'minimax_h3_fasth3_omni',
@@ -360,6 +372,9 @@ export const DEFAULT_STORYBOARD_SETTINGS: StoryboardSettings = {
   locationResolution: '1536x1024',
   includeLocations: true,
   pauseAfterReferences: false,
+  firstFrames: true,
+  pauseAfterFrames: true,
+  fastImages: true,
   applyLoras: false,
   writeForReferences: false,
 };

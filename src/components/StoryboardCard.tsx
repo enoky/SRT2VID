@@ -104,12 +104,14 @@ export function StoryboardCard({
           </h2>
           <p className="text-sm text-[#6B655E] dark:text-[#A69F93] mt-0.5">
             One bundle for a chained queue runner: it draws a reference image of each character the clips show
-            and each location, then makes every clip with MiniMax H3 Ref2VA, given the images of who and where is in it.
+            and each location{settings.firstFrames ? ', then the first frame of every clip from those images' : ''}, then
+            makes every clip with MiniMax H3 Ref2VA, given the images of who and where is in it
+            {settings.firstFrames ? ' and starting on its frame' : ''}.
           </p>
         </div>
         <HelpPopover
           title="Storyboard export"
-          text="The storyboard uses the resolution and first queue id above, and the run's frame grid, which must be MiniMax H3. A character counts as being in a clip when the clip's prompt names them by tag. The bundle format is described in docs/storyboard-format.md."
+          text="The storyboard uses the resolution and first queue id above, and the run's frame grid, which must be MiniMax H3. A character counts as being in a clip when the clip's prompt names them by tag. A first frame is drawn at the video resolution from the opening of the clip's prompt, before its first camera move, with the same pictures the clip gets; the clip then starts on it, so the still fixes where everything is. The runner pauses after the frames by default so you can set aside or replace bad ones in its gallery. The bundle format is described in docs/storyboard-format.md."
         />
       </div>
 
@@ -136,7 +138,7 @@ export function StoryboardCard({
 
         <div className="sm:col-span-2">
           <label htmlFor="storyboard-reference-model" className={labelClass}>
-            Reference image model type
+            Image model type (reference images{settings.firstFrames ? ' and first frames' : ''})
           </label>
           <input
             id="storyboard-reference-model"
@@ -183,6 +185,11 @@ export function StoryboardCard({
         <div className="sm:col-span-2 space-y-2.5">
           {(
             [
+              ['firstFrames', 'Draw a first frame for each clip from its reference images, and start the clip on it'],
+              ...(settings.firstFrames
+                ? ([['pauseAfterFrames', 'Pause after the first frames, so I can check, remake or replace them before the video']] as const)
+                : []),
+              ['fastImages', 'Draw H3-Image pictures in 4 steps (pDMD accelerator) instead of 6'],
               ['includeLocations', 'Also give each clip an image of its location'],
               ['pauseAfterReferences', 'Pause after the reference images, so I can check or replace them first'],
               ['applyLoras', "Use the LoRAs above on the clips too (they were trained for other models, so test first)"],
@@ -220,7 +227,9 @@ export function StoryboardCard({
             <Users className="h-5 w-5 shrink-0 mt-0.5" aria-hidden="true" />
             <span>
               {summary.characterReferences} character and {summary.locationReferences} location reference
-              image{summary.characterReferences + summary.locationReferences === 1 ? '' : 's'}, then {clips.length} clip
+              image{summary.characterReferences + summary.locationReferences === 1 ? '' : 's'},{' '}
+              {summary.firstFrames > 0 ? `${summary.firstFrames} first frame${summary.firstFrames === 1 ? '' : 's'}, ` : ''}
+              then {clips.length} clip
               {clips.length === 1 ? '' : 's'}: {summary.clipsWithReferences} with references,{' '}
               {summary.clipsWithoutReferences} from the prompt alone.
             </span>

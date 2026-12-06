@@ -185,7 +185,7 @@ export function StoryboardCard({
         <div className="sm:col-span-2 space-y-2.5">
           {(
             [
-              ['firstFrames', 'Draw a first frame for each clip from its reference images, and start the clip on it'],
+              ['firstFrames', 'Draw a first frame for each clip from its reference images, and start the clip on it (prompts written from now on get a still frame and a motion from it)'],
               ...(settings.firstFrames
                 ? ([['pauseAfterFrames', 'Pause after the first frames, so I can check, remake or replace them before the video']] as const)
                 : []),

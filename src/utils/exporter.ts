@@ -152,7 +152,7 @@ export function buildQueueJson(
     : 1;
 
   return clips.map((clip, i) => {
-    const finalPrompt = assembleFinalPrompt(clip.prompt, style, loras);
+    const finalPrompt = assembleFinalPrompt(shotPrompt(clip), style, loras);
     const params: WanGPQueueEntry['params'] = {
       model_type: exportSettings.modelType.trim() || 'ltx2_22B_distilled_1_1',
       settings_version: Number(exportSettings.settingsVersion) || 2.83,
@@ -201,9 +201,20 @@ export interface ManifestClipRow {
   drift_after_frames: number;
   flags: string;
   prompt: string;
+  /** The first frame's still description, when the clip was written as a first frame and a motion from it. */
+  frame_prompt: string;
   narration: string;
   /** "yes" when the AI wrote the prompt for reference pictures, "no" when not, "" when not recorded. */
   for_references: string;
+}
+
+/**
+ * The whole shot as one prompt, for a video model that does not start on a first frame: a clip written as a
+ * first frame and a motion from it gets its frame first, so the setting and layout are still described.
+ */
+export function shotPrompt(clip: Pick<ClipRecord, 'prompt' | 'framePrompt' | 'writtenForFirstFrame'>): string {
+  const frame = clip.writtenForFirstFrame ? (clip.framePrompt || '').trim() : '';
+  return frame ? `${frame} ${clip.prompt.trim()}` : clip.prompt;
 }
 
 export function buildManifestJson(
@@ -242,6 +253,7 @@ export function buildManifestJson(
     drift_after_frames: Math.round(clip.driftAfter * FPS),
     flags: formatFlagsSummary(clip.issues),
     prompt: assembleFinalPrompt(clip.prompt, style, loras),
+    frame_prompt: clip.framePrompt || '',
     narration: clip.narration,
     for_references: clip.writtenForReferences === undefined ? '' : clip.writtenForReferences ? 'yes' : 'no',
   }));
@@ -306,6 +318,7 @@ export function buildManifestCsv(rows: ManifestClipRow[]): string {
     'drift_after_frames',
     'flags',
     'prompt',
+    'frame_prompt',
     'narration',
   ];
 

@@ -559,6 +559,10 @@ Rules:
 - Never write exact counts above three in an idea ("ten rays", "twelve thorns").
 - Use the given IDs for location and characters. Plain JSON only.`;
 
+const SHOTS_ANSWER = `Answer with one JSON object and nothing else:
+{"shots": [{"clip": 12, "prompt": "..."}]}
+with exactly one entry per clip listed, in the order listed.`;
+
 export const SYSTEM_SHOTS = `You write prompts for LTX 2.5, a cinematographic text-to-video model: one prompt per B-roll clip of a narrated YouTube video essay. Voiceover plays over the finished video.
 
 Write LTX 2.5 cinematographic prose:
@@ -606,9 +610,26 @@ Style, motion, and silence hygiene:
 - Vary shot sizes, angles, and opening phrases from clip to clip, and avoid repeating overused spiritual clichés (candles, lanterns, dust motes, window-staring) when fresher visuals serve the narration.
 - Each clip renders independently: never refer to other clips ("the same room", "again", "another angle") or meta-structure ("two beats", "continuous take").
 
+${SHOTS_ANSWER}`;
+
+/**
+ * What the shot writer is told when each clip starts on a first frame: a still picture an image model draws from
+ * the reference pictures, which the video model then animates. The frame carries the layout; the prompt, motion.
+ */
+export const SHOTS_FIRST_FRAME_RULES = `FIRST FRAMES: every clip starts on a still picture that an image model draws first, from the reference pictures of its cast and its place, and the video model animates from that picture. So write two texts for each clip:
+- "frame": the clip's opening moment as one still picture, in one present-tense paragraph of about 80 words. Give the shot size and camera angle, and where the camera stands; who is where in the frame, their pose caught mid-action and which way they face; the setting's fixed things placed in the frame relative to the people and to the camera (the steering wheel directly in front of her, the door at her left, the windshield ahead of her with the mirror above it), so the layout is exactly what a real place of that kind has; what is in the foreground, midground and background; the one directional light and the time of day. A still has no motion: no camera move, no "then", nothing that begins or happens after this instant, no sound. Things that keep moving (rain on the glass, a swinging charm) are described as they look in that instant.
+- "prompt": what happens from that frame, for the video model that starts on it: the clip's actions in order within its action budget, the one camera move or a locked-off frame, and how the light or the things in the frame change. Name the cast by their tag the first time, as always. Do not describe the setting again or place its things anew: the frame already holds them, and the prompt says only what moves. Nothing in the frame changes place (the steering wheel stays where the frame put it), and the camera keeps the frame's angle apart from its one move. Never point at the frame ("from this frame", "in the opening image"): begin with the subject or its action.
+- The shot structure above is split between the two: the framing and light go in the frame; the motion, its progression and the camera move go in the prompt.
+- Both texts follow every other rule (the cast, the story facts, no location names, no style or look words, no quality buzzwords, no exact counts above three, no absent people named). The word target given for each clip is the prompt's; the frame has its own. With SOUND: ON, the "Audio:" sentence ends the prompt, never the frame.
+
 Answer with one JSON object and nothing else:
-{"shots": [{"clip": 12, "prompt": "..."}]}
+{"shots": [{"clip": 12, "frame": "...", "prompt": "..."}]}
 with exactly one entry per clip listed, in the order listed.`;
+
+/** The shot writer's instructions: with first frames, the answer carries a frame and a motion prompt per clip. */
+export function shotsSystemPrompt(firstFrames = false): string {
+  return firstFrames ? `${SYSTEM_SHOTS.slice(0, -SHOTS_ANSWER.length)}${SHOTS_FIRST_FRAME_RULES}` : SYSTEM_SHOTS;
+}
 
 export const SAMPLE_SRT_20 = `1
 00:00:00,000 --> 00:00:02,400

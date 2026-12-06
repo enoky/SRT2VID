@@ -1717,6 +1717,9 @@ function isDrawnOrAnimeStyle(styleFixed: string): boolean {
   );
 }
 
+/** About how long a first frame's still description runs: enough to place every person and fixed thing. */
+export const FRAME_WORDS = 80;
+
 export function buildSceneUserMessage(params: {
   treatment: Treatment;
   scene: TreatmentScene;
@@ -1733,6 +1736,8 @@ export function buildSceneUserMessage(params: {
   appearanceFromReferences?: boolean;
   /** How the last prompts written before this scene begin, so these begin differently. */
   recentOpenings?: string[];
+  /** Each clip starts on a first frame: the writer gives a still frame and a motion from it. */
+  firstFrames?: boolean;
 }): string {
   const {
     treatment,
@@ -1747,6 +1752,7 @@ export function buildSceneUserMessage(params: {
     alreadyShown,
     appearanceFromReferences,
     recentOpenings,
+    firstFrames,
   } = params;
   const sections: string[] = [];
 
@@ -1998,7 +2004,7 @@ export function buildSceneUserMessage(params: {
         : 'narration';
 
     clipLines.push(
-      `clip ${clip.index} | ${clip.actualSeconds.toFixed(1)} s | about ${words} words${actionsField}${hookTag}${settingField}${factsField}${castField} | ${showDirective} | suggested framing: ${suggested}${partSuffix} | ${narrationLabel}: ${clip.narration}`
+      `clip ${clip.index} | ${clip.actualSeconds.toFixed(1)} s | ${firstFrames ? `frame: about ${FRAME_WORDS} words | prompt: about ${words} words of motion` : `about ${words} words`}${actionsField}${hookTag}${settingField}${factsField}${castField} | ${showDirective} | suggested framing: ${suggested}${partSuffix} | ${narrationLabel}: ${clip.narration}`
     );
   });
   sections.push(clipLines.join('\n'));

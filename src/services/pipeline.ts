@@ -1,4 +1,4 @@
-import { SYSTEM_IMAGES, SYSTEM_LOOK, SYSTEM_PLACE_KINDS, SYSTEM_SCENES, SYSTEM_SHOTS } from '../constants';
+import { SYSTEM_IMAGES, SYSTEM_LOOK, SYSTEM_PLACE_KINDS, SYSTEM_SCENES, shotsSystemPrompt } from '../constants';
 import type {
   AskJsonFn,
   ClipRecord,
@@ -116,7 +116,31 @@ interface ScenesResponse {
 }
 
 interface ShotsResponse {
-  shots?: Array<{ clip?: number | string; prompt?: string }>;
+  shots?: Array<{ clip?: number | string; prompt?: string; frame?: string }>;
+}
+
+interface WrittenShot {
+  prompt: string;
+  /** The first frame's still description; '' when first frames are off or the model left it out. */
+  frame: string;
+}
+
+/** The shots of a response for the clips asked, by clip number, with whitespace tidied. */
+function readShots(res: ShotsResponse, wanted: (clip: number) => boolean): Map<number, WrittenShot> {
+  const tidy = (text?: string) => (text || '').replace(/\s+/g, ' ').trim();
+  const shots = new Map<number, WrittenShot>();
+  for (const item of res.shots || []) {
+    const num = typeof item.clip === 'number' ? Math.trunc(item.clip) : parseInt(String(item.clip), 10);
+    if (wanted(num)) shots.set(num, { prompt: tidy(item.prompt), frame: tidy(item.frame) });
+  }
+  return shots;
+}
+
+/** Marks how a clip was written: for reference pictures, and as a first frame plus a motion from it. */
+function markWritten(clip: ClipRecord, shot: WrittenShot, appearanceFromReferences?: boolean, firstFrames?: boolean): void {
+  clip.writtenForReferences = Boolean(appearanceFromReferences);
+  clip.writtenForFirstFrame = Boolean(firstFrames);
+  clip.framePrompt = firstFrames ? shot.frame : undefined;
 }
 
 export interface WriteTreatmentResult {
@@ -597,8 +621,11 @@ export async function runWritePrompts(params: {
   signal?: AbortSignal;
   /** Clips are rendered from reference pictures of the cast (the Ref2VA storyboard). */
   appearanceFromReferences?: boolean;
+  /** Each clip starts on a first frame: write a still frame and a motion from it. */
+  firstFrames?: boolean;
 }): Promise<{ clips: ClipRecord[]; stoppedByCap: boolean; aborted: boolean }> {
-  const { modelSettings, askJson, onSceneComplete, onLog, signal, appearanceFromReferences } = params;
+  const { modelSettings, askJson, onSceneComplete, onLog, signal, appearanceFromReferences, firstFrames } = params;
+  const systemShots = shotsSystemPrompt(firstFrames);
   const treatment = withIntroductions(params.treatment, params.clips);
   const workingClips = assignSceneNumbers(
     params.clips.map((c) => ({ ...c })),
@@ -676,6 +703,7 @@ export async function runWritePrompts(params: {
 
       const userMessage = buildSceneUserMessage({
         appearanceFromReferences,
+        firstFrames,
         treatment,
         scene,
         prevScene,
@@ -688,7 +716,7 @@ export async function runWritePrompts(params: {
       });
 
       try {
-        const shotsRes = await askJson<ShotsResponse>(SYSTEM_SHOTS, userMessage, 'shots', {
+        const shotsRes = await askJson<ShotsResponse>(systemShots, userMessage, 'shots', {
           maxOutputTokens,
           temperature: 0.7,
           thinking: modelSettings.shotsThinking,
@@ -696,26 +724,18 @@ export async function runWritePrompts(params: {
           signal,
         });
 
-        const returnedMap = new Map<number, string>();
-        for (const item of shotsRes.shots || []) {
-          const num =
-            typeof item.clip === 'number'
-              ? Math.trunc(item.clip)
-              : parseInt(String(item.clip), 10);
-          if (askedSet.has(num)) {
-            returnedMap.set(num, (item.prompt || '').replace(/\s+/g, ' ').trim());
-          }
-        }
+        const returnedMap = readShots(shotsRes, (num) => askedSet.has(num));
 
         for (const clip of currentSceneClips) {
           if (!askedSet.has(clip.index)) continue;
-          const text = returnedMap.get(clip.index) ?? '';
+          const shot = returnedMap.get(clip.index) ?? { prompt: '', frame: '' };
+          const text = shot.prompt;
           clip.prompt = text;
           clip.source = text ? 'ai' : 'pending';
           clip.status = text ? 'ready' : 'failed';
           clip.error = text ? undefined : 'Model omitted this clip from its response.';
           clip.rewritten = false;
-          clip.writtenForReferences = Boolean(appearanceFromReferences);
+          markWritten(clip, shot, appearanceFromReferences, firstFrames);
         }
 
         // First check
@@ -749,6 +769,7 @@ export async function runWritePrompts(params: {
 
           const rewriteMsg = buildSceneUserMessage({
             appearanceFromReferences,
+            firstFrames,
             treatment,
             scene,
             prevScene,
@@ -762,7 +783,7 @@ export async function runWritePrompts(params: {
           });
 
           try {
-            const rewriteRes = await askJson<ShotsResponse>(SYSTEM_SHOTS, rewriteMsg, 'shots', {
+            const rewriteRes = await askJson<ShotsResponse>(systemShots, rewriteMsg, 'shots', {
               maxOutputTokens: rewriteMaxTokens,
               temperature: 0.7,
               thinking: modelSettings.shotsThinking,
@@ -770,26 +791,17 @@ export async function runWritePrompts(params: {
               signal,
             });
 
-            const rewriteMap = new Map<number, string>();
-            for (const item of rewriteRes.shots || []) {
-              const num =
-                typeof item.clip === 'number'
-                  ? Math.trunc(item.clip)
-                  : parseInt(String(item.clip), 10);
-              if (rewriteProblems.has(num)) {
-                rewriteMap.set(num, (item.prompt || '').replace(/\s+/g, ' ').trim());
-              }
-            }
+            const rewriteMap = readShots(rewriteRes, (num) => rewriteProblems.has(num));
 
             for (const clip of currentSceneClips) {
               if (!rewriteProblems.has(clip.index)) continue;
-              const newPrompt = rewriteMap.get(clip.index);
-              if (newPrompt) {
-                clip.prompt = newPrompt;
+              const shot = rewriteMap.get(clip.index);
+              if (shot?.prompt) {
+                clip.prompt = shot.prompt;
                 clip.source = 'ai';
                 clip.status = 'ready';
                 clip.error = undefined;
-                clip.writtenForReferences = Boolean(appearanceFromReferences);
+                markWritten(clip, shot, appearanceFromReferences, firstFrames);
               }
               clip.rewritten = true;
             }
@@ -868,8 +880,10 @@ export async function runRegenerateSingleClip(params: {
   signal?: AbortSignal;
   /** Clips are rendered from reference pictures of the cast (the Ref2VA storyboard). */
   appearanceFromReferences?: boolean;
+  /** Each clip starts on a first frame: write a still frame and a motion from it. */
+  firstFrames?: boolean;
 }): Promise<ClipRecord[]> {
-  const { allClips, targetClipIndex, modelSettings, askJson, onLog, signal, appearanceFromReferences } = params;
+  const { allClips, targetClipIndex, modelSettings, askJson, onLog, signal, appearanceFromReferences, firstFrames } = params;
   const treatment = withIntroductions(params.treatment, allClips);
   const target = allClips.find((c) => c.index === targetClipIndex);
   if (!target) {
@@ -930,6 +944,7 @@ export async function runRegenerateSingleClip(params: {
 
   const userMsg = buildSceneUserMessage({
     appearanceFromReferences,
+    firstFrames,
     treatment,
     scene,
     prevScene,
@@ -943,7 +958,7 @@ export async function runRegenerateSingleClip(params: {
   });
 
   const maxOutputTokens = 8000 + 4 * targetWords(target.actualSeconds);
-  const res = await askJson<ShotsResponse>(SYSTEM_SHOTS, userMsg, 'shots', {
+  const res = await askJson<ShotsResponse>(shotsSystemPrompt(firstFrames), userMsg, 'shots', {
     maxOutputTokens,
     temperature: 0.75,
     thinking: modelSettings.shotsThinking,
@@ -951,8 +966,8 @@ export async function runRegenerateSingleClip(params: {
     signal,
   });
 
-  const match = (res.shots || []).find((s) => Number(s.clip) === target.index);
-  const newPrompt = (match?.prompt || '').replace(/\s+/g, ' ').trim();
+  const shot = readShots(res, (num) => num === target.index).get(target.index) ?? { prompt: '', frame: '' };
+  const newPrompt = shot.prompt;
   if (!newPrompt) {
     throw new Error(`Gemini did not return a prompt for clip ${target.index}.`);
   }
@@ -967,6 +982,8 @@ export async function runRegenerateSingleClip(params: {
           error: undefined,
           rewritten: true,
           writtenForReferences: Boolean(appearanceFromReferences),
+          writtenForFirstFrame: Boolean(firstFrames),
+          framePrompt: firstFrames ? shot.frame : undefined,
         }
       : c
   );

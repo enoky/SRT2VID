@@ -11,6 +11,7 @@ import {
 import type { ClipRecord, RunRecord } from '../types';
 import { analyzeVisualVariety, countWords, targetWords } from '../utils/checker';
 import { HelpPopover } from './HelpPopover';
+import { FRAME_WORDS } from '../utils/treatment';
 
 type ClipFilter = 'all' | 'errors' | 'flagged' | 'unwritten' | 'failed' | 'manual';
 
@@ -22,7 +23,8 @@ interface ClipsTabProps {
   regeneratingClipIndex: number | null;
   isBusy: boolean;
   onGoToSetup: () => void;
-  onSaveClipEdit: (clipIndex: number, newPrompt: string) => void;
+  /** newFrame is the first frame's still description, given only for a clip written with one. */
+  onSaveClipEdit: (clipIndex: number, newPrompt: string, newFrame?: string) => void;
   onRegenerateClip: (clipIndex: number) => void;
 }
 
@@ -39,11 +41,13 @@ export function ClipsTab({
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [drafts, setDrafts] = useState<Record<number, string>>({});
+  const [frameDrafts, setFrameDrafts] = useState<Record<number, string>>({});
   const [savedClipId, setSavedClipId] = useState<number | null>(null);
 
   // Reset drafts when run changes
   useEffect(() => {
     setDrafts({});
+    setFrameDrafts({});
     setPage(1);
   }, [run?.id]);
 
@@ -264,7 +268,13 @@ export function ClipsTab({
           {pageClips.map((clip) => {
             const currentPrompt =
               drafts[clip.index] !== undefined ? drafts[clip.index] : clip.prompt;
-            const isDirty = drafts[clip.index] !== undefined && drafts[clip.index] !== clip.prompt;
+            // A clip written as a first frame and a motion from it shows both, each editable.
+            const hasFrame = Boolean(clip.writtenForFirstFrame);
+            const currentFrame =
+              frameDrafts[clip.index] !== undefined ? frameDrafts[clip.index] : clip.framePrompt || '';
+            const isDirty =
+              (drafts[clip.index] !== undefined && drafts[clip.index] !== clip.prompt) ||
+              (frameDrafts[clip.index] !== undefined && frameDrafts[clip.index] !== (clip.framePrompt || ''));
             const words = countWords(currentPrompt);
             const target = targetWords(clip.actualSeconds);
             const isRegenerating = regeneratingClipIndex === clip.index;
@@ -368,11 +378,33 @@ export function ClipsTab({
                   </div>
                 )}
 
+                {/* The first frame: the still the clip opens on */}
+                {hasFrame && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-xs text-[#78716C] dark:text-[#A69F93]">
+                      <label htmlFor={`clip-frame-${clip.index}`} className="font-medium">
+                        First frame (still)
+                      </label>
+                      <span className="font-mono-tabular">
+                        {countWords(currentFrame)} words / ~{FRAME_WORDS} target
+                      </span>
+                    </div>
+                    <textarea
+                      id={`clip-frame-${clip.index}`}
+                      rows={3}
+                      value={currentFrame}
+                      onChange={(e) => setFrameDrafts((prev) => ({ ...prev, [clip.index]: e.target.value }))}
+                      placeholder="The still picture this clip opens on: who and what is where, the camera angle and light, no motion…"
+                      className="w-full rounded-lg border border-[#D4CEC2] dark:border-[#34303B] bg-[#FAF8F4] dark:bg-[#121116] px-3.5 py-2.5 text-sm leading-relaxed text-[#1C1917] dark:text-[#EDE8DF] focus:outline-none focus:border-[#9A742B] dark:focus:border-[#C5A059]"
+                    />
+                  </div>
+                )}
+
                 {/* Editable prompt textarea */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2 text-xs text-[#78716C] dark:text-[#A69F93]">
                     <label htmlFor={`clip-prompt-${clip.index}`} className="font-medium">
-                      Video prompt
+                      {hasFrame ? 'Motion from the frame' : 'Video prompt'}
                     </label>
                     <span className="font-mono-tabular">
                       {words} words / ~{target} target
@@ -427,8 +459,13 @@ export function ClipsTab({
                     <button
                       type="button"
                       onClick={() => {
-                        onSaveClipEdit(clip.index, currentPrompt);
+                        onSaveClipEdit(clip.index, currentPrompt, hasFrame ? currentFrame : undefined);
                         setDrafts((prev) => {
+                          const next = { ...prev };
+                          delete next[clip.index];
+                          return next;
+                        });
+                        setFrameDrafts((prev) => {
                           const next = { ...prev };
                           delete next[clip.index];
                           return next;

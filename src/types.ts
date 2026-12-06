@@ -241,6 +241,14 @@ export interface ClipRecord extends CutClipPlan {
    * picture) or with their full appearance. Missing on prompts written before this was recorded.
    */
   writtenForReferences?: boolean;
+  /**
+   * The clip's first frame as a still picture, for the image model that draws it: who and what is where, the
+   * camera angle and light, no motion. Written with the prompt when first frames are on; the prompt then says
+   * only what happens from that frame.
+   */
+  framePrompt?: string;
+  /** Whether the AI wrote this clip as a first frame and a motion from it. Missing on older prompts. */
+  writtenForFirstFrame?: boolean;
 }
 
 export interface TreatmentLook {

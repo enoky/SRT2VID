@@ -730,6 +730,45 @@ export function absentFigureIssues(prompt: string): ClipIssue[] {
   ];
 }
 
+// A first frame is one instant: a camera move, a "then" or a sound belongs to the motion prompt.
+const RE_FRAME_MOTION =
+  /\b(?:push(?:es|ing)? in|pull(?:s|ing)? back|zoom(?:s|ing)?|dolly|dollies|cranes? up|camera (?:moves|glides|drifts|pushes|pulls|pans|tilts|tracks|holds|follows|rises|sweeps)|(?:slowly|gradually) (?:pans|tilts|tracks)|then|begins? to|starts? to|gradually|audio:)/i;
+const FRAME_SKIP = new Set(['missing', 'static', 'too_thin', 'too_long', 'long', 'camera_moves']);
+
+/**
+ * Problems of a clip's first frame, a still picture: the prompt's rules that suit a still (no location names,
+ * counts, quality words or absent people), plus no motion and a length that places everyone.
+ */
+export function frameIssues(frame: string, seconds: number, opts: { fixedStyle?: boolean; locations?: TreatmentLocation[]; look?: TreatmentLook; forReferences?: boolean; facts?: string } = {}): ClipIssue[] {
+  const text = (frame || '').trim();
+  if (!text) {
+    return [{ rule: 'frame_missing', severity: 'error', message: 'first frame: missing; write the still picture the clip opens on.' }];
+  }
+  const found: ClipIssue[] = [
+    ...issues(text, seconds).filter((i) => !FRAME_SKIP.has(i.rule)),
+    ...locationNameIssues(text, opts.locations || []),
+    ...absentFigureIssues(text),
+    ...lightAndViewIssues(text),
+    ...(opts.forReferences ? lookWordIssues(text, opts.look) : []),
+    ...(opts.facts ? storyFactIssues(text, opts.facts) : []),
+  ];
+  if (opts.fixedStyle) {
+    const styleMatch = text.match(RE_STYLE_WORDS);
+    if (styleMatch) found.push({ rule: 'style_words', severity: 'error', message: `Style is fixed; do not name style words ("${styleMatch[0]}").` });
+  }
+  const motion = text.match(RE_FRAME_MOTION);
+  if (motion) {
+    found.push({ rule: 'motion', severity: 'error', message: `is one still instant, but says "${motion[0]}"; move that to the motion prompt.` });
+  }
+  const words = extractWords(text).length;
+  if (words < 40 || words > 140) {
+    found.push({ rule: 'length', severity: 'warning', message: `${words} words; about 80 places every person and fixed thing.` });
+  }
+  return found.map((i) =>
+    i.rule.startsWith('frame_') ? i : { ...i, rule: `frame_${i.rule}`, message: `first frame: ${i.message}` }
+  );
+}
+
 /** What the checker knows of a clip beyond its prompt: its setting and what its own lines say. */
 export interface ClipCheckContext {
   /** The clip's setting, or undefined for an open backdrop or no treatment. */
@@ -779,6 +818,17 @@ export function checkSceneClips(
       clipIssues.push(...absentFigureIssues(trimmed));
       if (clip.writtenForReferences) clipIssues.push(...lookWordIssues(trimmed, context.look));
       const ctx = context.clipContext?.(clip);
+      if (clip.writtenForFirstFrame) {
+        clipIssues.push(
+          ...frameIssues(clip.framePrompt || '', clip.actualSeconds, {
+            fixedStyle: hasFixedStyle,
+            locations,
+            look: context.look,
+            forReferences: clip.writtenForReferences,
+            facts: ctx ? [ctx.story, ...ctx.facts].join('. ') : undefined,
+          })
+        );
+      }
       if (ctx) {
         if (ctx.setting?.kind === 'symbolic') {
           clipIssues.push(...foreignElementIssues(trimmed, ctx.setting?.description ?? '', ctx.story));

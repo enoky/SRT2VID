@@ -30,7 +30,7 @@ import {
   runWriteTreatment,
 } from './services/pipeline';
 import { buildClipRecordsFromCut, planCut, syncBrandingOnExistingClips } from './utils/cut';
-import { resolveStoryboardSettings } from './utils/storyboard';
+import { resolveStoryboardSettings, writesFirstFrames } from './utils/storyboard';
 import { getStoryCues, parseTreatmentText, resolveCreativeDirection } from './utils/treatment';
 import { SetupTab } from './components/SetupTab';
 import { CutTab } from './components/CutTab';
@@ -398,6 +398,7 @@ export default function App() {
     try {
       const result = await runWritePrompts({
         appearanceFromReferences: resolveStoryboardSettings(curRun.exportSettings ?? settings.export).writeForReferences,
+        firstFrames: writesFirstFrames(curRun, settings.export),
         clips: curClips,
         treatment: curRun.treatment,
         modelSettings: settings.model,
@@ -466,6 +467,8 @@ export default function App() {
         issues: [],
         rewritten: false,
         writtenForReferences: undefined,
+        framePrompt: undefined,
+        writtenForFirstFrame: undefined,
       };
     });
     await persistRunState(curRun, nextClips);
@@ -542,7 +545,7 @@ export default function App() {
     appendLog('info', 'Treatment cleared.');
   };
 
-  const handleSaveClipEdit = (clipIndex: number, newPrompt: string) => {
+  const handleSaveClipEdit = (clipIndex: number, newPrompt: string, newFrame?: string) => {
     const curRun = activeRunRef.current;
     if (!curRun) return;
     const trimmed = newPrompt.replace(/\s+/g, ' ').trim();
@@ -552,6 +555,7 @@ export default function App() {
         ? {
             ...c,
             prompt: trimmed,
+            ...(newFrame !== undefined ? { framePrompt: newFrame.replace(/\s+/g, ' ').trim() } : {}),
             source: 'manual' as const,
             status: trimmed ? ('ready' as const) : ('pending' as const),
             error: undefined,
@@ -588,6 +592,7 @@ export default function App() {
     try {
       const updatedClips = await runRegenerateSingleClip({
         appearanceFromReferences: resolveStoryboardSettings(curRun.exportSettings ?? settings.export).writeForReferences,
+        firstFrames: writesFirstFrames(curRun, settings.export),
         allClips: activeClipsRef.current,
         targetClipIndex: clipIndex,
         treatment: curRun.treatment,

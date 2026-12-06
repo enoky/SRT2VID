@@ -130,12 +130,17 @@ stage that draws its opening still with the image model (H3-Image Pruned by defa
 
 - is drawn at the video's own `resolution`, editing with the same pictures the clip gets
   (`video_prompt_type` `I`: the exact output size), or from text alone when the clip has none;
-- is described by the opening of the clip's prompt: its sentences before the first camera move, each
-  cut before a later change (", then ..."), with a line naming what each picture is and what to keep;
+- is described by the clip's written first frame (prompts written with first frames on give a still
+  frame and a motion from it), or else by the opening of the clip's prompt: its sentences before the
+  first camera move, each cut before a later change (", then ..."); either way with a line naming
+  what each picture is and what to keep;
 - uses the pDMD 4-step settings of WanGP's "pDMD 4 Steps" profile when the image model is H3-Image
   and fast images are on, as the reference images do.
 
-The clip then starts on it: `image_prompt_type` `S` and `image_start` naming the frame. Ref2VA shows
+The clip then starts on it: `image_prompt_type` `S` and `image_start` naming the frame. Its
+`detailed_description` is the motion alone when the clip was written with a frame, since the frame
+already holds the setting; a clip that does not start on a frame gets the frame and the motion
+together. Ref2VA shows
 a start image before the general references, so the frame is `<Picture 1>` of the video prompt and
 `<Subject N>` is bound to `<Picture N+1>`; a clip carries at most eight references beside its frame.
 `pause_after` lists `frames` by default, so the frames can be checked, set aside for regeneration or

@@ -11,6 +11,7 @@ import {
   FRAME_GRIDS,
   MODEL_CATALOG,
   SAMPLE_SRT_20,
+  shotsSystemPrompt,
 } from '../constants';
 import type { AskJsonFn, ClipRecord, RunRecord, Treatment } from '../types';
 import {
@@ -29,6 +30,7 @@ import {
   sameCompositionIssues,
   storyFactIssues,
   absentFigureIssues,
+  frameIssues,
   stripBuzzwords,
   targetWords,
 } from './checker';
@@ -39,6 +41,7 @@ import {
   buildManifestJson,
   buildQueueJson,
   checkModelGridMismatch,
+  shotPrompt,
   validateForExport,
 } from './exporter';
 import {
@@ -58,6 +61,7 @@ import {
   isRef2vaModelType,
   locationSheetPrompt,
   openingStill,
+  writesFirstFrames,
   splitAudioSentence,
 } from './storyboard';
 import {
@@ -2327,4 +2331,84 @@ test('First frames: each story clip gets a still of its opening drawn from its p
   assert.deepEqual(imageAccelerator('flux2_klein_9b', DEFAULT_STORYBOARD_SETTINGS), {});
   assert.deepEqual(imageAccelerator('minimax_h3_image', { ...DEFAULT_STORYBOARD_SETTINGS, fastImages: false }), {});
   assert.equal(openingStill('A tight close-up of a brass charm. The glow lifts, then sinks. A slow pull back reveals the empty seat.'), 'A tight close-up of a brass charm. The glow lifts.');
+});
+
+test('First frames: the writer gives each clip a still frame and a motion, and a frame that moves is rewritten', async () => {
+  const parsed = parseSrt(SAMPLE_SRT_20);
+  const treatment: Treatment = {
+    title: 'Furnaces of Prague',
+    look: { style: DEFAULT_STYLE_SETTINGS.look, palette: 'Warm amber.', camera: 'Measured.', light: 'Candlelight.', texture: 'Soft grain.' },
+    characters: [],
+    locations: [{ id: 'L1', name: 'Cellar', description: 'Brick cellar.' }],
+    scenes: [{ number: 1, first_cue: 5, last_cue: 16, location: 'L1', characters: [], idea: 'Furnace work.' }],
+    images: {},
+    styleFixed: DEFAULT_STYLE_SETTINGS.look,
+    sound: false,
+  };
+  const clips = buildClipRecordsFromCut('run-frames', planCut(parsed.cues, DEFAULT_CUT_SETTINGS, DEFAULT_BRANDING, [5]));
+  const still = (n: number) =>
+    `A low side-on medium frame from the cellar floor looks across a brick oven ${['one', 'two', 'three', 'four', 'five', 'six'][n % 6]} at waist height, its iron door open on glowing coals in the midground, a stack of birch logs in the left foreground and a copper flask on the oak bench behind it, warm firelight from the oven mouth falling across the bricks while the vaulted ceiling above stays in deep shadow, with sparks caught as bright points in the air above the coals.`;
+  const motion = (n: number) =>
+    `Hands feed birch log ${['one', 'two', 'three', 'four', 'five', 'six'][n % 6]} into the glowing oven as sparks drift upward and the firelight swells across the bricks, while the camera holds in a locked-off frame and the copper flask trembles on the bench.`;
+  const systems: string[] = [];
+  const users: string[] = [];
+  const askJson: AskJsonFn = async <T,>(sys: string, user: string, _schema: string, opts: { label: string }) => {
+    systems.push(sys);
+    users.push(user);
+    const nums = Array.from(user.matchAll(/^clip (\d+) \|/gm)).map((m) => Number(m[1]));
+    const rewrite = opts.label.includes('rewrite');
+    return {
+      shots: nums
+        .filter((n) => !rewrite || user.includes(`clip ${n}: frame_motion`))
+        // The first clip's first frame moves on ("then"): a still cannot.
+        .map((n, i) => ({ clip: n, frame: !rewrite && i === 0 ? `${still(n)} Then the door swings shut.` : still(n), prompt: motion(n) })),
+    } as T;
+  };
+  const res = await runWritePrompts({
+    clips,
+    treatment,
+    modelSettings: { ...DEFAULT_MODEL_SETTINGS, concurrency: 1 },
+    askJson,
+    onSceneComplete: () => {},
+    onLog: () => {},
+    firstFrames: true,
+  });
+
+  assert.match(systems[0], /FIRST FRAMES: every clip starts on a still picture/);
+  assert.match(systems[0], /\{"clip": 12, "frame": "\.\.\.", "prompt": "\.\.\."\}/);
+  assert.doesNotMatch(shotsSystemPrompt(false), /FIRST FRAMES/);
+  assert.match(users[0], /^clip \d+ \| [\d.]+ s \| frame: about 80 words \| prompt: about \d+ words of motion \|/m);
+  assert.equal(users.length, 2, 'one rewrite for the moving frame');
+  const story = res.clips.filter((c) => c.source !== 'brand');
+  assert.ok(story.length > 0);
+  for (const clip of story) {
+    assert.equal(clip.writtenForFirstFrame, true);
+    assert.equal(clip.framePrompt, still(clip.index));
+    assert.equal(clip.issues.filter((i) => i.rule.startsWith('frame_')).length, 0, JSON.stringify(clip.issues));
+  }
+
+  // The frame checks: missing, moving, naming the place, and a clean still.
+  assert.equal(frameIssues('', 6)[0].rule, 'frame_missing');
+  assert.equal(frameIssues(`${still(1)} The camera pushes in.`, 6).find((i) => i.rule === 'frame_motion')?.severity, 'error');
+  const observatory = [{ id: 'L9', name: 'Starfield Observatory', description: 'Brass rings.' }];
+  assert.ok(frameIssues(`${still(1)} The Starfield Observatory glows beyond.`, 6, { locations: observatory }).some((i) => i.rule === 'frame_location_name'));
+  assert.deepEqual(frameIssues(still(1), 6), []);
+  // A recheck keeps checking the frame.
+  const rechecked = checkSceneClips([{ ...story[0], framePrompt: 'Short.' }], treatment.styleFixed);
+  assert.ok(rechecked.get(story[0].index)!.some((i) => i.rule === 'frame_length'));
+
+  // Exports: a first-frame bundle uses the written frame and only the motion; any other export the whole shot.
+  const run = {
+    id: 'r', name: 'frames', srtFileName: 's.srt', treatment,
+    cutSettings: { ...DEFAULT_CUT_SETTINGS, frameGrid: 'minimax_h3' as const },
+  } as unknown as RunRecord;
+  const one = [story[0]];
+  const bundle = buildStoryboard(run, one, DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS).storyboard;
+  assert.match(String(stageOf(bundle, 'frames').tasks[0].params.prompt), new RegExp(`opening moment of a film shot\\. ${still(story[0].index).slice(0, 40)}`));
+  const videoPrompt = String(stageOf(bundle, 'video').tasks[0].params.prompt);
+  assert.match(videoPrompt, /\[Shot 1\] Hands feed birch log/);
+  assert.doesNotMatch(videoPrompt, /stack of birch logs in the left foreground/);
+  assert.equal(shotPrompt(story[0]), `${still(story[0].index)} ${motion(story[0].index)}`);
+  assert.equal(writesFirstFrames(run, DEFAULT_EXPORT_SETTINGS), true);
+  assert.equal(writesFirstFrames({ ...run, cutSettings: DEFAULT_CUT_SETTINGS }, DEFAULT_EXPORT_SETTINGS), false, 'an LTX run keeps whole-shot prompts');
 });

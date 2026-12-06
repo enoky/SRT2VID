@@ -25,7 +25,7 @@ import type {
   TreatmentLocation,
   TreatmentScene,
 } from '../types';
-import { assembleFinalPrompt, checkModelGridMismatch, parseLoras } from './exporter';
+import { assembleFinalPrompt, checkModelGridMismatch, parseLoras, shotPrompt } from './exporter';
 import {
   clipBeats,
   clipCast,
@@ -88,6 +88,14 @@ export interface StoryboardResult {
 
 export function resolveStoryboardSettings(exportSettings: ExportSettings): StoryboardSettings {
   return { ...DEFAULT_STORYBOARD_SETTINGS, ...(exportSettings.storyboard || {}) };
+}
+
+/**
+ * Whether prompts for this run are written as a first frame and a motion from it: first frames are on and the
+ * run is on MiniMax H3, the only grid the storyboard renders. An LTX run keeps whole-shot prompts.
+ */
+export function writesFirstFrames(run: Pick<RunRecord, 'exportSettings' | 'cutSettings'>, fallback: ExportSettings): boolean {
+  return resolveStoryboardSettings(run.exportSettings ?? fallback).firstFrames && getFrameGrid(run.cutSettings?.frameGrid).id === 'minimax_h3';
 }
 
 export function characterKey(character: TreatmentCharacter): string {
@@ -415,6 +423,12 @@ export function openingStill(description: string): string {
   return kept.join(' ');
 }
 
+/** The still a clip's first frame shows: the frame the writer wrote, else the opening of the shot prompt. */
+export function frameStill(clip: Pick<ClipRecord, 'prompt' | 'framePrompt' | 'writtenForFirstFrame'>): string {
+  const written = clip.writtenForFirstFrame ? (clip.framePrompt || '').trim() : '';
+  return written || openingStill(splitAudioSentence(clip.prompt).description);
+}
+
 /**
  * The prompt of a clip's first frame for an image model that edits with references (H3-Image): which picture
  * is who and where, what stays of each, then the whole still described as it should look.
@@ -476,13 +490,15 @@ export function buildStoryboard(
     const setting = isBrand ? undefined : locationsById.get(clipSettingFor(clip, treatment, scene, beats) || '');
     // People whose lines are set in another place are not expected in this clip.
     const named = clipCast(beats, setting?.id).shown;
-    const characters = isBrand ? [] : charactersInClip(clip.prompt, scene, treatment.characters, named);
+    // A clip written as a first frame names its cast and place in the frame as much as in the motion.
+    const whole = shotPrompt(clip);
+    const characters = isBrand ? [] : charactersInClip(whole, scene, treatment.characters, named);
     // A clip whose images belong to no place is drawn on a plain backdrop: no location picture to pull it in.
     // Unless the prompt stages it in that place after all (glass vessels in the alchemy workshop): then the
     // picture keeps the place looking as it does in its other clips.
     const open = setting ? isOpenSetting(beats, setting) : false;
     const location =
-      setting && (!open || locationNamedIn(clip.prompt, treatment, 2) === setting.id) ? setting : undefined;
+      setting && (!open || locationNamedIn(whole, treatment, 2) === setting.id) ? setting : undefined;
     return { scene, beats, characters, location };
   });
 
@@ -508,11 +524,13 @@ export function buildStoryboard(
 
   const videoTasks: StoryboardTask[] = clips.map((clip, i) => {
     const queueId = startId + i;
-    const finalPrompt = assembleFinalPrompt(clip.prompt, style, loras);
     const { beats, characters, location } = plans[i];
     const isBrand = clip.brandSlot !== undefined || clip.source === 'brand';
     // An intro or outro clip keeps its own plain prompt; every story clip opens on a frame drawn for it.
     const startFrame = settings.firstFrames && !isBrand && Boolean(clip.prompt.trim());
+    // Starting on its frame, a clip written as frame + motion needs only the motion; otherwise the whole shot.
+    const videoText = startFrame ? clip.prompt : shotPrompt(clip);
+    const finalPrompt = assembleFinalPrompt(videoText, style, loras);
 
     // Every treatment character a clip shows gets a picture, a one-off example included: the picture is
     // what holds them to the look the treatment designed.
@@ -532,7 +550,7 @@ export function buildStoryboard(
     if (subjects.length > 0) {
       withRefs += 1;
       // Split the sound sentence off first: a style line added at the end must stay in the description.
-      const { description, audio } = splitAudioSentence(clip.prompt);
+      const { description, audio } = splitAudioSentence(videoText);
       const shot = assembleFinalPrompt(description, style, loras);
       const clipIdea = clipSummary(beats, treatment, location?.id);
       params.prompt = buildRef2vaPrompt(shot, subjects, clipIdea, audio || ambienceOf(location), startFrame);
@@ -542,7 +560,7 @@ export function buildStoryboard(
     if (startFrame) {
       const key = frameKey(queueId);
       const frameParams: Record<string, unknown> = {
-        ...imageParams(buildFramePrompt(openingStill(splitAudioSentence(clip.prompt).description), subjects, visualStyle), exportSettings.resolution),
+        ...imageParams(buildFramePrompt(frameStill(clip), subjects, visualStyle), exportSettings.resolution),
         // Edit on the exact output size: the frame must match the video it starts.
         video_prompt_type: subjects.length > 0 ? 'I' : '',
       };

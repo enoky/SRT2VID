@@ -407,6 +407,8 @@ export function buildClipRecordsFromCut(
         issues: prev.issues,
         rewritten: prev.rewritten,
         ...(prev.writtenForReferences !== undefined ? { writtenForReferences: prev.writtenForReferences } : {}),
+        ...(prev.writtenForFirstFrame !== undefined ? { writtenForFirstFrame: prev.writtenForFirstFrame } : {}),
+        ...(prev.framePrompt !== undefined ? { framePrompt: prev.framePrompt } : {}),
       };
     }
 

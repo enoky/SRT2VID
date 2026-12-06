@@ -1,4 +1,11 @@
-import type { ClipIssue, ClipRecord, MotifUsageStat, TreatmentCharacter, TreatmentLocation } from '../types';
+import type {
+  ClipIssue,
+  ClipRecord,
+  MotifUsageStat,
+  TreatmentCharacter,
+  TreatmentLocation,
+  TreatmentLook,
+} from '../types';
 
 export function targetWords(seconds: number): number {
   const raw = Math.round(10 + 8 * seconds);
@@ -553,11 +560,153 @@ export function locationNameIssues(prompt: string, locations: TreatmentLocation[
   return [];
 }
 
+/**
+ * The look's own wording for its light and texture ("rear-projected", "translucent screens", "paper grain") in a
+ * prompt written for reference pictures: the pictures carry the medium, and the same clause in every prompt
+ * makes the clips read alike. Hyphenated words of those lines, and pairs of their long words, count.
+ */
+const LOOK_COMMON = new Set(
+  'black white colour color colours colors through creates create sharp strong soft light lights shadow shadows silhouette silhouettes subtle crisp gentle bright'.split(' ')
+);
+
+export function lookPhrases(look: TreatmentLook | undefined): string[] {
+  if (!look) return [];
+  const phrases = new Set<string>();
+  for (const line of [look.light, look.texture]) {
+    const words = (line || '').toLowerCase().match(/[a-z]+(?:-[a-z]+)*/g) ?? [];
+    for (let i = 0; i < words.length; i++) {
+      const w = words[i];
+      if (w.includes('-') && w.length >= 8) phrases.add(w);
+      const next = words[i + 1];
+      if (!next) continue;
+      if (w.length >= 5 && next.length >= 5 && !LOOK_COMMON.has(w) && !LOOK_COMMON.has(next) && !COLOUR_WORDS.has(w) && !COLOUR_WORDS.has(next)) {
+        phrases.add(`${w} ${next}`);
+      }
+    }
+  }
+  return [...phrases];
+}
+
+export function lookWordIssues(prompt: string, look: TreatmentLook | undefined): ClipIssue[] {
+  const lower = ` ${prompt.toLowerCase().replace(/[^a-z-]+/g, ' ')} `;
+  const hit = lookPhrases(look).find((p) => lower.includes(` ${p} `));
+  if (!hit) return [];
+  return [
+    {
+      rule: 'look_words',
+      severity: 'error',
+      message: `repeats the look's own wording ("${hit}"); the reference pictures carry the light and texture, so say where the light comes from in plain words of your own.`,
+    },
+  ];
+}
+
+const RE_FOREIGN_WATER =
+  /\b(tides?|tidal|surf|floodwaters?|flood of water|rain|raining|rainfall|raindrops?|downpour|drizzle|snow|snowfall|snowflakes?|sleet|puddles?|waves?(?! (?:of|her|his|their|a|one) )(?!\s+(?:hand|goodbye)))\b(?!-)/i;
+const RE_WATER_HERE =
+  /\b(sea|seas|ocean|tide|tides|wave|waves|surf|shore|coast|coastal|beach|river|lake|pond|pool|water|waters|rain|rainy|storm|stormy|flood|snow|snowy|stream|harbou?r|reef|swell|swells|lagoon|waterfall|fountain|wet|drizzle|sleet|weather|puddles?|cliffs?|boat|ship)\b/i;
+
+/**
+ * Water or weather brought into a symbolic setting that has none, in its description or in what the clip's own
+ * beats and narration show (an amber tide across the library floor, light surging "like rising tides"): the
+ * writer acting out a figure of speech. Light that floods a room is fine; a story place has its own weather.
+ */
+export function foreignElementIssues(prompt: string, settingDescription: string, story: string): ClipIssue[] {
+  if (!settingDescription.trim() || RE_WATER_HERE.test(settingDescription) || RE_WATER_HERE.test(story)) return [];
+  // Heat shimmering "in waves" is not water.
+  const m = prompt.replace(/\b(?:shimmering|heat|rippling|measured|gentle|soft)\s+waves\b/gi, ' ').match(RE_FOREIGN_WATER);
+  if (!m) return [];
+  return [
+    {
+      rule: 'foreign_element',
+      severity: 'warning',
+      message: `brings "${m[0]}" into a setting whose description and beats have no water or weather; carry the idea with what is there, and never act out a figure of speech.`,
+    },
+  ];
+}
+
+// A story's fact and what contradicts it on screen.
+const STORY_FACT_CONFLICTS: Array<{ fact: RegExp; shown: RegExp; label: string }> = [
+  {
+    fact: /\b(?:cold|cooled|lukewarm|gone cold)\b[^.;]{0,20}\b(?:coffee|tea|cup|mug|drink)\b|\b(?:coffee|tea|cup|mug|drink)\b[^.;]{0,20}\b(?:cold|gone cold|cooled)\b/i,
+    shown: /\b(?:steam|steaming|steams|steamy|piping hot|hot (?:coffee|tea|drink))\b/i,
+    label: 'the drink is cold, so it does not steam',
+  },
+  {
+    fact: /\b(?:unlit|extinguished|snuffed|blown out)\b[^.;]{0,20}\b(?:candles?|lamps?|lanterns?)\b/i,
+    shown: /\b(?:flickers?|flickering|flames?|candlelight)\b/i,
+    label: 'the light is out, so no flame flickers',
+  },
+];
+
+/** A prompt that contradicts a fact the story has set (steam from coffee the narration calls cold). */
+export function storyFactIssues(prompt: string, story: string): ClipIssue[] {
+  if (!story.trim()) return [];
+  const hit = STORY_FACT_CONFLICTS.find((c) => c.fact.test(story) && c.shown.test(prompt));
+  if (!hit) return [];
+  return [
+    {
+      rule: 'story_fact',
+      severity: 'warning',
+      message: `contradicts the story (${hit.label}); keep the story's details as the narration and images give them.`,
+    },
+  ];
+}
+
+const RE_DAY_LIGHT =
+  /\b(?:(?:dawn|sunrise|morning|afternoon|midday|noon)\s+(?:[a-z-]+\s+)?(?:light|glow|sun|sunlight|sky|rays)|daylight|sunlight|sunshine)\b/i;
+const RE_NIGHT_LIGHT = /\b(?:starfield|starlit|starry|moonlight|moonlit|night sky|midnight|twilight)\b/i;
+const RE_OVERHEAD =
+  /\b(?:overhead (?:view|shot|angle|frame|perspective)|top-down|top down|bird's-eye|birds-eye|looking (?:straight |directly )?down from (?:directly )?above)\b/i;
+const RE_HORIZON = /\b(?:horizon|skyline)\b/i;
+
+/**
+ * One light per shot (dawn light spreading under a twilight starfield), and a view that can see what it
+ * describes (a top-down shot shows no horizon).
+ */
+export function lightAndViewIssues(prompt: string): ClipIssue[] {
+  const result: ClipIssue[] = [];
+  const day = prompt.match(RE_DAY_LIGHT);
+  const night = prompt.match(RE_NIGHT_LIGHT);
+  if (day && night) {
+    result.push({
+      rule: 'mixed_light',
+      severity: 'warning',
+      message: `mixes "${day[0]}" with "${night[0]}" in one shot; keep one time of day and its light.`,
+    });
+  }
+  const overhead = prompt.match(RE_OVERHEAD);
+  const horizon = prompt.match(RE_HORIZON);
+  if (overhead && horizon) {
+    result.push({
+      rule: 'view_conflict',
+      severity: 'warning',
+      message: `a "${overhead[0]}" view cannot show the ${horizon[0]}; change the angle or leave the ${horizon[0]} out.`,
+    });
+  }
+  return result;
+}
+
+/** What the checker knows of a clip beyond its prompt: its setting and what its own lines say. */
+export interface ClipCheckContext {
+  /** The clip's setting, or undefined for an open backdrop or no treatment. */
+  setting?: TreatmentLocation;
+  /** The clip's narration and the images of its lines set in its setting. */
+  story: string;
+  /** The facts the story has set in this setting so far ("cold coffee"). */
+  facts: string[];
+}
+
+export interface CheckContext {
+  look?: TreatmentLook;
+  clipContext?: (clip: ClipRecord) => ClipCheckContext | undefined;
+}
+
 export function checkSceneClips(
   sceneClips: ClipRecord[],
   styleFixed: string,
   characters: TreatmentCharacter[] = [],
-  locations: TreatmentLocation[] = []
+  locations: TreatmentLocation[] = [],
+  context: CheckContext = {}
 ): Map<number, ClipIssue[]> {
   const result = new Map<number, ClipIssue[]>();
   const hasFixedStyle = Boolean(styleFixed && styleFixed.trim().length > 0);
@@ -582,6 +731,23 @@ export function checkSceneClips(
       clipIssues.push(...locationNameIssues(trimmed, locations));
       clipIssues.push(...pronounIssues(trimmed, characters));
       clipIssues.push(...recitedSettingIssues(trimmed, locations));
+      clipIssues.push(...lightAndViewIssues(trimmed));
+      if (clip.writtenForReferences) clipIssues.push(...lookWordIssues(trimmed, context.look));
+      const ctx = context.clipContext?.(clip);
+      if (ctx) {
+        if (ctx.setting?.kind === 'symbolic') {
+          clipIssues.push(...foreignElementIssues(trimmed, ctx.setting?.description ?? '', ctx.story));
+        }
+        clipIssues.push(...storyFactIssues(trimmed, [ctx.story, ...ctx.facts].join('. ')));
+      }
+      // Only a scene's first shot establishes its place; later ones are inside it.
+      if (i > 0 && /\bestablishing\b/i.test(trimmed)) {
+        clipIssues.push({
+          rule: 'establishing_mid_scene',
+          severity: 'warning',
+          message: 'calls a later shot of the scene "establishing"; only the scene\'s first clip establishes it, so frame this one on its subject.',
+        });
+      }
 
       // Fixed style words check
       if (hasFixedStyle) {
@@ -735,12 +901,46 @@ export function sameCompositionIssues(clips: ClipRecord[], window = 4): Map<numb
   return result;
 }
 
-const RUN_RULES = new Set(['motif_overuse', 'same_composition']);
+/**
+ * Three-word openings used in more than about one clip in eight across the video ("A wide establishing ...",
+ * eighteen times in 72): spread out, they pass the neighbour check but make the prompts read alike. The uses
+ * past that share are flagged.
+ */
+export function openingOveruseIssues(clips: ClipRecord[]): Map<number, ClipIssue[]> {
+  const story = clips.filter((c) => c.source !== 'brand' && c.prompt.trim());
+  const allowed = Math.max(3, Math.floor(story.length / 8));
+  const byOpening = new Map<string, ClipRecord[]>();
+  for (const c of story) {
+    const words = extractWords(c.prompt);
+    if (words.length < 3) continue;
+    const opening = words.slice(0, 3).join(' ');
+    byOpening.set(opening, [...(byOpening.get(opening) ?? []), c]);
+  }
+  const result = new Map<number, ClipIssue[]>();
+  for (const [opening, list] of byOpening) {
+    if (list.length <= allowed) continue;
+    for (const c of list.slice(allowed)) {
+      result.set(c.index, [
+        {
+          rule: 'opening_overuse',
+          severity: 'warning',
+          message: `"${opening} …" opens ${list.length} prompts in this video; begin with the subject or the action instead.`,
+        },
+      ]);
+    }
+  }
+  return result;
+}
+
+const RUN_RULES = new Set(['motif_overuse', 'same_composition', 'opening_overuse']);
 
 export function overlayRunVarietyIssues(clips: ClipRecord[]): ClipRecord[] {
   const stats = analyzeVisualVariety(clips);
   const warningsByClip = new Map<number, ClipIssue[]>();
   for (const [clipIdx, list] of sameCompositionIssues(clips)) warningsByClip.set(clipIdx, [...list]);
+  for (const [clipIdx, list] of openingOveruseIssues(clips)) {
+    warningsByClip.set(clipIdx, [...(warningsByClip.get(clipIdx) ?? []), ...list]);
+  }
 
   for (const stat of stats) {
     if (!stat.saturated) continue;

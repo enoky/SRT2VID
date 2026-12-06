@@ -20,6 +20,7 @@ import {
 import { buildClipRecordsFromCut, planCut } from '../utils/cut';
 import {
   buildCastBlock,
+  checkContextFor,
   buildCreativeDirectionBlock,
   buildWhereaboutsBlock,
   buildSceneUserMessage,
@@ -37,6 +38,7 @@ import {
   resolveCreativeDirection,
   sceneSettingIds,
   shotsAlreadyShown,
+  recentOpenings,
   withFirstNamedCues,
   type PlacedImages,
   type RawSceneInput,
@@ -421,8 +423,9 @@ export async function runWriteTreatment(params: {
 }
 
 /**
- * Gives new images to the lines where the same people, or the same thing, keep appearing in the same place (repeatedImageRuns),
- * in one call, keeping the first of each stretch. Runs once the scenes exist, so an unnamed figure counts as
+ * Gives new images to the lines where the same people, or the same thing, keep appearing in the same place, or the same
+ * thing keeps returning across places (repeatedImageRuns),
+ * in one call, keeping the first of each stretch (the first two of a thing returning across places). Runs once the scenes exist, so an unnamed figure counts as
  * the scene's cast member it will be drawn as. If the call fails, the images stay as planned.
  */
 async function varyRepeatedImages(params: {
@@ -439,7 +442,7 @@ async function varyRepeatedImages(params: {
   const runs = repeatedImageRuns(treatment);
   if (runs.length === 0) return treatment;
   const cueText = new Map(storyCues.map((c) => [c.number, c.text]));
-  const fixable = new Set(runs.flatMap((r) => r.cues.slice(1)));
+  const fixable = new Set(runs.flatMap((r) => r.cues.slice(r.keep ?? 1)));
   const groups = runs.map((r) => {
     const lines: string[] = [];
     for (let cue = r.first; cue <= r.last; cue++) {
@@ -451,7 +454,7 @@ async function varyRepeatedImages(params: {
     const who = r.characterIds.length > 0 ? r.characterIds.join(', ') : `the ${r.subject ?? 'same thing'}, nobody in it`;
     return `Lines ${r.first} to ${r.last} (${who}${r.locationId ? ` in ${r.locationId}` : ''}):\n${lines.join('\n')}`;
   });
-  const varyUser = `${directionBlock}\n\n${castBlock}\n\nREPEATED IMAGES: in each stretch below, the same people, or the same thing with nobody in it, keep appearing in the same place, so their clips would look the same. Replace every image marked (new) with one that looks clearly different from the others in its stretch: another scale (the hands alone, the object they hold, the place without them, a wide of the whole room, the thing's shadow or a close detail of it), that line's own claim, or an everyday echo of it. Keep each new image in that line's place and keep the people where the story has them; keep the narration's exact details. An unnamed figure counts as that stretch's person.\n\n${groups.join('\n\n')}\n\nGive a new image for every line marked (new), and only for those.`;
+  const varyUser = `${directionBlock}\n\n${castBlock}\n\nREPEATED IMAGES: in each stretch below, the same people, or the same thing with nobody in it, keep appearing in the same place (or the same thing keeps coming back from place to place), so their clips would look the same. Replace every image marked (new) with one that looks clearly different from the others in its stretch: another scale (the hands alone, the object they hold, the place without them, a wide of the whole room, the thing's shadow or a close detail of it), that line's own claim, or an everyday echo of it. Keep each new image in that line's place and keep the people where the story has them; keep the narration's exact details. An unnamed figure counts as that stretch's person.\n\n${groups.join('\n\n')}\n\nGive a new image for every line marked (new), and only for those.`;
 
   let res: ImagesResponse;
   try {
@@ -555,7 +558,7 @@ export function recheckAllClips(clips: ClipRecord[], treatment: Treatment | null
   const locations = treatment?.locations ?? [];
 
   if (scenes.length === 0) {
-    const map = checkSceneClips(clips, styleFixed, characters, locations);
+    const map = checkSceneClips(clips, styleFixed, characters, locations, checkContextFor(treatment));
     return overlayRunVarietyIssues(
       clips.map((c) => ({
         ...c,
@@ -565,9 +568,10 @@ export function recheckAllClips(clips: ClipRecord[], treatment: Treatment | null
   }
 
   const byScene = groupClipsByScene(clips, scenes);
+  const context = checkContextFor(treatment);
   const issueMap = new Map<number, ClipRecord['issues']>();
   for (const sceneClips of byScene.values()) {
-    const checked = checkSceneClips(sceneClips, styleFixed, characters, locations);
+    const checked = checkSceneClips(sceneClips, styleFixed, characters, locations, context);
     for (const [clipIdx, list] of checked.entries()) {
       issueMap.set(clipIdx, list);
     }
@@ -666,6 +670,8 @@ export async function runWritePrompts(params: {
         new Set(currentSceneClips.map((c) => c.index))
       );
 
+      const openingsBefore = recentOpenings(workingClips, Math.min(...currentSceneClips.map((c) => c.index)));
+
       const userMessage = buildSceneUserMessage({
         appearanceFromReferences,
         treatment,
@@ -676,6 +682,7 @@ export async function runWritePrompts(params: {
         openingHookClipIndices,
         avoidMotifs: saturatedSoFar,
         alreadyShown,
+        recentOpenings: openingsBefore,
       });
 
       try {
@@ -710,7 +717,7 @@ export async function runWritePrompts(params: {
         }
 
         // First check
-        let checked = checkSceneClips(currentSceneClips, treatment.styleFixed, treatment.characters, treatment.locations);
+        let checked = checkSceneClips(currentSceneClips, treatment.styleFixed, treatment.characters, treatment.locations, checkContextFor(treatment));
         for (const clip of currentSceneClips) {
           clip.issues = checked.get(clip.index) ?? [];
         }
@@ -749,6 +756,7 @@ export async function runWritePrompts(params: {
             openingHookClipIndices,
             avoidMotifs: saturatedSoFar,
             alreadyShown,
+            recentOpenings: openingsBefore,
           });
 
           try {
@@ -785,7 +793,7 @@ export async function runWritePrompts(params: {
             }
 
             // Re-check once after rewrite
-            checked = checkSceneClips(currentSceneClips, treatment.styleFixed, treatment.characters, treatment.locations);
+            checked = checkSceneClips(currentSceneClips, treatment.styleFixed, treatment.characters, treatment.locations, checkContextFor(treatment));
             for (const clip of currentSceneClips) {
               clip.issues = checked.get(clip.index) ?? [];
             }
@@ -929,6 +937,7 @@ export async function runRegenerateSingleClip(params: {
     openingHookClipIndices,
     avoidMotifs,
     alreadyShown,
+    recentOpenings: recentOpenings(allClips, Math.min(...sceneClips.map((c) => c.index))),
   });
 
   const maxOutputTokens = 8000 + 4 * targetWords(target.actualSeconds);
@@ -960,7 +969,7 @@ export async function runRegenerateSingleClip(params: {
       : c
   );
 
-  const checked = checkSceneClips(updatedSceneClips, treatment.styleFixed, treatment.characters, treatment.locations);
+  const checked = checkSceneClips(updatedSceneClips, treatment.styleFixed, treatment.characters, treatment.locations, checkContextFor(treatment));
   const updatedByIdx = new Map<number, ClipRecord>();
   for (const c of updatedSceneClips) {
     updatedByIdx.set(c.index, {

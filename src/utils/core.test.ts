@@ -17,12 +17,17 @@ import {
   actionBudget,
   analyzeVisualVariety,
   checkSceneClips,
+  foreignElementIssues,
   issues,
+  lightAndViewIssues,
   locationNameIssues,
+  lookWordIssues,
+  openingOveruseIssues,
   overlayRunVarietyIssues,
   pronounIssues,
   recitedSettingIssues,
   sameCompositionIssues,
+  storyFactIssues,
   stripBuzzwords,
   targetWords,
 } from './checker';
@@ -54,6 +59,10 @@ import {
 } from './storyboard';
 import {
   buildSceneUserMessage,
+  checkContextFor,
+  getSuggestedShot,
+  recentOpenings,
+  storyFacts,
   clipBeats,
   clipCast,
   clipSettingFor,
@@ -2058,4 +2067,125 @@ test('Copied place descriptions, backdrops that give way, settling ripples and a
   const t = idTreatment(images, []);
   assert.deepEqual(placeShareWarnings(t), ['L5 (Stairway Above the Deep) hosts 8 of 16 images: move some of its metaphor lines to other symbolic places or to objects with no place.']);
   assert.deepEqual(placeShareWarnings(idTreatment(images, [], false)), []);
+});
+
+test('An image of people without an ID stays where the story has them, and an owner of a thing is not cast', () => {
+  const scenes: Treatment['scenes'] = [
+    { number: 1, first_cue: 1, last_cue: 4, location: 'L1', characters: ['C1'], idea: 'Lena in her car, remembering the drive.' },
+    { number: 2, first_cue: 5, last_cue: 6, location: 'L2', characters: ['C1'], idea: 'The lot.' },
+  ];
+  const t = idTreatment(
+    {
+      1: 'In L1, C1 hunches over a glowing phone.',
+      2: 'In L3, C1 drives with one hand raised.',
+      3: "C1's thumb scrolls nervously across the phone inside the dim car cabin.",
+      4: "C1's shoulders stiffen in L1.",
+      5: "Outside L2, rain falls over C1's parked car.",
+      6: 'In L2, rain beads on the asphalt.',
+    },
+    scenes
+  );
+  t.locations.push({ id: 'L6', name: 'Ancient Library of Scrolls', description: 'Arched shelves of scrolls.', kind: 'symbolic' });
+  // "scrolls" names no place for an image of Lena, and after the memory of the drive she is back in the car.
+  assert.deepEqual(resolveImagePlaces(t).get(3), { locationId: 'L1', source: 'story' });
+  // Her parked car is not Lena; her thumb, her jointed paper finger and her boots are.
+  assert.deepEqual(charactersNamedIn(t.images[5], t.characters), []);
+  assert.deepEqual(charactersNamedIn("C1's jointed black paper finger taps the wheel.", t.characters), ['C1']);
+  assert.deepEqual(charactersNamedIn("C1's boots stay planted.", t.characters), ['C1']);
+  assert.match(expandIdsInImage(t.images[5], t.characters, t.locations), /over the parked car\./);
+  assert.deepEqual(clipCast(clipBeats({ firstCue: 5, lastCue: 6 }, t, scenes[1]), 'L2').shown, []);
+});
+
+test('The shot message keeps absent people\'s actions out, story facts true, look wording out and openings varied', () => {
+  const scenes: Treatment['scenes'] = [
+    { number: 1, first_cue: 1, last_cue: 2, location: 'L1', characters: ['C1'], idea: 'Lena in her car with cold coffee.' },
+    { number: 2, first_cue: 3, last_cue: 5, location: 'L1', characters: ['C1', 'C2'], idea: 'Lena again.' },
+  ];
+  const t = idTreatment(
+    {
+      1: 'In L1, C1 sits beside a motionless coffee cup in the console.',
+      2: 'In L1, rain streaks the glass.',
+      3: 'In L4, C2 sets down his staff.',
+      4: 'In L1, C1 grips the wheel.',
+      5: 'In L1, C1 breathes slowly.',
+    },
+    scenes
+  );
+  assert.deepEqual(storyFacts(t, 'L1', 4), ['cold coffee', 'motionless coffee cup']);
+  const clip = sceneClip(3, 3, 4);
+  const msg = buildSceneUserMessage({
+    treatment: t,
+    scene: scenes[1],
+    sceneClips: [clip],
+    appearanceFromReferences: true,
+    recentOpenings: ['A wide establishing frame …'],
+  });
+  assert.match(msg, /clip 3 \|[^\n]*story so far here \(keep true unless this clip's beats change it\): cold coffee; motionless coffee cup/);
+  assert.match(msg, /1\) In the Hall of the Colossal Pendulum, the robed master with staff sets down his staff\. \[not here: its people and their action stay out; nobody in this clip does it/);
+  assert.doesNotMatch(msg, /Light: strong backlighting/);
+  assert.match(msg, /Light and texture: carried by the reference pictures/);
+  assert.match(msg, /HOW THE LAST PROMPTS BEGAN[^\n]*\n- A wide establishing frame …/);
+  assert.match(buildSceneUserMessage({ treatment: t, scene: scenes[1], sceneClips: [clip] }), /Light: strong backlighting/);
+  // Each scene opens with another suggestion.
+  assert.notEqual(getSuggestedShot(0, 1, 8), getSuggestedShot(0, 2, 8));
+  const written = [sceneClip(1, 1, 1, 'A wide establishing frame looks into the cabin.'), sceneClip(2, 2, 2, 'Rain beads on the glass, as a wiper waits.')];
+  assert.deepEqual(recentOpenings(written, 3), ['A wide establishing frame looks …', 'Rain beads on the glass …']);
+});
+
+test('The same thing coming back across places, or with no place, is a repeat that keeps its first two', () => {
+  const t = idTreatment(
+    {
+      1: 'In L4, the colossal pendulum sweeps above the mist.',
+      2: 'A tiny plumb bob swings across a brow.',
+      3: 'In L5, a bead slides along the stairs.',
+      4: 'In L4, the great pendulum swings into shadow.',
+      5: 'A heavy brass plumb bob pulls taut.',
+      6: 'In L3, sand drifts past the obelisks.',
+    },
+    []
+  );
+  const run = repeatedImageRuns(t).find((r) => r.subject === 'pendulum')!;
+  assert.deepEqual([run.cues, run.locationId, run.keep], [[1, 2, 4, 5], undefined, 2]);
+});
+
+test('Look wording, foreign water, broken story facts, mixed light, impossible views and worn openings are flagged', () => {
+  const look = {
+    style: 'shadow puppets',
+    palette: 'amber',
+    camera: 'side-on',
+    light: 'Strong rear-projected illumination through layered translucent screens creates sharp black silhouettes.',
+    texture: 'Fibrous handmade paper grain and subtle backlit dust motes.',
+  };
+  assert.match(lookWordIssues('Strong rear-projected light rakes the stone.', look)[0].message, /"rear-projected"/);
+  assert.match(lookWordIssues('Light falls through translucent screens.', look)[0].message, /"translucent screens"/);
+  assert.deepEqual(lookWordIssues('Warm light from behind the arches rakes the stone.', look), []);
+
+  const library = 'Towering arched bookshelves and hanging lanterns.';
+  assert.equal(foreignElementIssues('Warm light spills across the floor like a rising tide.', library, 'Fear gives way.')[0].rule, 'foreign_element');
+  assert.deepEqual(foreignElementIssues('Warm light floods across the floor.', library, 'Fear gives way.'), []);
+  assert.deepEqual(foreignElementIssues('Rain falls on the dunes.', 'Desert dunes.', 'Rain falls on dry desert sand.'), []);
+
+  assert.equal(storyFactIssues('Steam curls from the coffee cup.', 'cold coffee; motionless coffee cup')[0].rule, 'story_fact');
+  assert.deepEqual(storyFactIssues('Steam rises from the crucible.', 'the furnace roars'), []);
+
+  const rules = (p: string) => lightAndViewIssues(p).map((i) => i.rule);
+  assert.deepEqual(rules('Under a twilight starfield, warm dawn light spreads across the floor.'), ['mixed_light']);
+  assert.deepEqual(rules('Warm torchlight on the left and cool moonlight on the right.'), []);
+  assert.deepEqual(rules('An overhead top-down view as the river pours across the horizon.'), ['view_conflict']);
+  assert.deepEqual(rules('The dial aligns with a star above the horizon as the sky wheels overhead.'), []);
+
+  const clips = Array.from({ length: 16 }, (_, i) => sceneClip(i + 1, i + 1, i + 1, i % 3 === 0 ? `A wide establishing frame shows thing ${i}.` : `${['Rain', 'Sand', 'Ink', 'Wind', 'Light', 'Smoke', 'Frost', 'Moss', 'Dust', 'Ash', 'Salt'][i % 11]} slowly moves.`));
+  const flagged = [...openingOveruseIssues(clips).keys()];
+  assert.deepEqual(flagged, [10, 13, 16]);
+
+  // In a scene, only the first clip establishes; with the treatment, the checker knows the setting and its facts.
+  const scenes: Treatment['scenes'] = [{ number: 1, first_cue: 1, last_cue: 3, location: 'L1', characters: ['C1'], idea: 'Lena.' }];
+  const t = idTreatment({ 1: 'In L1, C1 sits beside a cold coffee cup.', 2: 'In L1, C1 sighs.', 3: 'In L1, the charm swings.' }, scenes);
+  const sc = [
+    sceneClip(1, 1, 1, 'A wide establishing frame holds the cabin as rain streaks the glass.'),
+    sceneClip(2, 2, 2, 'A wide establishing frame of the cabin as steam curls from the coffee cup.'),
+  ];
+  const found = checkSceneClips(sc, '', t.characters, t.locations, checkContextFor(t)).get(2)!.map((i) => i.rule);
+  assert.ok(found.includes('establishing_mid_scene'));
+  assert.ok(found.includes('story_fact'));
 });

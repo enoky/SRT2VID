@@ -3,6 +3,7 @@ import {
   DEFAULT_CREATIVE_DIRECTION,
   HOOK_COVERAGE,
   METAPHOR_BOLDNESS_OPTIONS,
+  SCENE_OPENERS,
   SHORT,
   VISUAL_WORLD_OPTIONS,
 } from '../constants';
@@ -19,7 +20,7 @@ import type {
   TreatmentLook,
   TreatmentScene,
 } from '../types';
-import { actionBudget, targetWords } from './checker';
+import { actionBudget, targetWords, type CheckContext } from './checker';
 
 export function resolveCreativeDirection(
   source?: Partial<CreativeDirectionSettings> | Partial<StyleSettings> | null
@@ -407,6 +408,20 @@ export function repairScenes(
   return finalScenes;
 }
 
+// Parts of a person and what they wear: "C1's thumb", "C3's boots", "C1's silhouette" show them.
+const RE_BODY_PART =
+  /^(?:own|thumbs?|hands?|palms?|fingers?|knuckles?|wrists?|arms?|elbows?|shoulders?|face|eyes?|gaze|brow|forehead|head|hair|jaw|lips?|mouth|neck|chest|breath|back|spine|legs?|knees?|feet|foot|toes?|body|torso|posture|profile|silhouette|figure|shadow|reflection|frame|steps?|stride|ankles?|heels?|calves|hips?|waist|cheeks?|chin|ears?|nose|boots?|shoes?|sandals?|coat|cloak|robes?|sleeves?|hem|sash|tunic|collar|hood|headdress|hat|scarf|gloves?|voice|grip|stance|pose)$/i;
+
+/**
+ * Whether the mention ending at end is an owner of a thing ("C1's parked car", "C1's phone"): a possessive
+ * whose next few words (up to five) name no part of the person or what they wear.
+ */
+function isOwnedObject(text: string, end: number): boolean {
+  const m = /^(?:'s|\u2019s|s')\s+((?:[A-Za-z-]+\s*){1,5})/.exec(text.slice(end));
+  if (!m) return false;
+  return !m[1].trim().split(/\s+/).some((w) => RE_BODY_PART.test(w));
+}
+
 /**
  * Where a text first mentions a character, or -1: by ID ("C3"), by tag ("the person with a briefcase"),
  * or by name. A name with an article ("The Commuter") counts as "the commuter" in any case, so "an unseen
@@ -418,7 +433,16 @@ function characterMentionIndex(text: string, character: TreatmentCharacter): num
     const m = pattern.exec(text);
     if (m) hits.push(m.index + (m[1]?.length ?? 0));
   };
-  if (character.id) find(new RegExp(`(^|[^A-Za-z0-9])${escapeRegExp(character.id)}(?![A-Za-z0-9])`));
+  if (character.id) {
+    // "C1's parked car" shows the car, not C1; "C1's thumb" shows C1.
+    const idPattern = new RegExp(`(^|[^A-Za-z0-9])${escapeRegExp(character.id)}(?![A-Za-z0-9])`, 'g');
+    for (const m of text.matchAll(idPattern)) {
+      const at = m.index! + m[1].length;
+      if (isOwnedObject(text, at + character.id.length)) continue;
+      hits.push(at);
+      break;
+    }
+  }
   const tag = (character.tag || '').trim().replace(/^(?:the|a|an)\s+/i, '');
   if (tag.split(/\s+/).length >= 2) find(new RegExp(`(^|[^A-Za-z0-9])${escapeRegExp(tag)}(?![A-Za-z0-9])`, 'i'));
   const name = (character.name || '').replace(/\s*\([^)]*\)\s*/g, ' ').trim();
@@ -724,7 +748,7 @@ export function getSuggestedShot(
   if (options?.isOpeningHook) {
     return HOOK_COVERAGE[(posInScene + sceneNumber - 1) % HOOK_COVERAGE.length];
   }
-  if (posInScene === 0) return COVERAGE[0];
+  if (posInScene === 0) return SCENE_OPENERS[(Math.max(1, sceneNumber) - 1) % SCENE_OPENERS.length];
   if (seconds < 2) {
     return SHORT[(posInScene + sceneNumber) % 3];
   }
@@ -806,6 +830,12 @@ export function expandIdsInImage(
       if (!l) return match;
       return isDropped(l.id) ? '' : locationPhrase(l);
     })
+    // "C1's parked car" with C1 not shown: "the parked car", so the shot writer does not bring them in.
+    .replace(/\bC\d+(?='s\b|\u2019s\b)/gi, (match, offset: number, whole: string) => {
+      const c = charById.get(match.toUpperCase());
+      return c && isOwnedObject(whole, offset + match.length) ? '\u0000' : match;
+    })
+    .replace(/\u0000(?:'s|\u2019s)/g, 'the')
     .replace(/\bC\d+\b/gi, (match) => {
       const c = charById.get(match.toUpperCase());
       return c ? characterPhrase(c) : match;
@@ -1047,7 +1077,11 @@ export function resolveImagePlaces(treatment: PlacedImages): Map<number, ImagePl
       named.set(cue, { locationId: known.get(ids[0])!, source: 'image' });
     } else {
       // A place in words moves the people shown there, so for them it takes the place's name or two of its things.
-      const place = writesIds ? placeInWords(raw, index, 2, true) : placeInWords(raw, index, shown.length > 0 ? 2 : 1);
+      // Where places are written as IDs, an image of people without one is set where the story has them: only
+      // a place's whole name moves them ("C1's thumb scrolls" is not in the Library of Scrolls).
+      const place = writesIds
+        ? placeInWords(raw, index, shown.length > 0 ? Infinity : 2, true)
+        : placeInWords(raw, index, shown.length > 0 ? 2 : 1);
       if (place) named.set(cue, { locationId: place, source: 'words' });
     }
   }
@@ -1061,6 +1095,8 @@ export function resolveImagePlaces(treatment: PlacedImages): Map<number, ImagePl
   const fromImages = (source: PlaceSource) => source === 'image' || source === 'words';
 
   const whereabouts = new Map<string, ImagePlace & { since: number }>();
+  // The places images named for each person, in order: to tell a cutaway (a memory) from a move.
+  const trail = new Map<string, Array<{ cue: number; locationId: string }>>();
   const places = new Map<number, ImagePlace>();
   const sceneStarts = new Map(scenes.map((s) => [s.first_cue, s]));
   const cues = [...new Set([...imageCues, ...sceneStarts.keys()])].sort((a, b) => a - b);
@@ -1082,7 +1118,10 @@ export function resolveImagePlaces(treatment: PlacedImages): Map<number, ImagePl
     const place = named.get(cue);
     if (place) {
       places.set(cue, place);
-      for (const id of shown) whereabouts.set(id, { ...place, since: cue });
+      for (const id of shown) {
+        whereabouts.set(id, { ...place, since: cue });
+        trail.set(id, [...(trail.get(id) ?? []), { cue, locationId: place.locationId }]);
+      }
       continue;
     }
     if (shown.length === 0) continue;
@@ -1091,9 +1130,22 @@ export function resolveImagePlaces(treatment: PlacedImages): Map<number, ImagePl
     const inScene = shown
       .map((id) => whereabouts.get(id))
       .find((w) => w && fromImages(w.source) && w.since >= sceneStart);
-    const ahead = inScene ? undefined : shown.map((id) => laterInScene(id, cue, scene)).find(Boolean);
+    const ahead = shown.map((id) => laterInScene(id, cue, scene)).find(Boolean);
     const last = shown.map((id) => whereabouts.get(id)).find(Boolean);
-    if (inScene) places.set(cue, { locationId: inScene.locationId, source: 'story' });
+    // In the car, a memory of the drive, then the car again: an image between the memory and the car is back
+    // in the car, not still on the road.
+    const cutaway =
+      inScene &&
+      ahead &&
+      ahead !== inScene.locationId &&
+      shown.some((id) => {
+        const named = (trail.get(id) ?? []).filter((t) => t.cue >= sceneStart);
+        const latest = named[named.length - 1];
+        const before = [...named].reverse().find((t) => t.locationId !== latest?.locationId);
+        return before?.locationId === ahead;
+      });
+    if (cutaway) places.set(cue, { locationId: ahead!, source: 'story' });
+    else if (inScene) places.set(cue, { locationId: inScene.locationId, source: 'story' });
     else if (ahead) places.set(cue, { locationId: ahead, source: 'story' });
     else if (last) places.set(cue, { locationId: last.locationId, source: last.source === 'scene' ? 'scene' : 'story' });
   }
@@ -1178,12 +1230,24 @@ export interface RepeatedImageRun {
   locationId?: string;
   /** For a stretch of images without people: the thing they all show ("pendulum"). */
   subject?: string;
+  /** How many of the stretch's first images stay as planned; the rest get new ones. 1 when missing. */
+  keep?: number;
 }
+
+// Things that read as one motif on screen, whatever the image calls them: a plumb bob is the pendulum again.
+const OBJECT_FAMILIES: Record<string, string> = {
+  pendulum: 'pendulum',
+  plumb: 'pendulum',
+  metronome: 'pendulum',
+  bob: 'pendulum',
+};
 
 /**
  * Stretches of images without people that keep showing the same thing in the same place ("the pendulum sweeps"
  * at 42, 45 and 48): count or more images in that place sharing a word for the thing, each within gap lines of
  * the last. Words of the look (its colours, light, medium) and adverbs don't count; story places are left alone.
+ * Also the same thing in any place or none, motifCount or more times within motifSpan lines (pendulum, plumb
+ * bob and metronome count as one thing): those stretches keep their first two images.
  */
 function repeatedObjectRuns(
   treatment: Treatment,
@@ -1191,23 +1255,30 @@ function repeatedObjectRuns(
   imageCues: number[],
   storyPlaces: Set<string>,
   count: number,
-  gap: number
+  gap: number,
+  motifCount = 4,
+  motifSpan = 10
 ): RepeatedImageRun[] {
   const look = treatment.look;
   const lookWords = new Set(
     look ? placeWords(`${look.style} ${look.palette} ${look.light} ${look.texture} ${look.camera}`) : []
   );
-  // place -> word -> cues
+  // place -> word -> cues; and word (or its family) -> cues in any place, or none
   const byPlace = new Map<string, Map<string, number[]>>();
+  const anywhere = new Map<string, number[]>();
   for (const cue of imageCues) {
     const raw = treatment.images[cue];
     if (charactersNamedIn(raw, treatment.characters).length > 0 || showsUnnamedFigure(raw)) continue;
     const scene = (treatment.scenes || []).find((s) => cue >= s.first_cue && cue <= s.last_cue);
-    const locationId = places.get(cue)?.locationId ?? scene?.location;
-    if (!locationId || storyPlaces.has(locationId)) continue;
+    const own = places.get(cue);
+    const locationId = own?.locationId ?? scene?.location;
+    if (own && storyPlaces.has(own.locationId)) continue;
     const words = new Set(
-      placeWords(raw).filter((w) => w.length >= 4 && !w.endsWith('ly') && !lookWords.has(w) && !/^l\d+$/.test(w))
+      placeWords(raw).filter((w) => (w.length >= 4 || OBJECT_FAMILIES[w]) && !w.endsWith('ly') && !lookWords.has(w) && !/^l\d+$/.test(w))
     );
+    const motifs = new Set([...words].map((w) => OBJECT_FAMILIES[w] ?? w));
+    for (const w of motifs) anywhere.set(w, [...(anywhere.get(w) ?? []), cue]);
+    if (!locationId || storyPlaces.has(locationId)) continue;
     const byWord = byPlace.get(locationId) ?? new Map<string, number[]>();
     for (const w of words) byWord.set(w, [...(byWord.get(w) ?? []), cue]);
     byPlace.set(locationId, byWord);
@@ -1230,6 +1301,27 @@ function repeatedObjectRuns(
       }
       close();
     }
+  }
+  // The same thing in whatever place, or none (the pendulum in its hall, a plumb bob, the pendulum again):
+  // spread motifCount or more times over any motifSpan lines, it is one image the viewer keeps seeing. Its first
+  // two stay; the topic may need it, just not every few seconds.
+  for (const [word, cues] of anywhere) {
+    if (cues.length < motifCount) continue;
+    let cluster: number[] = [];
+    const close = () => {
+      const dense = cluster.some((c, i) => i + motifCount - 1 < cluster.length && cluster[i + motifCount - 1] - c < motifSpan);
+      if (dense) {
+        candidates.push({ first: cluster[0], last: cluster[cluster.length - 1], cues: cluster, characterIds: [], subject: word, keep: 2 });
+      }
+    };
+    for (const cue of cues) {
+      if (cluster.length > 0 && cue - cluster[cluster.length - 1] > motifSpan / 2) {
+        close();
+        cluster = [];
+      }
+      cluster.push(cue);
+    }
+    close();
   }
   // The longest stretches first; a line belongs to one stretch only.
   candidates.sort((a, b) => b.cues.length - a.cues.length || a.first - b.first);
@@ -1458,6 +1550,94 @@ export function sceneSettingIds(treatment: Treatment, scene: TreatmentScene, sce
   return ids;
 }
 
+// The state of a thing in a story place ("cold coffee", "a motionless coffee cup", "her phone face down").
+const RE_STATE_BEFORE =
+  /\b(cold|cooled|lukewarm|motionless|untouched|unopened|unlit|extinguished|empty|half-empty|spilled|shattered|cracked|broken|wilted|stopped|dead)\s+((?:[a-z-]+\s+){0,2}[a-z-]+)(?=[\s,.;:]|$)/gi;
+const RE_STATE_AFTER = /\b([a-z-]+)\s+(face[- ]down|face[- ]up|switched off|gone cold|left untouched)\b/gi;
+const WEATHER_WORDS = new Set('rain rainy wind breeze air drizzle snow sleet weather overcast teal'.split(' '));
+const FACT_STOP = new Set(
+  'and or while as with in on at of the a an to from beside under above over into onto through its her his their glass'.split(' ')
+);
+
+/**
+ * What the story has said about the things of a story place up to a line: "cold coffee", "motionless coffee
+ * cup", "phone face down". The shot writer keeps them true; a cold cup does not steam.
+ */
+export function storyFacts(treatment: Treatment, locationId: string, uptoCue: number, limit = 6): string[] {
+  const places = resolveImagePlaces(treatment);
+  const id = locationId.toUpperCase();
+  const texts: Array<{ cue: number; text: string }> = [];
+  for (const s of treatment.scenes || []) {
+    // A scene's idea tells all it will show, so only scenes already over count; images count line by line.
+    if (s.last_cue < uptoCue && (s.location || '').toUpperCase() === id) texts.push({ cue: s.first_cue, text: s.idea || '' });
+  }
+  for (const [key, raw] of Object.entries(treatment.images || {})) {
+    const cue = Number(key);
+    if (cue <= uptoCue && places.get(cue)?.locationId.toUpperCase() === id) texts.push({ cue, text: raw || '' });
+  }
+  texts.sort((a, b) => a.cue - b.cue);
+  const found: string[] = [];
+  const add = (phrase: string) => {
+    const p = phrase.toLowerCase().trim();
+    if (p.split(/\s+/).length < 2) return;
+    const i = found.indexOf(p);
+    if (i >= 0) found.splice(i, 1);
+    found.push(p);
+  };
+  for (const { text } of texts) {
+    const plain = expandIdsInImage(text, treatment.characters, treatment.locations);
+    for (const m of plain.matchAll(RE_STATE_BEFORE)) {
+      const rest = m[2].split(/\s+/);
+      // "cold glow", "cold slate-teal light", "cold rain": the light and weather, not a thing's state.
+      const first = rest[0].toLowerCase();
+      if (first.split('-').some((w) => PLACE_STOPWORDS.has(placeWordStem(w)) || WEATHER_WORDS.has(w))) continue;
+      const cut = rest.findIndex((w) => FACT_STOP.has(w.toLowerCase()));
+      add([m[1], ...(cut >= 0 ? rest.slice(0, cut) : rest)].join(' '));
+    }
+    for (const m of plain.matchAll(RE_STATE_AFTER)) {
+      if (!FACT_STOP.has(m[1].toLowerCase())) add(`${m[1]} ${m[2]}`);
+    }
+  }
+  return found.slice(-limit);
+}
+
+/**
+ * What the checker needs to know about each clip beyond its prompt: its setting (none for an open backdrop),
+ * its narration with the images of its lines set there, and the facts the story has set in that place.
+ */
+export function checkContextFor(treatment: Treatment | null | undefined): CheckContext {
+  if (!treatment) return {};
+  return {
+    look: treatment.look,
+    clipContext: (clip) => {
+      if (clip.source === 'brand') return undefined;
+      const scene = treatment.scenes.find((s) => clip.firstCue >= s.first_cue && clip.firstCue <= s.last_cue);
+      const beats = clipBeats(clip, treatment, scene);
+      const id = clipSettingFor(clip, treatment, scene, beats);
+      const found = id ? treatment.locations.find((l) => l.id.toUpperCase() === id.toUpperCase()) : undefined;
+      const setting = found && !isOpenSetting(beats, found) ? found : undefined;
+      // Only images the treatment set in this place speak for it; a placeless image's tide is a figure of speech.
+      const here = beats.filter(
+        (b) => setting && b.locationId?.toUpperCase() === setting.id.toUpperCase() && b.placeSource !== 'scene'
+      );
+      return {
+        setting,
+        story: [clip.narration, ...here.map((b) => b.text)].join(' '),
+        facts: setting?.kind === 'story' ? storyFacts(treatment, setting.id, clip.lastCue) : [],
+      };
+    },
+  };
+}
+
+/** How the last few prompts before a clip begin: their first five words. */
+export function recentOpenings(clips: ClipRecord[], beforeIndex: number, limit = 6): string[] {
+  return clips
+    .filter((c) => c.source !== 'brand' && c.index < beforeIndex && c.prompt.trim())
+    .sort((a, b) => a.index - b.index)
+    .slice(-limit)
+    .map((c) => c.prompt.trim().split(/\s+/).slice(0, 5).join(' ').replace(/[,.;:]$/, '') + ' …');
+}
+
 function isDrawnOrAnimeStyle(styleFixed: string): boolean {
   return /\b(anime|cel|hand[- ]drawn|watercolou?r|sumi[- ]e|engraving|shadow[- ]puppet|painted)\b/i.test(
     styleFixed
@@ -1478,6 +1658,8 @@ export function buildSceneUserMessage(params: {
   alreadyShown?: string[];
   /** Clips are rendered from reference pictures of the cast: their look comes from the picture, not the prompt. */
   appearanceFromReferences?: boolean;
+  /** How the last prompts written before this scene begin, so these begin differently. */
+  recentOpenings?: string[];
 }): string {
   const {
     treatment,
@@ -1491,6 +1673,7 @@ export function buildSceneUserMessage(params: {
     avoidMotifs,
     alreadyShown,
     appearanceFromReferences,
+    recentOpenings,
   } = params;
   const sections: string[] = [];
 
@@ -1501,8 +1684,13 @@ export function buildSceneUserMessage(params: {
       `Style: ${treatment.look.style}`,
       `Palette: ${treatment.look.palette}`,
       `Camera: ${treatment.look.camera}`,
-      `Light: ${treatment.look.light}`,
-      `Texture: ${treatment.look.texture}`,
+      // With reference pictures the picture carries the medium's light and texture; written into every prompt
+      // they come out as the same clause in clip after clip ("strong rear-projected illumination").
+      ...(appearanceFromReferences
+        ? [
+            "Light and texture: carried by the reference pictures. Say only where each shot's light comes from and its colour, in plain words of your own; never the look's own wording for its light or texture.",
+          ]
+        : [`Light: ${treatment.look.light}`, `Texture: ${treatment.look.texture}`]),
     ].join('\n')
   );
 
@@ -1622,6 +1810,15 @@ export function buildSceneUserMessage(params: {
     );
   }
 
+  if (recentOpenings && recentOpenings.length > 0) {
+    sections.push(
+      [
+        'HOW THE LAST PROMPTS BEGAN (begin each prompt here differently from these and from each other; only a scene\'s first clip may call its frame "establishing")',
+        ...recentOpenings.map((line) => `- ${line}`),
+      ].join('\n')
+    );
+  }
+
   // 9. Scene context
   // Scene ideas are written with IDs ("C1 paces L1"): the writer gets words.
   const idea = (s: TreatmentScene) => expandIdsInImage(s.idea, treatment.characters, treatment.locations);
@@ -1650,13 +1847,18 @@ export function buildSceneUserMessage(params: {
     } else {
       const elsewhere = (b: ClipBeat) => Boolean(b.locationId) && b.locationId !== setting?.id;
       // Say which beat is foreign: unmarked, the writer carries its waves or ink into this place as they are.
+      // A beat whose people are elsewhere keeps its action with them: Hermes does not set down the Initiates' book.
+      const notHere = (b: ClipBeat) =>
+        b.characterIds.length > 0
+          ? ' [not here: its people and their action stay out; nobody in this clip does it; show it only through this place\'s own things, or leave it out]'
+          : ' [not here: show it only through this place\'s own things, or leave it out]';
       const numberedBeats = `${beats
-        .map((b, i) => `${i + 1}) ${b.text}${elsewhere(b) ? ' [not here: show it only through this place\'s own things, or leave it out]' : ''}`)
+        .map((b, i) => `${i + 1}) ${b.text}${elsewhere(b) ? notHere(b) : ''}`)
         .join(' -> ')} (each beat keeps its own subject and action)`;
       const onePlace = !beats.some(elsewhere);
       showDirective = onePlace
         ? `beats (one continuous take, no cuts): ${numberedBeats}`
-        : `beats (one continuous take in its setting, no cuts; a beat marked [not here] is carried by this setting's own objects, light, or the cast's gesture, never by bringing in that beat's own water, weather, creatures or landmarks, and never by a reflection, mirror, screen or window showing it): ${numberedBeats}`;
+        : `beats (one continuous take in its setting, no cuts; a beat marked [not here] is carried by this setting's own objects, light, or the cast's gesture, never by bringing in that beat's own water, steam, smoke, fire, weather, creatures or landmarks, never by the cast doing that beat's action, and never by a reflection, mirror, screen or window showing it): ${numberedBeats}`;
     }
     const settingField = !setting
       ? ''
@@ -1692,6 +1894,8 @@ export function buildSceneUserMessage(params: {
           : '';
     const actions = actionBudget(clip.actualSeconds);
     const actionsField = ` | actions: at most ${actions}`;
+    const facts = setting?.kind === 'story' && !open ? storyFacts(treatment, setting.id, clip.lastCue) : [];
+    const factsField = facts.length > 0 ? ` | story so far here (keep true unless this clip's beats change it): ${facts.join('; ')}` : '';
 
     const hookTag = isHook ? ' | [OPENING HOOK]' : '';
     const partSuffix =
@@ -1702,7 +1906,7 @@ export function buildSceneUserMessage(params: {
         : 'narration';
 
     clipLines.push(
-      `clip ${clip.index} | ${clip.actualSeconds.toFixed(1)} s | about ${words} words${actionsField}${hookTag}${settingField}${castField} | ${showDirective} | suggested framing: ${suggested}${partSuffix} | ${narrationLabel}: ${clip.narration}`
+      `clip ${clip.index} | ${clip.actualSeconds.toFixed(1)} s | about ${words} words${actionsField}${hookTag}${settingField}${factsField}${castField} | ${showDirective} | suggested framing: ${suggested}${partSuffix} | ${narrationLabel}: ${clip.narration}`
     );
   });
   sections.push(clipLines.join('\n'));

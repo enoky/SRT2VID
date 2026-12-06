@@ -57,6 +57,8 @@ export interface StoryboardTask {
   /** Unique across the whole storyboard; file-name safe. The runner names the task's result after it. */
   key: string;
   label: string;
+  /** Frame and video tasks: the clip's narration, for the runner's captions while the frames are checked. */
+  narration?: string;
   /** Video tasks only: the queue id the manifest gives this clip. */
   queue_id?: number;
   params: Record<string, unknown>;
@@ -517,6 +519,11 @@ export function buildFramePrompt(still: string, subjects: Subject[], visualStyle
 
 // ------------------------------------------------------------------------------------ the bundle
 
+/** A clip's narration on one line, for captions. */
+function narrationOf(clip: Pick<ClipRecord, 'narration'>): string {
+  return (clip.narration || '').replace(/\s+/g, ' ').trim();
+}
+
 export function buildStoryboard(
   run: RunRecord,
   clips: ClipRecord[],
@@ -648,7 +655,12 @@ export function buildStoryboard(
       if (refs.length > 0) frameParams.image_refs = refs;
       if (after) continuityFrames += 1;
       previous = { scene, locationId: location?.id, key };
-      frameTasks.push({ key, label: `First frame of clip ${clip.index} (cues ${clip.firstCue}-${clip.lastCue})`, params: frameParams });
+      frameTasks.push({
+        key,
+        label: `First frame of clip ${clip.index} (cues ${clip.firstCue}-${clip.lastCue})`,
+        ...(narrationOf(clip) ? { narration: narrationOf(clip) } : {}),
+        params: frameParams,
+      });
       params.image_prompt_type = 'S';
       params.image_start = `@${key}`;
     }
@@ -659,6 +671,7 @@ export function buildStoryboard(
     return {
       key: clipKey(queueId),
       label: `Clip ${clip.index} (cues ${clip.firstCue}-${clip.lastCue})`,
+      ...(narrationOf(clip) ? { narration: narrationOf(clip) } : {}),
       queue_id: queueId,
       params,
     };

@@ -53,6 +53,7 @@ so the runner only has to run the stages in order and fill in file paths.
         {
           "key": "frame_clip0001",
           "label": "First frame of clip 1 (cues 1-3)",
+          "narration": "He had walked for three days before the tower came into view.",
           "params": {
             "model_type": "minimax_h3_image_pruned",
             "settings_version": 2.83,
@@ -73,6 +74,7 @@ so the runner only has to run the stages in order and fill in file paths.
         {
           "key": "clip0001",
           "label": "Clip 1 (cues 1-3)",
+          "narration": "He had walked for three days before the tower came into view.",
           "queue_id": 1,
           "params": {
             "model_type": "minimax_h3_fasth3_omni",
@@ -107,6 +109,9 @@ so the runner only has to run the stages in order and fill in file paths.
   start with `char_` or `loc_`; video keys are `clip` plus the four-digit queue id, and a clip's first
   frame is `frame_` plus its video key (`frame_clip0001`). A story place seen from one of its views is
   its location key plus the view's key (`loc_L1_passenger`).
+- `narration` (optional, frame and video tasks): the clip's narration on one line. The runner shows
+  it in the captions and details of the first frames, so each can be checked against what is said.
+  Runners ignore it otherwise.
 - `params`: WanGP task settings, the same as a `params` object of a WanGP `queue.json`. Settings
   left out take the model's defaults.
 

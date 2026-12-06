@@ -1803,7 +1803,7 @@ test('More than two lines in a row of the same people in the same place get new 
 });
 
 // A treatment like EH001a: images write places as IDs, and leave an image placeless on purpose.
-function stageOf(storyboard: { stages: { name: string; tasks: { key: string; label: string; params: Record<string, unknown> }[] }[] }, name: string) {
+function stageOf(storyboard: { stages: { name: string; tasks: { key: string; label: string; narration?: string; params: Record<string, unknown> }[] }[] }, name: string) {
   const stage = storyboard.stages.find((st) => st.name === name);
   assert.ok(stage, `the storyboard has a ${name} stage`);
   return stage!;
@@ -2330,6 +2330,7 @@ test('First frames: each story clip gets a still of its opening drawn from its p
 
   const [frame] = stageOf(storyboard, 'frames').tasks;
   assert.equal(frame.key, 'frame_clip0001');
+  assert.equal(frame.narration, 'line', 'the runner captions the frame with it');
   assert.equal(frame.params.resolution, '960x544', 'the frame matches the video it starts');
   assert.equal(frame.params.video_prompt_type, 'I');
   assert.deepEqual(frame.params.image_refs, ['@char_C1', '@loc_L1']);

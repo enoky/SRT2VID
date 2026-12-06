@@ -709,6 +709,27 @@ export function lightAndViewIssues(prompt: string): ClipIssue[] {
   return result;
 }
 
+// Someone absent, named anyway ("no figure stands on the ledge", "the empty driver's seat").
+const RE_ABSENT_FIGURE =
+  /\b(?:no (?:figure|one|person|people|body|silhouette)s?\b(?! of)|nobody|no-one|without (?:a|any) (?:figure|person)|empty (?:[a-z'-]+ )?(?:driver's seat|seat|ledge|chair|chairs|stool|bench|balcony|walkway|stairs?|steps|throne|desk))\b/i;
+
+/**
+ * A prompt that names who is not in the shot ("No figure stands on the stone ledge", "the empty driver's
+ * seat"): the video model reads the figure or the seat, and the negation is easily lost. The passenger seat
+ * Lena sets her phone on is empty in the story, so it does not count.
+ */
+export function absentFigureIssues(prompt: string): ClipIssue[] {
+  const m = prompt.replace(/\bempty passenger seat\b/gi, 'passenger seat').match(RE_ABSENT_FIGURE);
+  if (!m) return [];
+  return [
+    {
+      rule: 'absent_figure',
+      severity: 'warning',
+      message: `names someone who is not there ("${m[0]}"); leave them out without mentioning them and describe only what is in the shot.`,
+    },
+  ];
+}
+
 /** What the checker knows of a clip beyond its prompt: its setting and what its own lines say. */
 export interface ClipCheckContext {
   /** The clip's setting, or undefined for an open backdrop or no treatment. */
@@ -755,6 +776,7 @@ export function checkSceneClips(
       clipIssues.push(...pronounIssues(trimmed, characters));
       clipIssues.push(...recitedSettingIssues(trimmed, locations));
       clipIssues.push(...lightAndViewIssues(trimmed));
+      clipIssues.push(...absentFigureIssues(trimmed));
       if (clip.writtenForReferences) clipIssues.push(...lookWordIssues(trimmed, context.look));
       const ctx = context.clipContext?.(clip);
       if (ctx) {

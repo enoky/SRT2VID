@@ -28,6 +28,7 @@ import {
   recitedSettingIssues,
   sameCompositionIssues,
   storyFactIssues,
+  absentFigureIssues,
   stripBuzzwords,
   targetWords,
 } from './checker';
@@ -2223,4 +2224,27 @@ test('A thing the story keeps swinging is a story fact, and showing it at rest i
   assert.deepEqual(storyFacts(t, 'L1', 2), ['charm still swinging']);
   assert.equal(storyFactIssues('A small charm hangs still from the mirror.', 'charm still swinging')[0].rule, 'story_fact');
   assert.deepEqual(storyFactIssues('The charm sways gently on its cord.', 'charm still swinging'), []);
+});
+
+test('An empty shot of a place where the story has someone keeps them off screen, and naming absent people is flagged', () => {
+  const scenes: Treatment['scenes'] = [
+    { number: 1, first_cue: 1, last_cue: 2, location: 'L1', characters: ['C1'], idea: 'Lena in her car.' },
+    { number: 2, first_cue: 3, last_cue: 4, location: 'L1', characters: [], idea: 'The car interior.' },
+  ];
+  const t = idTreatment(
+    {
+      1: 'In L1, C1 sets an untouched cup of coffee in the console.',
+      2: 'An untouched coffee sits in the console.',
+      3: 'In L1, the dashboard glows.',
+      4: 'In L1, a charm hangs motionless face down from the mirror.',
+    },
+    scenes
+  );
+  const msg = buildSceneUserMessage({ treatment: t, scene: scenes[1], sceneClips: [sceneClip(2, 3, 4)] });
+  assert.match(msg, /cast: nobody on screen, but [^|]+ is in this place: frame on its things and keep (?:her|their) seat or spot out of frame; never show it empty/);
+  // A placeless image in a scene set in L1 counts, phrasings of one fact merge, and a posture is no fact.
+  assert.deepEqual(storyFacts(t, 'L1', 5), ['untouched cup of coffee']);
+  assert.equal(absentFigureIssues('No figure stands on the stone ledge.')[0].rule, 'absent_figure');
+  assert.equal(absentFigureIssues("Rain runs past the empty driver's seat.")[0].rule, 'absent_figure');
+  assert.deepEqual(absentFigureIssues('Her phone lies on the empty passenger seat.'), []);
 });

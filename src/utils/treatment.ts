@@ -1200,6 +1200,29 @@ export function storyWhereabouts(
   return treatment.characters.filter((c) => last.has(c.id)).map((c) => ({ id: c.id, ...last.get(c.id)! }));
 }
 
+/**
+ * Where the story has a person at a line: the place of the last image that showed them, unless that image was
+ * a cutaway between two stretches in one place (in the car, a memory of the boardroom, in the car again): then
+ * the place they return to.
+ */
+export function storyPlaceOf(treatment: PlacedImages, characterId: string, cue: number): string | undefined {
+  const places = resolveImagePlaces(treatment);
+  const seen = Object.keys(treatment.images || {})
+    .map(Number)
+    .filter((c) => places.has(c) && charactersNamedIn(treatment.images[c], treatment.characters).includes(characterId))
+    .sort((a, b) => a - b);
+  const at = (c: number) => places.get(c)!.locationId;
+  const before = seen.filter((c) => c < cue);
+  const after = seen.find((c) => c >= cue);
+  if (before.length === 0) return undefined;
+  const last = at(before[before.length - 1]);
+  if (after !== undefined && at(after) !== last) {
+    const earlier = [...before].reverse().find((c) => at(c) !== last);
+    if (earlier !== undefined && at(earlier) === at(after)) return at(after);
+  }
+  return last;
+}
+
 /** storyWhereabouts as a block for a prompt, or '' when the images so far placed nobody. */
 export function buildWhereaboutsBlock(treatment: PlacedImages, beforeCue: number): string {
   const rows = storyWhereabouts(treatment, beforeCue);
@@ -1581,7 +1604,8 @@ const RE_KEEPS_MOVING =
   /\b([a-z-]+)(?:\s+(?:on|from|in)\s+(?:[\w'\u2019-]+\s+){0,4}?[a-z-]+)?\s+(?:swings|sways|is still swinging|keeps swinging|still swaying|traces)\b/gi;
 const WEATHER_WORDS = new Set('rain rainy wind breeze air drizzle snow sleet weather overcast teal'.split(' '));
 const FACT_STOP = new Set(
-  'and or while as with in on at of the a an to from beside under above over into onto through its her his their glass'.split(' ')
+  ('and or while as with in on at of the a an to from beside under above over into onto through its her his their glass ' +
+    'sits rests waits stands lies remains stays hangs glows gleams').split(' ')
 );
 
 /**
@@ -1596,17 +1620,28 @@ export function storyFacts(treatment: Treatment, locationId: string, uptoCue: nu
     // A scene's idea tells all it will show, so only scenes already over count; images count line by line.
     if (s.last_cue < uptoCue && (s.location || '').toUpperCase() === id) texts.push({ cue: s.first_cue, text: s.idea || '' });
   }
+  // Images set there, and images with no place of their own in a scene set there (the charm swinging under the
+  // mirror, in the car's own scene).
+  const sceneAt = (cue: number) => (treatment.scenes || []).find((s) => cue >= s.first_cue && cue <= s.last_cue);
   for (const [key, raw] of Object.entries(treatment.images || {})) {
     const cue = Number(key);
-    if (cue <= uptoCue && places.get(cue)?.locationId.toUpperCase() === id) texts.push({ cue, text: raw || '' });
+    if (cue > uptoCue) continue;
+    const own = places.get(cue);
+    const here = own ? own.locationId.toUpperCase() === id : (sceneAt(cue)?.location || '').toUpperCase() === id;
+    if (here) texts.push({ cue, text: raw || '' });
   }
   texts.sort((a, b) => a.cue - b.cue);
   const found: string[] = [];
   const add = (phrase: string) => {
     const p = phrase.toLowerCase().trim();
     if (p.split(/\s+/).length < 2) return;
-    // "cold coffee" and "cold coffee cup" are one fact: keep the fuller one.
-    const same = (a: string, b: string) => a === b || a.startsWith(`${b} `) || b.startsWith(`${a} `);
+    // "cold coffee" and "cold coffee cup", "untouched coffee" and "untouched cup of coffee": one fact, the fuller kept.
+    const same = (a: string, b: string) => {
+      const [wa, wb] = [a.split(' '), b.split(' ')];
+      if (wa[0] !== wb[0]) return false;
+      const [short, long] = wa.length <= wb.length ? [wa, wb] : [wb, wa];
+      return short.slice(1).every((w) => long.includes(w));
+    };
     const longer = found.filter((f) => same(f, p)).reduce((best, f) => (f.length > best.length ? f : best), p);
     for (let i = found.length - 1; i >= 0; i--) if (same(found[i], p)) found.splice(i, 1);
     found.push(longer);
@@ -1618,11 +1653,18 @@ export function storyFacts(treatment: Treatment, locationId: string, uptoCue: nu
       // "cold glow", "cold slate-teal light", "cold rain": the light and weather, not a thing's state.
       const first = rest[0].toLowerCase();
       if (first.split('-').some((w) => PLACE_STOPWORDS.has(placeWordStem(w)) || WEATHER_WORDS.has(w))) continue;
-      const cut = rest.findIndex((w) => FACT_STOP.has(w.toLowerCase()));
+      // "motionless face down" is a manner, not a thing; the thing comes before it.
+      if (/^(?:face|down|up|beside|nearby)$/.test(first) || first.endsWith('ing')) continue;
+      // "untouched cup of coffee" keeps its "of": the cup is the coffee's.
+      const cut = rest.findIndex((w, i) => FACT_STOP.has(w.toLowerCase()) && !(w.toLowerCase() === 'of' && i > 0 && i < rest.length - 1));
       add([m[1], ...(cut >= 0 ? rest.slice(0, cut) : rest)].join(' '));
     }
     for (const m of plain.matchAll(RE_STATE_AFTER)) {
-      if (!FACT_STOP.has(m[1].toLowerCase())) add(`${m[1]} ${m[2]}`);
+      // "phone face down", not "rests motionless face down".
+      const owner = m[1].toLowerCase();
+      if (!FACT_STOP.has(owner) && !/(?:less|ly|ed|s)$/.test(owner) && !/^(?:still|lying|sitting|resting)$/.test(owner)) {
+        add(`${m[1]} ${m[2]}`);
+      }
     }
     for (const m of plain.matchAll(RE_KEEPS_MOVING)) {
       const noun = m[1].toLowerCase();
@@ -1917,12 +1959,31 @@ export function buildSceneUserMessage(params: {
       sceneCast.length > 0
         ? `nobody, unless the image shows a person or figure: then that is ${sceneCast.map(characterPhrase).join(' or ')}`
         : 'nobody (no person, only hands or a figure if the image itself names them)';
+    // In a story place, nobody on screen is not nobody there: Lena is still in her car while a line about a lantern
+    // plays on its charm, so the shot frames the car's things, never her empty seat.
+    // An image that already shows an unnamed figure ("a lone figure leans back") is that person, not an empty shot.
+    const showsFigure = beats.some((b) => showsUnnamedFigure(b.text));
+    const offScreen =
+      setting?.kind === 'story' && castNames.length === 0 && !(showsFigure && sceneCast.length > 0)
+        ? treatment.characters.filter(
+            (c) =>
+              !castIds.includes(c.id) &&
+              isIntroducedBy(c, clip.lastCue) &&
+              storyPlaceOf(treatment, c.id, clip.firstCue)?.toUpperCase() === setting.id.toUpperCase()
+          )
+        : [];
+    const presentField =
+      offScreen.length > 0
+        ? `nobody on screen, but ${offScreen.map(characterPhrase).join('; ')} ${offScreen.length > 1 ? 'are' : 'is'} in this place: frame on its things and keep ${offScreen.length > 1 ? 'their' : offScreen[0].pronoun === 'he' ? 'his' : offScreen[0].pronoun === 'she' ? 'her' : 'their'} seat or spot out of frame; never show it empty`
+        : '';
     const castField =
       castNames.length > 0
         ? ` | cast: ${castNames.map(characterPhrase).join('; ')}${leaveOut}`
-        : beats.length > 0
-          ? ` | cast: ${unnamedFigure}${leaveOut}`
-          : '';
+        : presentField
+          ? ` | cast: ${presentField}${leaveOut}`
+          : beats.length > 0
+            ? ` | cast: ${unnamedFigure}${leaveOut}`
+            : '';
     const actions = actionBudget(clip.actualSeconds);
     const actionsField = ` | actions: at most ${actions}`;
     const facts = setting?.kind === 'story' && !open ? storyFacts(treatment, setting.id, clip.lastCue) : [];

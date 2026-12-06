@@ -14,7 +14,7 @@ import type {
   VisualWorldMode,
 } from './types';
 
-export const SETTINGS_SCHEMA_VERSION = 3;
+export const SETTINGS_SCHEMA_VERSION = 4;
 
 export const FPS = 24;
 
@@ -55,9 +55,21 @@ export const FRAME_STEP = FRAME_GRIDS.ltx2.step;
 
 export const MODEL_CATALOG: readonly ModelPresetInfo[] = [
   {
+    id: 'gemini-3.8-flash',
+    tier: 'paid',
+    tierLabel: 'Default',
+    summary: 'Good direction at a low cost per run; thinks less than gemini-4-hydrogen',
+    recommendedConcurrency: 2,
+    recommendedRpm: 10,
+    recommendedTreatmentThinking: 'medium',
+    recommendedShotsThinking: 'low',
+    // Google's introductory rate, through December 31, 2026.
+    pricing: { inputPerMillion: 0.75, outputPerMillion: 3.75 },
+  },
+  {
     id: 'gemini-4-hydrogen',
     tier: 'free',
-    tierLabel: 'Default · Free & Paid',
+    tierLabel: 'Free & Paid',
     summary: 'Balanced speed and visual direction quality',
     recommendedConcurrency: 2,
     recommendedRpm: 10,
@@ -102,9 +114,13 @@ export const MODEL_CATALOG: readonly ModelPresetInfo[] = [
 
 export const MODEL_OPTIONS = MODEL_CATALOG.map((m) => m.id);
 
-export const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
 
-export const UNAVAILABLE_DEFAULT_MODELS = new Set<string>(['gemini-3.8-flash']);
+/** Saved model names that are moved to the default on load (models that no longer answer). */
+export const UNAVAILABLE_DEFAULT_MODELS = new Set<string>();
+
+/** The default before schema 4: settings still on it move to the new default once. */
+export const PREVIOUS_DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
 
 export function getModelPreset(modelId: string): ModelPresetInfo | undefined {
   const normalized = modelId.trim();
@@ -118,6 +134,7 @@ export const MODEL_PRICING: Record<string, { inputPerMillion: number; outputPerM
   'gemini-4-carbon': { inputPerMillion: 3.0, outputPerMillion: 15.0 },
   'gemini-4-argon': { inputPerMillion: 2.0, outputPerMillion: 12.0 },
   'gemini-3.1-pro-preview': { inputPerMillion: 2.0, outputPerMillion: 12.0 },
+  // Google's introductory rate, through December 31, 2026.
   'gemini-3.8-flash': { inputPerMillion: 0.75, outputPerMillion: 3.75 },
 };
 

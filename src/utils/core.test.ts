@@ -98,6 +98,7 @@ import {
   withFirstNamedCues,
 } from './treatment';
 import { migrateLoadedSettings } from '../services/db';
+import { isUnsupportedThinkingError, nextThinkingLevel, thinkingLevelFor } from './thinking';
 import { balancedChunks, runWritePrompts, runWriteTreatment } from '../services/pipeline';
 import {
   calculateCostUsd,
@@ -672,7 +673,8 @@ test('Defensive JSON parser strips code fences and trailing commas, and repairSc
 
 test('Calibrated defaults use accessible free-tier model with safe concurrency, RPM, and shot thinking', () => {
   assert.equal(DEFAULT_MODEL_SETTINGS.model, DEFAULT_GEMINI_MODEL);
-  assert.equal(DEFAULT_GEMINI_MODEL, 'gemini-4-hydrogen');
+  assert.equal(DEFAULT_GEMINI_MODEL, 'gemini-3.8-flash');
+  assert.equal(MODEL_CATALOG[0].id, DEFAULT_GEMINI_MODEL, 'the default leads the model list');
   assert.equal(DEFAULT_MODEL_SETTINGS.concurrency, 2);
   assert.equal(DEFAULT_MODEL_SETTINGS.rpmLimit, 10);
   assert.equal(DEFAULT_MODEL_SETTINGS.shotsThinking, 'low');
@@ -682,8 +684,22 @@ test('Calibrated defaults use accessible free-tier model with safe concurrency, 
 
   // Pricing resolves cleanly for calibrated and fallback models
   assert.ok(calculateCostUsd('gemini-4-hydrogen', 1_000_000, 1_000_000, 0) > 0);
+  assert.equal(calculateCostUsd('gemini-3.8-flash', 1_000_000, 1_000_000, 0), 4.5);
   assert.ok(calculateCostUsd('gemini-3.1-flash-lite', 1_000_000, 1_000_000, 0) > 0);
   assert.ok(calculateCostUsd('unknown-custom-model', 1_000_000, 1_000_000, 0) > 0);
+});
+
+test('Thinking: "minimal" goes only to models that take it, and a refused level steps down', () => {
+  assert.equal(thinkingLevelFor('minimal', 'gemini-3.8-flash'), 'LOW', 'gemini-3.8-flash refuses MINIMAL');
+  assert.equal(thinkingLevelFor('minimal', 'gemini-4-hydrogen'), 'LOW');
+  assert.equal(thinkingLevelFor('minimal', 'gemini-3.1-flash-lite'), 'MINIMAL');
+  assert.equal(thinkingLevelFor('minimal', 'gemini-3-flash-preview'), 'MINIMAL');
+  assert.equal(thinkingLevelFor('medium', 'gemini-3.8-flash'), 'MEDIUM');
+  assert.equal(thinkingLevelFor('default', 'gemini-3.8-flash'), undefined);
+  assert.ok(isUnsupportedThinkingError('Thinking level MINIMAL is not supported for this model. Please retry with other thinking level.'));
+  assert.ok(!isUnsupportedThinkingError('Resource exhausted: quota'));
+  assert.equal(nextThinkingLevel('MINIMAL'), 'LOW');
+  assert.equal(nextThinkingLevel('LOW'), undefined, 'then the model decides');
 });
 
 test('Rate limiter spaces requests evenly, shares 429 cooldown, and adapts RPM downward', async () => {
@@ -893,11 +909,19 @@ test('Everyday Hermetics & LTX 2.5 defaults and non-destructive settings migrati
   const exportWith = (referenceModelType: string) => ({ ...DEFAULT_EXPORT_SETTINGS, storyboard: storyboard(referenceModelType) });
   const moved = migrateLoadedSettings({ settingsSchemaVersion: 2, export: exportWith('minimax_h3_image') });
   assert.equal(moved.export.storyboard?.referenceModelType, 'minimax_h3_image_pruned');
-  assert.equal(moved.settingsSchemaVersion, 3);
+  assert.equal(moved.settingsSchemaVersion, 4);
   const kept = migrateLoadedSettings({ settingsSchemaVersion: 2, export: exportWith('flux2_klein_9b') });
   assert.equal(kept.export.storyboard?.referenceModelType, 'flux2_klein_9b');
   const chosen = migrateLoadedSettings({ settingsSchemaVersion: 3, export: exportWith('minimax_h3_image') });
   assert.equal(chosen.export.storyboard?.referenceModelType, 'minimax_h3_image');
+
+  // Schema 4: the old hydrogen default moves to gemini-3.8-flash once; a model picked since stays, 3.8 Flash included.
+  const modelWith = (model: string, settingsSchemaVersion: number) =>
+    migrateLoadedSettings({ settingsSchemaVersion, model: { ...DEFAULT_MODEL_SETTINGS, model } });
+  assert.equal(modelWith('gemini-4-hydrogen', 3).model.model, 'gemini-3.8-flash');
+  assert.equal(modelWith('gemini-4-hydrogen', 4).model.model, 'gemini-4-hydrogen');
+  assert.equal(modelWith('gemini-3.8-flash', 3).model.model, 'gemini-3.8-flash', 'never reverted to hydrogen on load');
+  assert.equal(modelWith('gemini-3.1-flash-lite', 3).model.model, 'gemini-3.1-flash-lite');
 });
 
 test('Calibrated checker permits grounded surrealism while blocking unfilmable jargon, buzzwords, and tag headers', () => {

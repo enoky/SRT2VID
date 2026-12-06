@@ -5,6 +5,7 @@ import {
   getModelPreset,
   SETTINGS_SCHEMA_VERSION,
   UNAVAILABLE_DEFAULT_MODELS,
+  PREVIOUS_DEFAULT_GEMINI_MODEL,
 } from '../constants';
 import type { AppSettings, ClipRecord, RunRecord } from '../types';
 
@@ -57,7 +58,11 @@ export function migrateLoadedSettings(saved?: Partial<AppSettings>): AppSettings
 
   const savedModel = saved.model || ({} as Partial<AppSettings['model']>);
   const rawModelName = (savedModel.model || '').trim();
-  const needsModelMigration = !rawModelName || UNAVAILABLE_DEFAULT_MODELS.has(rawModelName);
+  // Schema 4 made gemini-3.8-flash the default: settings still on the old default follow it once.
+  const needsModelMigration =
+    !rawModelName ||
+    UNAVAILABLE_DEFAULT_MODELS.has(rawModelName) ||
+    (savedSchemaVersion < 4 && rawModelName === PREVIOUS_DEFAULT_GEMINI_MODEL);
   const resolvedModel = needsModelMigration ? DEFAULT_GEMINI_MODEL : rawModelName;
   const preset = getModelPreset(resolvedModel);
 

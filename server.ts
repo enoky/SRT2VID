@@ -3,6 +3,13 @@ import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type, type Schema } from '@google/genai';
+import {
+  isUnsupportedThinkingError,
+  nextThinkingLevel,
+  thinkingLevelFor,
+  type GeminiThinkingLevel,
+} from './src/utils/thinking.ts';
+import { DEFAULT_GEMINI_MODEL } from './src/constants.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -191,20 +198,15 @@ const SCHEMAS: Record<string, Schema> = {
   },
 };
 
-function mapThinkingLevel(level: string | undefined, model: string): ThinkingLevel | undefined {
-  if (!level || level === 'default') return undefined;
-  const normalized = level.toLowerCase();
-  if (normalized === 'minimal') {
-    if (model.startsWith('gemini-4-') || model.includes('pro')) {
-      return ThinkingLevel.LOW;
-    }
-    return ThinkingLevel.MINIMAL;
-  }
-  if (normalized === 'low') return ThinkingLevel.LOW;
-  if (normalized === 'medium') return ThinkingLevel.MEDIUM;
-  if (normalized === 'high') return ThinkingLevel.HIGH;
-  return undefined;
-}
+const THINKING_LEVELS: Record<GeminiThinkingLevel, ThinkingLevel> = {
+  MINIMAL: ThinkingLevel.MINIMAL,
+  LOW: ThinkingLevel.LOW,
+  MEDIUM: ThinkingLevel.MEDIUM,
+  HIGH: ThinkingLevel.HIGH,
+};
+
+/** A level a model refused, remembered so later calls to it skip straight to the one it took. */
+const refusedThinking = new Map<string, Set<GeminiThinkingLevel>>();
 
 function collectErrorText(err: unknown): string {
   if (typeof err === 'string') return err;
@@ -300,7 +302,7 @@ async function startServer() {
         thinking?: string;
       };
 
-      const selectedModel = (model || 'gemini-4-hydrogen').trim();
+      const selectedModel = (model || DEFAULT_GEMINI_MODEL).trim();
       const responseSchema = schemaId ? SCHEMAS[schemaId] : undefined;
       if (!responseSchema) {
         return res.status(400).json({
@@ -326,16 +328,33 @@ async function startServer() {
         config.temperature = temperature;
       }
 
-      const thinkingLevel = mapThinkingLevel(thinking, selectedModel);
-      if (thinkingLevel) {
-        config.thinkingConfig = { thinkingLevel };
+      let thinkingLevel = thinkingLevelFor(thinking, selectedModel);
+      while (thinkingLevel && refusedThinking.get(selectedModel)?.has(thinkingLevel)) {
+        thinkingLevel = nextThinkingLevel(thinkingLevel);
       }
 
-      const response = await ai.models.generateContent({
-        model: selectedModel,
-        contents: user || '',
-        config,
-      });
+      // A model that refuses the level is asked again one step down (MINIMAL to LOW, then its own default).
+      let response;
+      for (;;) {
+        if (thinkingLevel) config.thinkingConfig = { thinkingLevel: THINKING_LEVELS[thinkingLevel] };
+        else delete config.thinkingConfig;
+        try {
+          response = await ai.models.generateContent({
+            model: selectedModel,
+            contents: user || '',
+            config,
+          });
+          break;
+        } catch (err: unknown) {
+          const message = (err as { message?: string })?.message || String(err);
+          if (!thinkingLevel || !isUnsupportedThinkingError(message)) throw err;
+          const refused = refusedThinking.get(selectedModel) || new Set<GeminiThinkingLevel>();
+          refused.add(thinkingLevel);
+          refusedThinking.set(selectedModel, refused);
+          console.warn(`${selectedModel} refused thinking level ${thinkingLevel}; retrying with ${nextThinkingLevel(thinkingLevel) || 'its default'}.`);
+          thinkingLevel = nextThinkingLevel(thinkingLevel);
+        }
+      }
 
       const finishReason = response.candidates?.[0]?.finishReason ?? 'STOP';
       const usage = response.usageMetadata;

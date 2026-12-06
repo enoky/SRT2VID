@@ -638,9 +638,32 @@ const STORY_FACT_CONFLICTS: Array<{ fact: RegExp; shown: RegExp; label: string }
   },
 ];
 
+/** A thing the story keeps swinging ("charm still swinging") shown at rest. */
+function stoppedThing(prompt: string, story: string): string | undefined {
+  for (const m of story.matchAll(/\b([a-z-]+) still swinging\b/gi)) {
+    const noun = escapeRegExp(m[1]);
+    const still = new RegExp(
+      `\\b${noun}s?\\b[^.]{0,40}?\\b(?:hangs? (?:still|motionless|limp)|motionless|unmoving|at rest|has stopped|stops? (?:swinging|moving))\\b|\\b(?:motionless|unmoving)\\s+(?:[a-z-]+\\s+){0,2}${noun}\\b`,
+      'i'
+    );
+    if (still.test(prompt)) return m[1];
+  }
+  return undefined;
+}
+
 /** A prompt that contradicts a fact the story has set (steam from coffee the narration calls cold). */
 export function storyFactIssues(prompt: string, story: string): ClipIssue[] {
   if (!story.trim()) return [];
+  const stopped = stoppedThing(prompt, story);
+  if (stopped) {
+    return [
+      {
+        rule: 'story_fact',
+        severity: 'warning',
+        message: `contradicts the story (the ${stopped} is still swinging, so it does not hang still); keep the story's details as the narration and images give them.`,
+      },
+    ];
+  }
   const hit = STORY_FACT_CONFLICTS.find((c) => c.fact.test(story) && c.shown.test(prompt));
   if (!hit) return [];
   return [

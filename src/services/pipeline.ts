@@ -29,6 +29,7 @@ import {
   normalizeCharacterKind,
   normalizeCharacterPronoun,
   normalizeLocationKind,
+  placeBreaks,
   placeShareWarnings,
   poseTagWarnings,
   standInWarnings,
@@ -509,14 +510,15 @@ export function maybeRecutForTreatment(
 
   const oldCount = clips.length;
   const sceneStarts = treatment.scenes.map((s) => s.first_cue);
-  const newCut = planCut(run.cues, run.cutSettings, run.branding, sceneStarts);
+  const breaks = placeBreaks(treatment);
+  const newCut = planCut(run.cues, run.cutSettings, run.branding, sceneStarts, breaks);
   const newClips = assignSceneNumbers(
     buildClipRecordsFromCut(run.id, newCut, clips),
     treatment.scenes
   );
   onLog?.(
     'info',
-    `Cut redone so no clip spans two scenes: ${oldCount} clips became ${newClips.length}`
+    `Cut redone so no clip spans two scenes${breaks.length > 0 ? ' or two places of its people' : ''}: ${oldCount} clips became ${newClips.length}`
   );
   return {
     clips: newClips,

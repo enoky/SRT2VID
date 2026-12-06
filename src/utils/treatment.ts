@@ -1155,6 +1155,28 @@ export function resolveImagePlaces(treatment: PlacedImages): Map<number, ImagePl
 }
 
 /**
+ * Lines whose image shows people in another place than the line before it, which also shows people
+ * (C1 standing tall in the boardroom, then C1 hunched in her car): the cut starts a new clip there when it
+ * can, since one take can stage only one of the two.
+ */
+export function placeBreaks(treatment: PlacedImages): number[] {
+  const places = resolveImagePlaces(treatment);
+  const cues = Object.keys(treatment.images || {})
+    .map(Number)
+    .filter((cue) => Number.isFinite(cue))
+    .sort((a, b) => a - b);
+  const breaks: number[] = [];
+  for (const cue of cues) {
+    const before = places.get(cue - 1);
+    const here = places.get(cue);
+    if (!before || !here || before.locationId === here.locationId) continue;
+    const shows = (c: number) => charactersNamedIn(treatment.images[c] || '', treatment.characters).length > 0;
+    if (shows(cue - 1) && shows(cue)) breaks.push(cue);
+  }
+  return breaks;
+}
+
+/**
  * Where the images so far last showed each character before a line: the place and the line. For a later
  * stretch of images, so it carries the story's people on from where the earlier stretch left them.
  */
@@ -1554,6 +1576,9 @@ export function sceneSettingIds(treatment: Treatment, scene: TreatmentScene, sce
 const RE_STATE_BEFORE =
   /\b(cold|cooled|lukewarm|motionless|untouched|unopened|unlit|extinguished|empty|half-empty|spilled|shattered|cracked|broken|wilted|stopped|dead)\s+((?:[a-z-]+\s+){0,2}[a-z-]+)(?=[\s,.;:]|$)/gi;
 const RE_STATE_AFTER = /\b([a-z-]+)\s+(face[- ]down|face[- ]up|switched off|gone cold|left untouched)\b/gi;
+// A thing the story keeps moving ("a small brass charm swings", "the charm on the mirror cord traces arcs").
+const RE_KEEPS_MOVING =
+  /\b([a-z-]+)(?:\s+(?:on|from|in)\s+(?:[\w'\u2019-]+\s+){0,4}?[a-z-]+)?\s+(?:swings|sways|is still swinging|keeps swinging|still swaying|traces)\b/gi;
 const WEATHER_WORDS = new Set('rain rainy wind breeze air drizzle snow sleet weather overcast teal'.split(' '));
 const FACT_STOP = new Set(
   'and or while as with in on at of the a an to from beside under above over into onto through its her his their glass'.split(' ')
@@ -1580,9 +1605,11 @@ export function storyFacts(treatment: Treatment, locationId: string, uptoCue: nu
   const add = (phrase: string) => {
     const p = phrase.toLowerCase().trim();
     if (p.split(/\s+/).length < 2) return;
-    const i = found.indexOf(p);
-    if (i >= 0) found.splice(i, 1);
-    found.push(p);
+    // "cold coffee" and "cold coffee cup" are one fact: keep the fuller one.
+    const same = (a: string, b: string) => a === b || a.startsWith(`${b} `) || b.startsWith(`${a} `);
+    const longer = found.filter((f) => same(f, p)).reduce((best, f) => (f.length > best.length ? f : best), p);
+    for (let i = found.length - 1; i >= 0; i--) if (same(found[i], p)) found.splice(i, 1);
+    found.push(longer);
   };
   for (const { text } of texts) {
     const plain = expandIdsInImage(text, treatment.characters, treatment.locations);
@@ -1596,6 +1623,10 @@ export function storyFacts(treatment: Treatment, locationId: string, uptoCue: nu
     }
     for (const m of plain.matchAll(RE_STATE_AFTER)) {
       if (!FACT_STOP.has(m[1].toLowerCase())) add(`${m[1]} ${m[2]}`);
+    }
+    for (const m of plain.matchAll(RE_KEEPS_MOVING)) {
+      const noun = m[1].toLowerCase();
+      if (!FACT_STOP.has(noun) && !/^(?:she|he|they|it|who|which|that)$/.test(noun)) add(`${noun} still swinging`);
     }
   }
   return found.slice(-limit);

@@ -17,7 +17,16 @@ import type {
   TreatmentScene,
 } from '../types';
 import { assembleFinalPrompt, checkModelGridMismatch, parseLoras } from './exporter';
-import { clipBeats, clipCast, clipSettingFor, expandIdsInImage, isOpenSetting, locationPhrase, type ClipBeat } from './treatment';
+import {
+  clipBeats,
+  clipCast,
+  clipSettingFor,
+  expandIdsInImage,
+  isOpenSetting,
+  locationNamedIn,
+  locationPhrase,
+  type ClipBeat,
+} from './treatment';
 import { stripBuzzwords } from './checker';
 import { getFrameGrid } from './frameGrid';
 
@@ -392,7 +401,11 @@ export function buildStoryboard(
     const named = clipCast(beats, setting?.id).shown;
     const characters = isBrand ? [] : charactersInClip(clip.prompt, scene, treatment.characters, named);
     // A clip whose images belong to no place is drawn on a plain backdrop: no location picture to pull it in.
-    const location = setting && !isOpenSetting(beats, setting) ? setting : undefined;
+    // Unless the prompt stages it in that place after all (glass vessels in the alchemy workshop): then the
+    // picture keeps the place looking as it does in its other clips.
+    const open = setting ? isOpenSetting(beats, setting) : false;
+    const location =
+      setting && (!open || locationNamedIn(clip.prompt, treatment, 2) === setting.id) ? setting : undefined;
     return { scene, beats, characters, location };
   });
 

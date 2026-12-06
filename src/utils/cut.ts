@@ -30,7 +30,8 @@ export function planCut(
   cues: SrtCue[],
   cutSettings: CutSettings,
   branding: BrandingSettings,
-  sceneStarts: number[] = []
+  sceneStarts: number[] = [],
+  placeBreaks: number[] = []
 ): CutPlanResult {
   const grid = getFrameGrid(cutSettings.frameGrid);
   const gridMinSeconds = grid.minFrames / FPS;
@@ -166,6 +167,27 @@ export function planCut(
   }
   if (currentStretch.length > 0) {
     stretches.push(currentStretch);
+  }
+
+  // A line whose image puts people in another place than the line before (the boardroom yesterday, the car
+  // this morning) starts a clip of its own when both sides can still be rendered: one take shows one place,
+  // so merged they lose one of the two. Shorter than the merge length is fine here; the grid minimum is not.
+  const placeBreakSet = new Set(placeBreaks);
+  if (placeBreakSet.size > 0) {
+    const split: CueSlot[][] = [];
+    for (const stretch of stretches) {
+      let start = 0;
+      for (let i = 1; i < stretch.length; i++) {
+        if (!placeBreakSet.has(stretch[i].cue.number)) continue;
+        const sum = (from: number, to: number) => stretch.slice(from, to).reduce((t, x) => t + x.slotDuration, 0);
+        if (sum(start, i) >= gridMinSeconds && sum(i, stretch.length) >= gridMinSeconds) {
+          split.push(stretch.slice(start, i));
+          start = i;
+        }
+      }
+      split.push(stretch.slice(start));
+    }
+    stretches.splice(0, stretches.length, ...split);
   }
 
   // 4. Merge short cues within each stretch

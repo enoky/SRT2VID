@@ -61,6 +61,7 @@ import {
   buildSceneUserMessage,
   checkContextFor,
   getSuggestedShot,
+  placeBreaks,
   recentOpenings,
   storyFacts,
   clipBeats,
@@ -1879,6 +1880,9 @@ test('Images that name no place: only names count, and the shot may leave the sc
   const { storyboard } = buildStoryboard(run, [sceneClip(3, 3, 3, 'A shot.'), sceneClip(4, 4, 4, 'A shot.')], DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS);
   const refs = storyboard.stages[1].tasks.map((task) => (task.params.image_refs as string[] | undefined) ?? []);
   assert.deepEqual(refs, [['@loc_L4'], []]);
+  // An open clip whose prompt stages it in the hall after all (its pendulum, its colonnade) gets the hall's picture.
+  const staged = buildStoryboard(run, [sceneClip(4, 4, 4, 'A dark boat drifts past the colossal pendulum beneath the arched colonnade.')], DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS);
+  assert.deepEqual(staged.storyboard.stages[1].tasks[0].params.image_refs, ['@loc_L4']);
 });
 
 test('A clip of a memory and then the present is staged where the story goes on', () => {
@@ -2188,4 +2192,35 @@ test('Look wording, foreign water, broken story facts, mixed light, impossible v
   const found = checkSceneClips(sc, '', t.characters, t.locations, checkContextFor(t)).get(2)!.map((i) => i.rule);
   assert.ok(found.includes('establishing_mid_scene'));
   assert.ok(found.includes('story_fact'));
+});
+
+test('A clip whose two lines put people in two places is split when both halves can be rendered', () => {
+  const t = idTreatment(
+    {
+      1: 'In L1, C1 hunches over her phone.',
+      2: 'In L2, C1 stands tall at the head of the table.',
+      3: 'In L1, C1 hunches again.',
+      4: 'In L1, rain beads on the glass.',
+    },
+    [{ number: 1, first_cue: 1, last_cue: 4, location: 'L1', characters: ['C1'], idea: 'Lena.' }]
+  );
+  assert.deepEqual(placeBreaks(t), [2, 3]);
+  const srt = [1, 2, 3, 4]
+    .map((n, i) => `${n}\n00:00:${String(i * 5).padStart(2, '0')},000 --> 00:00:${String(i * 5 + 5).padStart(2, '0')},000\nLine ${n}.\n`)
+    .join('\n');
+  const { cues } = parseSrt(srt);
+  const settings = { ...DEFAULT_CUT_SETTINGS, frameGrid: 'minimax_h3' as const, mergeMinSeconds: 8 };
+  const groups = (breaks: number[]) =>
+    planCut(cues, settings, { ...DEFAULT_BRANDING, enabled: false }, [1], breaks).clips.map((c) => [c.firstCue, c.lastCue]);
+  // Five-second lines merge in pairs, which puts the boardroom and the car in one take.
+  assert.deepEqual(groups([]), [[1, 2], [3, 4]]);
+  // At the place changes the cut starts new clips, down to the grid's minimum (4.5 s on this grid).
+  assert.deepEqual(groups(placeBreaks(t)), [[1, 1], [2, 2], [3, 4]]);
+});
+
+test('A thing the story keeps swinging is a story fact, and showing it at rest is flagged', () => {
+  const t = idTreatment({ 1: 'In L1, a small brass charm swings from the mirror cord.', 2: 'In L1, C1 waits.' }, []);
+  assert.deepEqual(storyFacts(t, 'L1', 2), ['charm still swinging']);
+  assert.equal(storyFactIssues('A small charm hangs still from the mirror.', 'charm still swinging')[0].rule, 'story_fact');
+  assert.deepEqual(storyFactIssues('The charm sways gently on its cord.', 'charm still swinging'), []);
 });

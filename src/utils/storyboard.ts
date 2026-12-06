@@ -17,7 +17,7 @@ import type {
   TreatmentScene,
 } from '../types';
 import { assembleFinalPrompt, checkModelGridMismatch, parseLoras } from './exporter';
-import { clipBeats, clipSettingId, expandIdsInImage, locationPhrase, type ClipBeat } from './treatment';
+import { clipBeats, clipSettingFor, expandIdsInImage, isOpenSetting, locationPhrase, type ClipBeat } from './treatment';
 import { stripBuzzwords } from './checker';
 import { getFrameGrid } from './frameGrid';
 
@@ -389,7 +389,9 @@ export function buildStoryboard(
     const beats: ClipBeat[] = isBrand ? [] : clipBeats(clip, treatment, scene);
     const named = Array.from(new Set(beats.flatMap((b) => b.characterIds)));
     const characters = isBrand ? [] : charactersInClip(clip.prompt, scene, treatment.characters, named);
-    const location = isBrand ? undefined : locationsById.get(clipSettingId(beats, scene) || '');
+    const setting = isBrand ? undefined : locationsById.get(clipSettingFor(clip, treatment, scene, beats) || '');
+    // A clip whose images belong to no place is drawn on a plain backdrop: no location picture to pull it in.
+    const location = setting && !isOpenSetting(beats, setting) ? setting : undefined;
     return { scene, beats, characters, location };
   });
 

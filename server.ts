@@ -59,10 +59,11 @@ const SCHEMAS: Record<string, Schema> = {
             name: { type: Type.STRING },
             kind: { type: Type.STRING },
             lines: { type: Type.STRING },
+            pronoun: { type: Type.STRING, enum: ['he', 'she', 'they'] },
             tag: { type: Type.STRING },
             appearance: { type: Type.STRING },
           },
-          required: ['id', 'name', 'kind', 'tag', 'appearance'],
+          required: ['id', 'name', 'kind', 'pronoun', 'tag', 'appearance'],
         },
       },
       locations: {

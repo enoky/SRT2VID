@@ -442,6 +442,42 @@ export function repeatedTagIssues(prompt: string, characters: TreatmentCharacter
   return result;
 }
 
+const PRONOUN_FORMS: Record<'he' | 'she' | 'they', RegExp> = {
+  he: /\b(?:he|him|his|himself)\b/i,
+  she: /\b(?:she|her|hers|herself)\b/i,
+  they: /\b(?:they|them|their|theirs|themselves|themself)\b/i,
+};
+
+/**
+ * A character called by another pronoun than the treatment gives them ("the student... his cloak" in one clip,
+ * "their cloak" in the next). Checked only where the prompt names one character by tag, so the pronouns are
+ * theirs; "they" is caught only as "their" before a word of the tag (their cloak), since it often means things.
+ */
+export function pronounIssues(prompt: string, characters: TreatmentCharacter[]): ClipIssue[] {
+  const lower = prompt.toLowerCase();
+  const named = characters.filter((c) => {
+    const tag = (c.tag || '').trim().replace(/^(?:the|a|an)\s+/i, '').toLowerCase();
+    return tag.length > 0 && lower.includes(tag);
+  });
+  if (named.length !== 1 || !named[0].pronoun) return [];
+  const c = named[0];
+  const own = c.pronoun!;
+  const tagWords = (c.tag.toLowerCase().match(/[a-z]+/g) ?? []).filter((w) => w.length >= 4 && w !== 'with');
+  const wrong = (['he', 'she', 'they'] as const).find((p) => {
+    if (p === own) return false;
+    if (p !== 'they') return PRONOUN_FORMS[p].test(prompt);
+    return tagWords.some((w) => new RegExp(`\\btheir\\s+(?:[a-z-]+\\s+)?${w}\\b`, 'i').test(prompt));
+  });
+  if (!wrong) return [];
+  return [
+    {
+      rule: 'pronoun',
+      severity: 'warning',
+      message: `${c.name} is "${own}" in this treatment, but the prompt says "${wrong}"; keep one pronoun across clips.`,
+    },
+  ];
+}
+
 /**
  * A location's name written into a prompt ("the Starfield Observatory"): the video model has never heard of
  * it, so those words draw nothing. Names of two words or more, with their capitals.
@@ -491,6 +527,7 @@ export function checkSceneClips(
     if (trimmed) {
       clipIssues.push(...repeatedTagIssues(trimmed, characters));
       clipIssues.push(...locationNameIssues(trimmed, locations));
+      clipIssues.push(...pronounIssues(trimmed, characters));
 
       // Fixed style words check
       if (hasFixedStyle) {
@@ -587,9 +624,69 @@ export function analyzeVisualVariety(
   return stats.sort((a, b) => b.count - a.count);
 }
 
+const COMPOSITION_SKIP = new Set(
+  'suspended standing seated hanging framing sitting rising looming towering glowing resting the a an and'.split(' ')
+);
+const SHOT_SIZES: Array<[RegExp, string]> = [
+  [/\b(?:close|macro|tight)\b/, 'close'],
+  [/\bmedium\b/, 'medium'],
+  [/\b(?:wide|establishing|distant)\b/, 'wide'],
+];
+
+function subjectIn(prompt: string, plane: 'foreground' | 'midground'): string | undefined {
+  const m = prompt.toLowerCase().match(new RegExp(`([a-z' -]{0,60}?)\\s+(?:in|framing|filling|dominating)\\s+the\\s+${plane}`));
+  if (!m) return undefined;
+  const words = (m[1].match(/[a-z]+/g) ?? []).filter((w) => !COMPOSITION_SKIP.has(w) && !w.endsWith('ly'));
+  return words[words.length - 1];
+}
+
+/**
+ * A prompt's composition: its shot size and what fills its foreground and midground ("wide", "arches",
+ * "pendulum"), or undefined when it does not lay out both planes.
+ */
+export function compositionOf(prompt: string): { size?: string; front: string; middle: string } | undefined {
+  const front = subjectIn(prompt, 'foreground');
+  const middle = subjectIn(prompt, 'midground');
+  if (!front || !middle) return undefined;
+  const head = prompt.toLowerCase().slice(0, 80);
+  const size = SHOT_SIZES.find(([re]) => re.test(head))?.[1];
+  return { size, front, middle };
+}
+
+/**
+ * Clips a few apart with the same composition: the same shot size and the same things in front and in the
+ * middle (two wide shots of the stone arches before the pendulum). However differently the rest is worded,
+ * they read as one shot played twice.
+ */
+export function sameCompositionIssues(clips: ClipRecord[], window = 4): Map<number, ClipIssue[]> {
+  const story = clips.filter((c) => c.source !== 'brand' && c.prompt.trim());
+  const comps = story.map((c) => compositionOf(c.prompt));
+  const result = new Map<number, ClipIssue[]>();
+  for (let i = 0; i < story.length; i++) {
+    const a = comps[i];
+    if (!a) continue;
+    for (let j = Math.max(0, i - window); j < i; j++) {
+      const b = comps[j];
+      if (!b || a.size !== b.size || a.front !== b.front || a.middle !== b.middle) continue;
+      result.set(story[i].index, [
+        {
+          rule: 'same_composition',
+          severity: 'warning',
+          message: `framed like clip ${story[j].index} (${a.size ? `${a.size}, ` : ''}${a.front} in front, ${a.middle} in the middle); change the shot size, angle or what fills the frame`,
+        },
+      ]);
+      break;
+    }
+  }
+  return result;
+}
+
+const RUN_RULES = new Set(['motif_overuse', 'same_composition']);
+
 export function overlayRunVarietyIssues(clips: ClipRecord[]): ClipRecord[] {
   const stats = analyzeVisualVariety(clips);
   const warningsByClip = new Map<number, ClipIssue[]>();
+  for (const [clipIdx, list] of sameCompositionIssues(clips)) warningsByClip.set(clipIdx, [...list]);
 
   for (const stat of stats) {
     if (!stat.saturated) continue;
@@ -608,7 +705,7 @@ export function overlayRunVarietyIssues(clips: ClipRecord[]): ClipRecord[] {
 
   return clips.map((clip) => {
     if (clip.source === 'brand') return clip;
-    const baseIssues = clip.issues.filter((i) => i.rule !== 'motif_overuse');
+    const baseIssues = clip.issues.filter((i) => !RUN_RULES.has(i.rule));
     const extra = warningsByClip.get(clip.index);
     if (!extra || extra.length === 0) {
       return baseIssues.length === clip.issues.length ? clip : { ...clip, issues: baseIssues };

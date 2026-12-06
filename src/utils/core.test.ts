@@ -20,6 +20,8 @@ import {
   issues,
   locationNameIssues,
   overlayRunVarietyIssues,
+  pronounIssues,
+  sameCompositionIssues,
   stripBuzzwords,
   targetWords,
 } from './checker';
@@ -52,7 +54,10 @@ import {
 import {
   buildSceneUserMessage,
   clipBeats,
+  clipSettingFor,
   clipSettingId,
+  isOpenSetting,
+  standInWarnings,
   defensiveJsonParse,
   expandIdsInImage,
   getAllowedCharacters,
@@ -595,6 +600,22 @@ test('Acceptance check 6: Exported queue.json is a bare array with exact keys an
   assert.equal(manifest.clip_count, clips.length);
   const csv = buildManifestCsv(manifest.clips);
   assert.equal(csv.startsWith('\uFEFFrender_order,queue_id,'), true);
+
+  // The manifest says which way each prompt was written: for reference pictures or not.
+  const story = clips.filter((c) => c.source !== 'brand');
+  const marked = clips.map((c) =>
+    c === story[0] ? { ...c, prompt: 'A shot.', writtenForReferences: true }
+    : c === story[1] ? { ...c, prompt: 'A shot.', writtenForReferences: false }
+    : c === story[2] ? { ...c, prompt: 'A shot.' }
+    : c
+  );
+  const withModes = buildManifestJson(dummyRun, marked, DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS);
+  assert.deepEqual(
+    withModes.clips.filter((r) => [story[0], story[1], story[2]].some((c) => c.index === r.render_order)).map((r) => r.for_references),
+    ['yes', 'no', '']
+  );
+  assert.equal(withModes.prompts_written_for_references.yes, 1);
+  assert.equal(withModes.prompts_written_for_references.no, 1);
 });
 
 test('Defensive JSON parser strips code fences and trailing commas, and repairScenes covers chunk without gaps', () => {
@@ -1802,4 +1823,147 @@ test('Windows onto another place and location names are flagged', () => {
   ];
   assert.equal(locationNameIssues('A close-up frames the Starfield Observatory as brass rings turn.', locations)[0]?.rule, 'location_name');
   assert.deepEqual(locationNameIssues('A close-up frames an open stone terrace as the boardroom lights dim.', locations), []);
+});
+
+function sceneClip(index: number, firstCue: number, lastCue: number, prompt = ''): ClipRecord {
+  return {
+    id: `c${index}`, runId: 'r', index, firstCue, lastCue, partIndex: 1, partTotal: 1, frames: 158, actualSeconds: 6.58,
+    narration: 'line', prompt, source: 'ai', status: 'ready', issues: [], rewritten: false,
+  } as unknown as ClipRecord;
+}
+
+test('Images that name no place: only names count, and the shot may leave the scene place for a plain backdrop', () => {
+  const scenes: Treatment['scenes'] = [
+    { number: 1, first_cue: 1, last_cue: 1, location: 'L1', characters: ['C1'], idea: 'Lena in her car.' },
+    { number: 2, first_cue: 2, last_cue: 4, location: 'L4', characters: [], idea: 'The pendulum hall.' },
+  ];
+  const t = idTreatment(
+    {
+      1: 'In L1, C1 grips the wheel.',
+      2: 'A paper disc turns, showing a moon above dark water.',
+      3: 'In L4, the pendulum sweeps.',
+      4: 'A billowing sail drives a dark boat forward.',
+    },
+    scenes
+  );
+  // In a treatment that writes IDs, two of a place's description words ("moon", "water") are only a guess.
+  assert.equal(resolveImagePlaces(t).get(2), undefined);
+  // A place's name noun still counts.
+  assert.deepEqual(resolveImagePlaces({ ...t, images: { ...t.images, 4: 'A dark boat drifts under the stairway.' } }).get(4), { locationId: 'L5', source: 'words' });
+
+  const scene = scenes[1];
+  const hall = t.locations.find((l) => l.id === 'L4');
+  assert.equal(isOpenSetting(clipBeats({ firstCue: 4, lastCue: 4 }, t, scene), hall), true);
+  assert.equal(isOpenSetting(clipBeats({ firstCue: 3, lastCue: 4 }, t, scene), hall), false);
+  // A story place is never open: its metaphors are carried by its own objects.
+  assert.equal(isOpenSetting(clipBeats({ firstCue: 4, lastCue: 4 }, t, scene), t.locations[0]), false);
+
+  const msg = buildSceneUserMessage({ treatment: t, scene, sceneClips: [sceneClip(4, 4, 4), sceneClip(3, 3, 3)] });
+  assert.match(msg, /clip 4 \|[^\n]*setting: open \(Hall of the Colossal Pendulum \[symbolic place\] only if what the images show belongs there/);
+  assert.match(msg, /clip 3 \|[^\n]*setting: Hall of the Colossal Pendulum \[symbolic place\] \|/);
+
+  // The open clip gets no location picture; the clip set in the hall by ID does.
+  const run = { id: 'r', name: 'x', srtFileName: 'x.srt', treatment: t } as unknown as RunRecord;
+  const { storyboard } = buildStoryboard(run, [sceneClip(3, 3, 3, 'A shot.'), sceneClip(4, 4, 4, 'A shot.')], DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS);
+  const refs = storyboard.stages[1].tasks.map((task) => (task.params.image_refs as string[] | undefined) ?? []);
+  assert.deepEqual(refs, [['@loc_L4'], []]);
+});
+
+test('A clip of a memory and then the present is staged where the story goes on', () => {
+  const scenes: Treatment['scenes'] = [
+    { number: 1, first_cue: 1, last_cue: 4, location: 'L1', characters: ['C1'], idea: 'Lena in her car.' },
+  ];
+  const t = idTreatment(
+    {
+      1: 'In L2, C1 stands tall before the board.',
+      2: 'In L1, C1 hunches over her phone.',
+      3: 'In L4, the pendulum sweeps.',
+      4: "In L1, C1's thumb circles the screen.",
+    },
+    scenes
+  );
+  const scene = scenes[0];
+  const beats = clipBeats({ firstCue: 1, lastCue: 2 }, t, scene);
+  // Both images name their place and show Lena; the story has her in the car next.
+  assert.equal(clipSettingFor({ firstCue: 1, lastCue: 2 }, t, scene), 'L1');
+  // Without knowing where the story goes on, the first image keeps its claim, as before.
+  assert.equal(clipSettingId(beats, scene), 'L2');
+});
+
+test('Images without people that keep showing the same thing in one place are repeats', () => {
+  const t = idTreatment(
+    {
+      1: 'In L4, the colossal pendulum sweeps across the vaulted hall.',
+      2: 'In L1, C1 grips the wheel.',
+      3: 'In L5, water ripples below the stairs.',
+      4: 'In L4, the great pendulum swings from amber into indigo.',
+      5: 'In L1, the brass charm swings beneath the mirror.',
+      6: 'In L1, the brass charm swings in smaller arcs.',
+      7: 'In L4, the heavy pendulum bob swoops low across the floor.',
+      8: 'In L1, the brass charm hangs nearly still.',
+      9: 'In L4, a stone bridge spans the dark.',
+    },
+    []
+  );
+  const runs = repeatedImageRuns(t);
+  assert.deepEqual(runs.map((r) => [r.cues, r.subject, r.locationId, r.characterIds]), [[[1, 4, 7], 'pendulum', 'L4', []]]);
+  // The charm in the car is the story going on, line after line.
+});
+
+test('Clips a few apart with the same composition are flagged', () => {
+  const clips = [
+    sceneClip(1, 1, 1, 'A high-angle wide establishing frame looks into a vaulted chamber, with ribbed stone arches in the foreground, a colossal pendulum suspended in the midground, and a void behind. The pendulum sweeps.'),
+    sceneClip(2, 2, 2, 'A tight close-up frames a brass bob in the foreground and a stone pillar in the midground as it swings past.'),
+    sceneClip(3, 3, 3, 'A wide establishing frame looks side-on into a vast chamber, with dark stone arches in the foreground, a brass pendulum in the midground, and a glowing void behind. The bob swoops low.'),
+    sceneClip(4, 4, 4, 'A medium shot frames dark stone arches in the foreground and a brass pendulum in the midground as light pulses.'),
+  ];
+  const flagged = sameCompositionIssues(clips);
+  assert.deepEqual([...flagged.keys()], [3]);
+  assert.match(flagged.get(3)![0].message, /framed like clip 1 \(wide, arches in front, pendulum in the middle\)/);
+  const overlaid = overlayRunVarietyIssues(clips);
+  assert.deepEqual(overlaid.find((c) => c.index === 3)!.issues.map((i) => [i.rule, i.severity]), [['same_composition', 'warning']]);
+  // Run checks are recomputed, never stacked.
+  assert.equal(overlayRunVarietyIssues(overlaid).find((c) => c.index === 3)!.issues.length, 1);
+});
+
+test('Each character keeps one pronoun: in the treatment text, the shot message and the checker', () => {
+  const t = idTreatment({ 1: 'In L4, C2 raises his staff.' }, [
+    { number: 1, first_cue: 1, last_cue: 1, location: 'L4', characters: ['C2'], idea: 'Hermes.' },
+  ]);
+  t.characters[0].pronoun = 'she';
+  t.characters[1].pronoun = 'he';
+  const text = serializeTreatment(t);
+  assert.match(text, /C2 \| Hermes \| recurring \| he \| the robed master with staff \| Shadow figure\./);
+  const back = parseTreatmentText(text, 1, 10, '', false).treatment!;
+  assert.deepEqual(back.characters.map((c) => [c.pronoun, c.tag]), [['she', 'the woman in the trench coat'], ['he', 'the robed master with staff']]);
+  // Older treatments have no pronoun column.
+  const oldText = text.replace(' | she | ', ' | ').replace(' | he | ', ' | ');
+  assert.match(oldText, /C1 \| Lena \| recurring \| the woman in the trench coat \|/);
+  const old = parseTreatmentText(oldText, 1, 10, '', false).treatment!;
+  assert.deepEqual([old.characters[0].pronoun, old.characters[0].tag], [undefined, 'the woman in the trench coat']);
+
+  const msg = buildSceneUserMessage({ treatment: t, scene: t.scenes[0], sceneClips: [sceneClip(1, 1, 1)] });
+  assert.match(msg, /Hermes \| tag: the robed master with staff \| pronoun: he/);
+
+  const chars = t.characters;
+  assert.equal(pronounIssues('The robed master with staff lifts his arm as his robe sways.', chars).length, 0);
+  assert.match(pronounIssues('The robed master with staff lifts their staff slowly.', chars)[0].message, /Hermes is "he".*"they"/);
+  assert.match(pronounIssues('The robed master with staff turns as she lowers the lamp.', chars)[0].message, /"she"/);
+  // "They" for things is fine.
+  assert.equal(pronounIssues('The robed master with staff watches the waves as they crash.', chars).length, 0);
+  // Two named people: the pronouns could be either's.
+  assert.equal(pronounIssues('The robed master with staff faces the woman in the trench coat as she turns.', chars).length, 0);
+});
+
+test('A stand-in who carries too many metaphors is flagged', () => {
+  const images: Record<number, string> = {};
+  for (let cue = 1; cue <= 18; cue++) images[cue] = `In L${3 + (cue % 3)}, a brass weight turns slowly.`;
+  for (const cue of [2, 5, 8, 11]) images[cue] = `In L4, C2 climbs the bridge.`;
+  for (const cue of [3, 9]) images[cue] = 'In L1, C1 grips the wheel.';
+  const t = idTreatment(images, []);
+  const warnings = standInWarnings(t);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /^C2 \(Hermes\) is in 4 of 18 images, 4 of them in symbolic places/);
+  // Without kinds there is no telling a stand-in from the story's person.
+  assert.deepEqual(standInWarnings(idTreatment(images, [], false)), []);
 });

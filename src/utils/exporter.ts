@@ -202,6 +202,8 @@ export interface ManifestClipRow {
   flags: string;
   prompt: string;
   narration: string;
+  /** "yes" when the AI wrote the prompt for reference pictures, "no" when not, "" when not recorded. */
+  for_references: string;
 }
 
 export function buildManifestJson(
@@ -241,7 +243,9 @@ export function buildManifestJson(
     flags: formatFlagsSummary(clip.issues),
     prompt: assembleFinalPrompt(clip.prompt, style, loras),
     narration: clip.narration,
+    for_references: clip.writtenForReferences === undefined ? '' : clip.writtenForReferences ? 'yes' : 'no',
   }));
+  const storyRows = clips.filter((c) => c.source !== 'brand' && c.prompt.trim());
 
   return {
     generated_by: 'LTX Prompt Queue',
@@ -262,6 +266,12 @@ export function buildManifestJson(
     cut_settings: run.cutSettings,
     loras,
     style_line: style.line,
+    // Which way the prompts were written: people by tag with their look left to the reference picture, or not.
+    prompts_written_for_references: {
+      yes: storyRows.filter((c) => c.writtenForReferences === true).length,
+      no: storyRows.filter((c) => c.writtenForReferences === false).length,
+      not_recorded: storyRows.filter((c) => c.writtenForReferences === undefined).length,
+    },
     clips: rows,
   };
 }

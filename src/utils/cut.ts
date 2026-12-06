@@ -384,6 +384,7 @@ export function buildClipRecordsFromCut(
         status: prev.prompt.trim() ? 'ready' : 'pending',
         issues: prev.issues,
         rewritten: prev.rewritten,
+        ...(prev.writtenForReferences !== undefined ? { writtenForReferences: prev.writtenForReferences } : {}),
       };
     }
 

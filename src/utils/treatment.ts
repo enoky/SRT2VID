@@ -7,6 +7,7 @@ import {
   VISUAL_WORLD_OPTIONS,
 } from '../constants';
 import type {
+  CharacterPronoun,
   ClipRecord,
   CreativeDirectionSettings,
   LocationKind,
@@ -189,6 +190,40 @@ export function poseTagWarnings(characters: TreatmentCharacter[]): string[] {
   });
 }
 
+/**
+ * Characters who carry too much of the video's metaphor: shown in more than about one image in six, nearly
+ * all in symbolic places (a stand-in like the hooded student, not the story's own person). Every metaphor
+ * then looks like the last one. Needs location kinds.
+ */
+export function standInWarnings(treatment: Treatment, maxShare = 1 / 6): string[] {
+  const kinds = new Map(treatment.locations.map((l) => [l.id, l.kind]));
+  if (![...kinds.values()].some(Boolean)) return [];
+  const places = resolveImagePlaces(treatment);
+  const cues = Object.keys(treatment.images || {})
+    .map(Number)
+    .filter((cue) => (treatment.images[cue] || '').trim());
+  if (cues.length < 12) return [];
+  const warnings: string[] = [];
+  for (const c of treatment.characters) {
+    const shown = cues.filter((cue) => charactersNamedIn(treatment.images[cue], treatment.characters).includes(c.id));
+    const symbolic = shown.filter((cue) => {
+      const id = places.get(cue)?.locationId;
+      return id !== undefined && kinds.get(id) === 'symbolic';
+    });
+    if (shown.length > cues.length * maxShare && symbolic.length >= shown.length * 0.75) {
+      warnings.push(
+        `${c.id} (${c.name}) is in ${shown.length} of ${cues.length} images, ${symbolic.length} of them in symbolic places: one stand-in in that many metaphors makes them look alike. Give some of those lines an object, a place or another figure instead.`
+      );
+    }
+  }
+  return warnings;
+}
+
+export function normalizeCharacterPronoun(pronoun: string | undefined): CharacterPronoun | undefined {
+  const p = (pronoun || '').trim().toLowerCase();
+  return p === 'he' || p === 'she' || p === 'they' ? p : undefined;
+}
+
 export function normalizeLocationKind(kind: string | undefined): LocationKind | undefined {
   const k = (kind || '').trim().toLowerCase();
   if (k.startsWith('story')) return 'story';
@@ -224,7 +259,8 @@ export function buildCastBlock(
         c.firstNamedCue !== undefined
           ? ` [first named in line ${c.firstNamedCue}: never shown before it]`
           : '';
-      return `${c.id}: ${c.name} (${c.tag})${exampleTag}${namedTag}: ${c.appearance}`;
+      const pronoun = c.pronoun ? ` [${c.pronoun}]` : '';
+      return `${c.id}: ${c.name} (${c.tag})${pronoun}${exampleTag}${namedTag}: ${c.appearance}`;
     }),
   ].join('\n');
 
@@ -455,11 +491,12 @@ export function serializeTreatment(treatment: Treatment): string {
   lines.push(`Texture: ${treatment.look.texture}`);
   lines.push('');
   lines.push(
-    'CHARACTERS  (id | name | role: recurring, or example with its lines | short tag | full appearance)'
+    'CHARACTERS  (id | name | role: recurring, or example with its lines | pronoun | short tag | full appearance)'
   );
   for (const c of treatment.characters) {
     const role = c.kind === 'example' ? `example ${c.lines || ''}`.trim() : 'recurring';
-    lines.push(`${c.id} | ${c.name} | ${role} | ${c.tag} | ${c.appearance}`);
+    const pronoun = c.pronoun ? ` | ${c.pronoun}` : '';
+    lines.push(`${c.id} | ${c.name} | ${role}${pronoun} | ${c.tag} | ${c.appearance}`);
   }
   lines.push('');
   lines.push('LOCATIONS  (id | name | kind: story or symbolic | description)');
@@ -557,13 +594,16 @@ export function parseTreatmentText(
           kind === 'example'
             ? rolePart.replace(/^ex\w*\s*:?\s*/i, '').trim()
             : undefined;
-        const tag = parts[3];
-        const appearance = parts.slice(4).join(' | ').trim();
+        // "C1 | Lena | recurring | she | tag | appearance"; older treatments have no pronoun column.
+        const pronoun = parts.length >= 5 ? normalizeCharacterPronoun(parts[3]) : undefined;
+        const tag = parts[pronoun ? 4 : 3];
+        const appearance = parts.slice(pronoun ? 5 : 4).join(' | ').trim();
         characters.push({
           id,
           name,
           kind,
           ...(linesVal ? { lines: linesVal } : {}),
+          ...(pronoun ? { pronoun } : {}),
           tag,
           appearance,
         });
@@ -874,7 +914,12 @@ function buildPlaceIndex(treatment: Pick<Treatment, 'locations' | 'characters' |
   return { names, words };
 }
 
-function placeInWords(text: string, index: PlaceIndex, minScore = 1): string | undefined {
+/**
+ * namesOnly counts only the words of a place's name (its whole name, or the nouns that say what it is:
+ * "staircase", "observatory"), never its description: an image that leaves the ID out on purpose may still
+ * share a detail with some place ("a cut-paper disc with a crescent moon") without being set there.
+ */
+function placeInWords(text: string, index: PlaceIndex, minScore = 1, namesOnly = false): string | undefined {
   const lower = ` ${(text || '').toLowerCase().replace(/[^a-z0-9']+/g, ' ')} `;
   const whole = index.names.filter((n) => lower.includes(` ${n.name.replace(/[^a-z0-9']+/g, ' ')} `));
   if (whole.length === 1) return whole[0].id;
@@ -882,6 +927,7 @@ function placeInWords(text: string, index: PlaceIndex, minScore = 1): string | u
   const scores = new Map<string, number>();
   for (const w of new Set(placeWords(text))) {
     const hit = index.words.get(w);
+    if (hit && namesOnly && hit.weight < 2) continue;
     if (hit) scores.set(hit.id, (scores.get(hit.id) ?? 0) + hit.weight);
   }
   const ranked = [...scores].sort((a, b) => b[1] - a[1]);
@@ -944,9 +990,9 @@ export function resolveImagePlaces(treatment: PlacedImages): Map<number, ImagePl
     .filter((cue) => Number.isFinite(cue) && (treatment.images[cue] || '').trim())
     .sort((a, b) => a - b);
   const withIds = imageCues.filter((cue) => idsIn(treatment.images[cue], /\bL\d+\b/gi, knownIds).length > 0);
-  // A treatment that writes its places as IDs leaves an image without one placeless on purpose, so one or two
-  // of a place's words ("a dark table" -> the boardroom, "a calm pace" -> the calm rooftop) are only a guess;
-  // a place written out plainly still counts ("rain on parched desert sand, darkening the dunes").
+  // A treatment that writes its places as IDs leaves an image without one placeless on purpose, so a place's
+  // words ("a dark table" -> the boardroom, "a crescent moon" -> the floating stairs) are only a guess; only a
+  // place's name, or a noun of it, still counts ("rain on parched desert sand" -> the Desert Mirror Horizon).
   const writesIds = withIds.length >= imageCues.length / 3;
   const people = new Map<number, string[]>();
   const named = new Map<number, ImagePlace>();
@@ -959,7 +1005,7 @@ export function resolveImagePlaces(treatment: PlacedImages): Map<number, ImagePl
       named.set(cue, { locationId: known.get(ids[0])!, source: 'image' });
     } else {
       // A place in words moves the people shown there, so for them it takes the place's name or two of its things.
-      const place = placeInWords(raw, index, writesIds || shown.length > 0 ? 2 : 1);
+      const place = writesIds ? placeInWords(raw, index, 2, true) : placeInWords(raw, index, shown.length > 0 ? 2 : 1);
       if (place) named.set(cue, { locationId: place, source: 'words' });
     }
   }
@@ -1088,6 +1134,69 @@ export interface RepeatedImageRun {
   cues: number[];
   characterIds: string[];
   locationId?: string;
+  /** For a stretch of images without people: the thing they all show ("pendulum"). */
+  subject?: string;
+}
+
+/**
+ * Stretches of images without people that keep showing the same thing in the same place ("the pendulum sweeps"
+ * at 42, 45 and 48): count or more images in that place sharing a word for the thing, each within gap lines of
+ * the last. Words of the look (its colours, light, medium) and adverbs don't count; story places are left alone.
+ */
+function repeatedObjectRuns(
+  treatment: Treatment,
+  places: Map<number, ImagePlace>,
+  imageCues: number[],
+  storyPlaces: Set<string>,
+  count: number,
+  gap: number
+): RepeatedImageRun[] {
+  const look = treatment.look;
+  const lookWords = new Set(
+    look ? placeWords(`${look.style} ${look.palette} ${look.light} ${look.texture} ${look.camera}`) : []
+  );
+  // place -> word -> cues
+  const byPlace = new Map<string, Map<string, number[]>>();
+  for (const cue of imageCues) {
+    const raw = treatment.images[cue];
+    if (charactersNamedIn(raw, treatment.characters).length > 0 || showsUnnamedFigure(raw)) continue;
+    const scene = (treatment.scenes || []).find((s) => cue >= s.first_cue && cue <= s.last_cue);
+    const locationId = places.get(cue)?.locationId ?? scene?.location;
+    if (!locationId || storyPlaces.has(locationId)) continue;
+    const words = new Set(
+      placeWords(raw).filter((w) => w.length >= 4 && !w.endsWith('ly') && !lookWords.has(w) && !/^l\d+$/.test(w))
+    );
+    const byWord = byPlace.get(locationId) ?? new Map<string, number[]>();
+    for (const w of words) byWord.set(w, [...(byWord.get(w) ?? []), cue]);
+    byPlace.set(locationId, byWord);
+  }
+  const candidates: RepeatedImageRun[] = [];
+  for (const [locationId, byWord] of byPlace) {
+    for (const [word, cues] of byWord) {
+      let cluster: number[] = [];
+      const close = () => {
+        if (cluster.length >= count) {
+          candidates.push({ first: cluster[0], last: cluster[cluster.length - 1], cues: cluster, characterIds: [], locationId, subject: word });
+        }
+      };
+      for (const cue of cues) {
+        if (cluster.length > 0 && cue - cluster[cluster.length - 1] > gap) {
+          close();
+          cluster = [];
+        }
+        cluster.push(cue);
+      }
+      close();
+    }
+  }
+  // The longest stretches first; a line belongs to one stretch only.
+  candidates.sort((a, b) => b.cues.length - a.cues.length || a.first - b.first);
+  const taken = new Set<number>();
+  return candidates.filter((r) => {
+    if (r.cues.some((c) => taken.has(c))) return false;
+    r.cues.forEach((c) => taken.add(c));
+    return true;
+  });
 }
 
 /**
@@ -1095,9 +1204,10 @@ export interface RepeatedImageRun {
  * within gap lines of the last ("C5 on the plinth" at 53, 55 and 56, with the pendulum alone between). Their
  * clips come out near-identical however the images are worded. Once scenes exist, an unnamed figure counts
  * as the scene's cast member the story has in that place, as the shot writer will show it. Story places
- * are left alone: there each line is the story's next event.
+ * are left alone: there each line is the story's next event. Images without people count too, when they keep
+ * showing the same thing in the same place (repeatedObjectRuns, within objectGap lines).
  */
-export function repeatedImageRuns(treatment: Treatment, count = 3, gap = 2): RepeatedImageRun[] {
+export function repeatedImageRuns(treatment: Treatment, count = 3, gap = 2, objectGap = 3): RepeatedImageRun[] {
   const places = resolveImagePlaces(treatment);
   const storyPlaces = new Set(treatment.locations.filter((l) => l.kind === 'story').map((l) => l.id));
   const imageCues = Object.keys(treatment.images || {})
@@ -1137,6 +1247,7 @@ export function repeatedImageRuns(treatment: Treatment, count = 3, gap = 2): Rep
     }
     close();
   }
+  runs.push(...repeatedObjectRuns(treatment, places, imageCues, storyPlaces, count, objectGap));
   return runs.sort((a, b) => a.first - b.first);
 }
 
@@ -1177,16 +1288,25 @@ const PLACE_RANK: Record<PlaceSource, number> = { image: 0, words: 0, story: 1, 
  * The one place a clip is staged in. A clip is a single take, so when its lines' images are set in
  * different places it takes the place of an image that shows a person (people are hard to move elsewhere,
  * objects and light are easy): first one whose image names the place (by ID or in words), then one the
- * story placed them in, then one the scene placed them in. Without people, an image set by ID in a story
+ * story placed them in, then one the scene placed them in; between equals, the one where the story goes on
+ * after the clip in that place (continuesIn), else the first. Without people, an image set by ID in a story
  * place comes first (the story's events are literal and happen only there, while a metaphor can be carried
  * by that place's own objects), then any image's ID, then a place named in words, else the first image's
  * place, else the scene's location.
  */
-export function clipSettingId(beats: ClipBeat[], scene?: TreatmentScene): string | undefined {
+export function clipSettingId(
+  beats: ClipBeat[],
+  scene?: TreatmentScene,
+  continuesIn?: (beat: ClipBeat) => string | undefined
+): string | undefined {
   const rank = (b: ClipBeat) => PLACE_RANK[b.placeSource ?? 'image'];
-  const withPeople = beats
-    .filter((b) => b.characterIds.length > 0 && b.locationId)
-    .sort((a, b) => rank(a) - rank(b))[0];
+  const peopleBeats = beats.filter((b) => b.characterIds.length > 0 && b.locationId);
+  const best = Math.min(...peopleBeats.map(rank));
+  const tied = peopleBeats.filter((b) => rank(b) === best);
+  // Two images of people with equal claim (a memory of the boardroom, then Lena hunched in her car): the clip
+  // is staged in the image whose people the story goes on showing in that place, else in the first.
+  const goesOn = tied.filter((b) => continuesIn && continuesIn(b) === b.locationId);
+  const withPeople = goesOn[goesOn.length - 1] ?? tied[0];
   const byId = (b: ClipBeat) => Boolean(b.locationId) && (b.placeSource ?? 'image') === 'image';
   return (
     withPeople?.locationId ??
@@ -1195,6 +1315,55 @@ export function clipSettingId(beats: ClipBeat[], scene?: TreatmentScene): string
     beats.find((b) => b.locationId && b.placeSource === 'words')?.locationId ??
     beats.find((b) => b.locationId)?.locationId ??
     scene?.location
+  );
+}
+
+/**
+ * Where the story places some people next, after a line: the place of the first later image that shows one
+ * of them and has a place of its own or from the story (not just its scene's). Breaks a tie between two images of people in a clip.
+ */
+export function storyContinuesIn(
+  treatment: Treatment,
+  afterCue: number,
+  characterIds: string[]
+): string | undefined {
+  const people = new Set(characterIds);
+  if (people.size === 0) return undefined;
+  const places = resolveImagePlaces(treatment);
+  const later = Object.keys(treatment.images || {})
+    .map(Number)
+    // A scene's default place is not the story placing anyone.
+    .filter((cue) => cue > afterCue && places.has(cue) && places.get(cue)!.source !== 'scene')
+    .sort((a, b) => a - b);
+  for (const cue of later) {
+    if (charactersNamedIn(treatment.images[cue], treatment.characters).some((id) => people.has(id))) {
+      return places.get(cue)!.locationId;
+    }
+  }
+  return undefined;
+}
+
+/** clipSettingId for a clip, with the place its story goes on in to break a tie between its people. */
+export function clipSettingFor(
+  clip: Pick<ClipRecord, 'firstCue' | 'lastCue'>,
+  treatment: Treatment,
+  scene?: TreatmentScene,
+  beats: ClipBeat[] = clipBeats(clip, treatment, scene)
+): string | undefined {
+  return clipSettingId(beats, scene, (beat) => storyContinuesIn(treatment, clip.lastCue, beat.characterIds));
+}
+
+/**
+ * A clip whose images name no place and show nobody, in a scene set in a symbolic place: the scene's place is
+ * only a default there (a sailing boat is not in the observatory, a river does not run through the pendulum
+ * hall). The shot uses that place only when what the images show belongs in it, else a plain backdrop, and
+ * the clip gets no location picture.
+ */
+export function isOpenSetting(beats: ClipBeat[], setting?: TreatmentLocation): boolean {
+  return (
+    setting?.kind === 'symbolic' &&
+    beats.length > 0 &&
+    beats.every((b) => b.characterIds.length === 0 && (!b.locationId || b.placeSource === 'scene'))
   );
 }
 
@@ -1215,7 +1384,7 @@ export function shotsAlreadyShown(
   for (const clip of clips) {
     if (clip.source === 'brand' || excludeClipIndices.has(clip.index) || !clip.prompt.trim()) continue;
     const scene = treatment.scenes.find((s) => clip.firstCue >= s.first_cue && clip.firstCue <= s.last_cue);
-    const setting = clipSettingId(clipBeats(clip, treatment, scene), scene);
+    const setting = clipSettingFor(clip, treatment, scene);
     if (!setting || !wanted.has(setting.toUpperCase())) continue;
     const words = clip.prompt.trim().split(/\s+/);
     lines.push(`clip ${clip.index}: ${words.slice(0, 40).join(' ')}${words.length > 40 ? '…' : ''}`);
@@ -1228,7 +1397,7 @@ export function sceneSettingIds(treatment: Treatment, scene: TreatmentScene, sce
   const ids = new Set<string>();
   if (scene.location) ids.add(scene.location);
   for (const clip of sceneClips) {
-    const id = clipSettingId(clipBeats(clip, treatment, scene), scene);
+    const id = clipSettingFor(clip, treatment, scene);
     if (id) ids.add(id);
   }
   return ids;
@@ -1302,7 +1471,8 @@ export function buildSceneUserMessage(params: {
     id ? treatment.locations.find((l) => l.id.toUpperCase() === id.toUpperCase()) : undefined;
   const clipPlans = sceneClips.map((clip) => {
     const beats = clipBeats(clip, treatment, scene);
-    return { clip, beats, setting: findLocation(clipSettingId(beats, scene)) };
+    const setting = findLocation(clipSettingFor(clip, treatment, scene, beats));
+    return { clip, beats, setting, open: isOpenSetting(beats, setting) };
   });
   const loc = findLocation(scene.location);
   const locationLines = [
@@ -1319,6 +1489,11 @@ export function buildSceneUserMessage(params: {
       ...otherSettings.map((l) => `${l.name}${locationKindNote(l)}: ${l.description}`)
     );
   }
+  if (appearanceFromReferences) {
+    locationLines.push(
+      "Each setting's look comes from its reference picture: name it in a few words (a small car's cabin, a vaulted hall) and never recite its description."
+    );
+  }
   if ([loc, ...otherSettings].some((l) => l?.kind === 'story')) {
     locationLines.push(
       "A [story place] is where the narration's own story happens: show only what is really there, as the story has it at that line. A metaphor or abstract line staged there is carried by the place's own real objects, light, weather or the person's gesture (a charm swinging, rain on the glass, a hand going still), never by impossible changes or objects from elsewhere (no staircase rising from the dashboard, no tide in the room)."
@@ -1333,17 +1508,19 @@ export function buildSceneUserMessage(params: {
   const otherChars = allowed.filter((c) => !sceneCharIdSet.has(c.id.toUpperCase()));
 
   // With reference pictures, the picture carries the look: prompts name people and say what they do.
-  const castLine = (c: TreatmentCharacter) =>
-    appearanceFromReferences
-      ? `${c.name} | tag: ${characterPhrase(c)}`
-      : `${c.name} | tag: ${characterPhrase(c)} | full appearance: ${c.appearance}`;
+  const castLine = (c: TreatmentCharacter) => {
+    const pronoun = c.pronoun ? ` | pronoun: ${c.pronoun}` : '';
+    return appearanceFromReferences
+      ? `${c.name} | tag: ${characterPhrase(c)}${pronoun}`
+      : `${c.name} | tag: ${characterPhrase(c)}${pronoun} | full appearance: ${c.appearance}`;
+  };
   const appearanceRule = appearanceFromReferences
     ? 'each person\'s look comes from their reference picture, so never describe their face, hair, build or clothes: say only what they do'
     : 'full appearance at most once, for their first close shot in this scene';
   if (sceneChars.length > 0) {
     sections.push(
       [
-        `CHARACTERS (name each by their tag, word for word, the first time they appear in a prompt, then by he, she, they or the tag's last noun; never write the tag twice in one prompt; ${appearanceRule})`,
+        `CHARACTERS (name each by their tag, word for word, the first time they appear in a prompt, then by their pronoun or the tag's last noun; never write the tag twice in one prompt; ${appearanceRule})`,
         ...sceneChars.map(castLine),
       ].join('\n')
     );
@@ -1402,7 +1579,7 @@ export function buildSceneUserMessage(params: {
   // 10. CLIPS
   const charById = new Map(treatment.characters.map((c) => [c.id, c]));
   const clipLines = ['CLIPS'];
-  clipPlans.forEach(({ clip, beats, setting }, pos) => {
+  clipPlans.forEach(({ clip, beats, setting, open }, pos) => {
     const words = targetWords(clip.actualSeconds);
     const isHook = Boolean(openingHookClipIndices?.has(clip.index));
     const suggested = getSuggestedShot(pos, scene.number, clip.actualSeconds, {
@@ -1416,13 +1593,17 @@ export function buildSceneUserMessage(params: {
     } else if (beats.length === 1) {
       showDirective = `show: ${beats[0].text}`;
     } else {
-      const numberedBeats = beats.map((b, i) => `${i + 1}) ${b.text}`).join(' -> ');
+      const numberedBeats = `${beats.map((b, i) => `${i + 1}) ${b.text}`).join(' -> ')} (each beat keeps its own subject and action)`;
       const onePlace = beats.every((b) => !b.locationId || b.locationId === setting?.id);
       showDirective = onePlace
         ? `beats (one continuous take, no cuts): ${numberedBeats}`
         : `beats (one continuous take in its setting, no cuts; a beat planned elsewhere is carried by this setting's own objects, light, or the cast's gesture, never by that other place's landmarks and never by a reflection, mirror, screen or window showing it): ${numberedBeats}`;
     }
-    const settingField = setting ? ` | setting: ${setting.name}${locationKindNote(setting)}` : '';
+    const settingField = !setting
+      ? ''
+      : open
+        ? ` | setting: open (${setting.name}${locationKindNote(setting)} only if what the images show belongs there; otherwise a plain backdrop in the film's light and colours, holding only what the images show)`
+        : ` | setting: ${setting.name}${locationKindNote(setting)}`;
     // Who the planned images show. With images planned and nobody named, nobody is on screen.
     // A character the narration only names later stays off screen until then.
     const castIds = Array.from(new Set(beats.flatMap((b) => b.characterIds)));

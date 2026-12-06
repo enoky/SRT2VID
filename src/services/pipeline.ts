@@ -26,8 +26,10 @@ import {
   getStoryCues,
   groupClipsByScene,
   normalizeCharacterKind,
+  normalizeCharacterPronoun,
   normalizeLocationKind,
   poseTagWarnings,
+  standInWarnings,
   reconcileSceneCast,
   repeatedImageRuns,
   repairScenes,
@@ -89,6 +91,7 @@ interface LookResponse {
     name?: string;
     kind?: string;
     lines?: string;
+    pronoun?: string;
     tag?: string;
     appearance?: string;
   }>;
@@ -244,6 +247,7 @@ export async function runWriteTreatment(params: {
       name: (c.name || `Character ${idx + 1}`).trim(),
       kind,
       ...(kind === 'example' && c.lines ? { lines: String(c.lines).trim() } : {}),
+      ...(normalizeCharacterPronoun(c.pronoun) ? { pronoun: normalizeCharacterPronoun(c.pronoun) } : {}),
       tag: (c.tag || c.name || `figure ${idx + 1}`).trim(),
       appearance: (c.appearance || '').trim(),
     };
@@ -402,6 +406,7 @@ export async function runWriteTreatment(params: {
     direction,
   };
   const treatment = await varyRepeatedImages({ treatment: planned, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal });
+  for (const warning of standInWarnings(treatment)) onLog('warn', warning);
 
   // Re-cut after treatment ONLY if no story clip has a prompt yet
   const recut = maybeRecutForTreatment(run, clips, treatment, onLog);
@@ -415,7 +420,7 @@ export async function runWriteTreatment(params: {
 }
 
 /**
- * Gives new images to the lines where the same people keep appearing in the same place (repeatedImageRuns),
+ * Gives new images to the lines where the same people, or the same thing, keep appearing in the same place (repeatedImageRuns),
  * in one call, keeping the first of each stretch. Runs once the scenes exist, so an unnamed figure counts as
  * the scene's cast member it will be drawn as. If the call fails, the images stay as planned.
  */
@@ -442,9 +447,10 @@ async function varyRepeatedImages(params: {
       const mark = fixable.has(cue) ? 'image (new)' : 'image';
       lines.push(`[${cue}] ${cueText.get(cue) ?? ''}\n     ${mark}: ${image}`);
     }
-    return `Lines ${r.first} to ${r.last} (${r.characterIds.join(', ')}${r.locationId ? ` in ${r.locationId}` : ''}):\n${lines.join('\n')}`;
+    const who = r.characterIds.length > 0 ? r.characterIds.join(', ') : `the ${r.subject ?? 'same thing'}, nobody in it`;
+    return `Lines ${r.first} to ${r.last} (${who}${r.locationId ? ` in ${r.locationId}` : ''}):\n${lines.join('\n')}`;
   });
-  const varyUser = `${directionBlock}\n\n${castBlock}\n\nREPEATED IMAGES: in each stretch below, the same people keep appearing in the same place, so their clips would look the same. Replace every image marked (new) with one that looks clearly different from the others in its stretch: another scale (the hands alone, the object they hold, the place without them, a wide of the whole room), that line's own claim, or an everyday echo of it. Keep each new image in that line's place and keep the people where the story has them; keep the narration's exact details. An unnamed figure counts as that stretch's person.\n\n${groups.join('\n\n')}\n\nGive a new image for every line marked (new), and only for those.`;
+  const varyUser = `${directionBlock}\n\n${castBlock}\n\nREPEATED IMAGES: in each stretch below, the same people, or the same thing with nobody in it, keep appearing in the same place, so their clips would look the same. Replace every image marked (new) with one that looks clearly different from the others in its stretch: another scale (the hands alone, the object they hold, the place without them, a wide of the whole room, the thing's shadow or a close detail of it), that line's own claim, or an everyday echo of it. Keep each new image in that line's place and keep the people where the story has them; keep the narration's exact details. An unnamed figure counts as that stretch's person.\n\n${groups.join('\n\n')}\n\nGive a new image for every line marked (new), and only for those.`;
 
   let res: ImagesResponse;
   try {
@@ -699,6 +705,7 @@ export async function runWritePrompts(params: {
           clip.status = text ? 'ready' : 'failed';
           clip.error = text ? undefined : 'Model omitted this clip from its response.';
           clip.rewritten = false;
+          clip.writtenForReferences = Boolean(appearanceFromReferences);
         }
 
         // First check
@@ -771,6 +778,7 @@ export async function runWritePrompts(params: {
                 clip.source = 'ai';
                 clip.status = 'ready';
                 clip.error = undefined;
+                clip.writtenForReferences = Boolean(appearanceFromReferences);
               }
               clip.rewritten = true;
             }
@@ -946,6 +954,7 @@ export async function runRegenerateSingleClip(params: {
           status: 'ready' as const,
           error: undefined,
           rewritten: true,
+          writtenForReferences: Boolean(appearanceFromReferences),
         }
       : c
   );

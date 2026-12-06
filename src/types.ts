@@ -227,6 +227,11 @@ export interface ClipRecord extends CutClipPlan {
   issues: ClipIssue[];
   rewritten: boolean;
   sceneNumber?: number;
+  /**
+   * Whether the AI wrote this prompt for reference pictures (people named by tag, their look left to the
+   * picture) or with their full appearance. Missing on prompts written before this was recorded.
+   */
+  writtenForReferences?: boolean;
 }
 
 export interface TreatmentLook {
@@ -237,6 +242,8 @@ export interface TreatmentLook {
   texture: string;
 }
 
+export type CharacterPronoun = 'he' | 'she' | 'they';
+
 export interface TreatmentCharacter {
   id: string;
   name: string;
@@ -244,6 +251,8 @@ export interface TreatmentCharacter {
   lines?: string;
   tag: string;
   appearance: string;
+  /** The pronoun every prompt uses for them, so parallel scenes never disagree. Missing on older treatments. */
+  pronoun?: CharacterPronoun;
   /**
    * The first story line that says this character's proper name ("Tat", "Lena"), when it does. They are
    * never shown before it: a person the narration has not introduced yet would confuse the viewer.

@@ -465,6 +465,7 @@ export default function App() {
         error: undefined,
         issues: [],
         rewritten: false,
+        writtenForReferences: undefined,
       };
     });
     await persistRunState(curRun, nextClips);

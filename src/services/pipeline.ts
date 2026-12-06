@@ -26,7 +26,10 @@ import {
   getStoryCues,
   groupClipsByScene,
   normalizeCharacterKind,
+  normalizeLocationKind,
+  poseTagWarnings,
   reconcileSceneCast,
+  repeatedImageRuns,
   repairScenes,
   resolveCreativeDirection,
   sceneSettingIds,
@@ -91,6 +94,7 @@ interface LookResponse {
   }>;
   locations?: Array<{
     id?: string;
+    kind?: string;
     name?: string;
     description?: string;
   }>;
@@ -204,11 +208,13 @@ export async function runWriteTreatment(params: {
     id: (l.id || `L${idx + 1}`).trim(),
     name: (l.name || `Location ${idx + 1}`).trim(),
     description: (l.description || '').trim(),
+    ...(normalizeLocationKind(l.kind) ? { kind: normalizeLocationKind(l.kind) } : {}),
   }));
 
   const fallbackLocation = locations[0]?.id || 'L1';
   const castBlock = buildCastBlock(look, characters, locations);
   onLog('info', 'look written');
+  for (const warning of poseTagWarnings(characters)) onLog('warn', warning);
 
   // Stage 6b: Chunks of story cues. Images go in order, each chunk told where the last left the story;
   // scenes then run in parallel, since every image is known by then.
@@ -271,10 +277,59 @@ export async function runWriteTreatment(params: {
     signal
   );
 
-  let completedChunks = 0;
-  const poolResult =
+  // Lines whose images show the same people in the same place over and over get new images, once.
+  const varyResult =
     imagesResult.aborted || imagesResult.stoppedByCap
       ? imagesResult
+      : await runPool(
+          [0],
+          1,
+          async () => {
+            const runs = repeatedImageRuns(placed());
+            if (runs.length === 0) return;
+            const cueText = new Map(storyCues.map((c) => [c.number, c.text]));
+            const groups = runs.map((r) => {
+              const lines = [];
+              for (let cue = r.first; cue <= r.last; cue++) {
+                const keep = cue === r.first ? ' (keep)' : '';
+                lines.push(`[${cue}] ${cueText.get(cue) ?? ''}\n     image${keep}: ${imagesByCue[cue] ?? ''}`);
+              }
+              return `Lines ${r.first} to ${r.last} (${r.characterIds.join(', ')}${r.locationId ? ` in ${r.locationId}` : ''}):\n${lines.join('\n')}`;
+            });
+            const varyUser = `${directionBlock}\n\n${castBlock}\n\nREPEATED IMAGES: in each group below, more than two lines in a row show the same people in the same place, so their clips would look the same. Keep each group's first image. Give every other line a new image that looks clearly different: another scale (the hands alone, the object they hold, the place without them, a wide of the whole room), that line's own claim, or an everyday echo of it. Keep the people where the story has them and keep the narration's exact details.\n\n${groups.join('\n\n')}\n\nGive a new image for every line not marked (keep), and only for those.`;
+            const fixable = new Set(runs.flatMap((r) => Array.from({ length: r.last - r.first }, (_, i) => r.first + 1 + i)));
+            let res: ImagesResponse;
+            try {
+              res = await askJson<ImagesResponse>(SYSTEM_IMAGES, varyUser, 'images', {
+                maxOutputTokens: 12000,
+                temperature: 0.7,
+                thinking: modelSettings.treatmentThinking,
+                label: 'Line images (varying repeats)',
+                signal,
+              });
+            } catch (err: unknown) {
+              if (err instanceof SpendingCapError || isAbortError(err) || signal?.aborted) throw err;
+              onLog('warn', `Could not vary the repeated images, so they stay as planned: ${err instanceof Error ? err.message : String(err)}`);
+              return;
+            }
+            let changed = 0;
+            for (const entry of res.images || []) {
+              const cueNum = typeof entry.cue === 'number' ? Math.trunc(entry.cue) : parseInt(String(entry.cue), 10);
+              const imgText = (entry.image || '').replace(/\s+/g, ' ').trim();
+              if (fixable.has(cueNum) && imgText) {
+                imagesByCue[cueNum] = imgText;
+                changed++;
+              }
+            }
+            onLog('info', `images: varied ${changed} repeated image${changed === 1 ? '' : 's'} in ${runs.length} stretch${runs.length === 1 ? '' : 'es'} (lines ${runs.map((r) => `${r.first}-${r.last}`).join(', ')})`);
+          },
+          signal
+        );
+
+  let completedChunks = 0;
+  const poolResult =
+    varyResult.aborted || varyResult.stoppedByCap
+      ? varyResult
       : await runPool(
           chunks,
           modelSettings.concurrency,
@@ -446,8 +501,10 @@ export async function runWritePrompts(params: {
   onSceneComplete: (updatedSceneClips: ClipRecord[], scenesDone: number, scenesTotal: number) => void;
   onLog: (level: 'info' | 'warn' | 'error', message: string) => void;
   signal?: AbortSignal;
+  /** Clips are rendered from reference pictures of the cast (the Ref2VA storyboard). */
+  appearanceFromReferences?: boolean;
 }): Promise<{ clips: ClipRecord[]; stoppedByCap: boolean; aborted: boolean }> {
-  const { modelSettings, askJson, onSceneComplete, onLog, signal } = params;
+  const { modelSettings, askJson, onSceneComplete, onLog, signal, appearanceFromReferences } = params;
   const treatment = withIntroductions(params.treatment, params.clips);
   const workingClips = assignSceneNumbers(
     params.clips.map((c) => ({ ...c })),
@@ -522,6 +579,7 @@ export async function runWritePrompts(params: {
       );
 
       const userMessage = buildSceneUserMessage({
+        appearanceFromReferences,
         treatment,
         scene,
         prevScene,
@@ -592,6 +650,7 @@ export async function runWritePrompts(params: {
           const rewriteMaxTokens = 8000 + 4 * rewriteWordSum;
 
           const rewriteMsg = buildSceneUserMessage({
+            appearanceFromReferences,
             treatment,
             scene,
             prevScene,
@@ -707,8 +766,10 @@ export async function runRegenerateSingleClip(params: {
   askJson: AskJsonFn;
   onLog: (level: 'info' | 'warn' | 'error', message: string) => void;
   signal?: AbortSignal;
+  /** Clips are rendered from reference pictures of the cast (the Ref2VA storyboard). */
+  appearanceFromReferences?: boolean;
 }): Promise<ClipRecord[]> {
-  const { allClips, targetClipIndex, modelSettings, askJson, onLog, signal } = params;
+  const { allClips, targetClipIndex, modelSettings, askJson, onLog, signal, appearanceFromReferences } = params;
   const treatment = withIntroductions(params.treatment, allClips);
   const target = allClips.find((c) => c.index === targetClipIndex);
   if (!target) {
@@ -768,6 +829,7 @@ export async function runRegenerateSingleClip(params: {
   );
 
   const userMsg = buildSceneUserMessage({
+    appearanceFromReferences,
     treatment,
     scene,
     prevScene,

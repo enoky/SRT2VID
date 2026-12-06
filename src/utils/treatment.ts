@@ -9,6 +9,7 @@ import {
 import type {
   ClipRecord,
   CreativeDirectionSettings,
+  LocationKind,
   SrtCue,
   StyleSettings,
   Treatment,
@@ -163,6 +164,43 @@ export function getAllowedCharacters(
   });
 }
 
+// Poses, actions and held props: what a character does in one shot, not how they look in every shot.
+const RE_POSE_WORD =
+  /\b(seated|sitting|sits|standing|stands|kneeling|kneels|knelt|crouching|crouched|squatting|lying|reclining|leaning|walking|running|striding|dancing|bowing|bowed|praying|meditating|holding|holds|clutching|clutches|gripping|grips|carrying|carries|raising|reaching|pointing|gesturing|outstretched|clasped|upraised|imploring)\b/gi;
+
+/** The pose and action words in a character tag ("the seated director" -> ["seated"]). */
+export function tagPoseWords(tag: string): string[] {
+  const found = (tag || '').toLowerCase().match(RE_POSE_WORD) || [];
+  return [...new Set(found)];
+}
+
+/**
+ * One note per character whose tag names a pose or action: a tag is repeated word for word in every
+ * prompt, so "the kneeling student" kneels even in the clip where he stands up.
+ */
+export function poseTagWarnings(characters: TreatmentCharacter[]): string[] {
+  return characters.flatMap((c) => {
+    const words = tagPoseWords(c.tag);
+    return words.length > 0
+      ? [
+          `${c.id}'s tag "${c.tag}" names a pose or action (${words.join(', ')}). Prompts repeat the tag in every clip, so it fights any other action: describe how they look instead (wardrobe, build, a feature they always have).`,
+        ]
+      : [];
+  });
+}
+
+export function normalizeLocationKind(kind: string | undefined): LocationKind | undefined {
+  const k = (kind || '').trim().toLowerCase();
+  if (k.startsWith('story')) return 'story';
+  if (k.startsWith('symbol')) return 'symbolic';
+  return undefined;
+}
+
+/** "[story place]" or "[symbolic place]" after a location's name, or '' when the treatment does not say. */
+export function locationKindNote(location: TreatmentLocation): string {
+  return location.kind ? ` [${location.kind} place]` : '';
+}
+
 export function buildCastBlock(
   look: TreatmentLook,
   characters: TreatmentCharacter[],
@@ -190,9 +228,12 @@ export function buildCastBlock(
     }),
   ].join('\n');
 
+  const kinds = locations.some((l) => l.kind)
+    ? ' ([story place]: where the narration\'s own story happens, for its real events and objects only; [symbolic place]: for metaphors and abstract lines)'
+    : '';
   const locLines = [
-    'LOCATIONS',
-    ...locations.map((l) => `${l.id}: ${l.name}: ${l.description}`),
+    `LOCATIONS${kinds}`,
+    ...locations.map((l) => `${l.id}: ${l.name}${locationKindNote(l)}: ${l.description}`),
   ].join('\n');
 
   return `${lookLines}\n\n${charLines}\n\n${locLines}`;
@@ -421,9 +462,9 @@ export function serializeTreatment(treatment: Treatment): string {
     lines.push(`${c.id} | ${c.name} | ${role} | ${c.tag} | ${c.appearance}`);
   }
   lines.push('');
-  lines.push('LOCATIONS  (id | name | description)');
+  lines.push('LOCATIONS  (id | name | kind: story or symbolic | description)');
   for (const l of treatment.locations) {
-    lines.push(`${l.id} | ${l.name} | ${l.description}`);
+    lines.push(l.kind ? `${l.id} | ${l.name} | ${l.kind} | ${l.description}` : `${l.id} | ${l.name} | ${l.description}`);
   }
   lines.push('');
   lines.push('SCENES  (number | cues | location | characters | idea)');
@@ -530,10 +571,13 @@ export function parseTreatmentText(
     } else if (section === 'locations') {
       const parts = line.split('|').map((p) => p.trim());
       if (parts.length >= 2) {
+        // "L1 | Car | story | description"; older treatments have no kind column.
+        const kind = parts.length >= 4 && /^(story|symbolic)$/i.test(parts[2]) ? normalizeLocationKind(parts[2]) : undefined;
         locations.push({
           id: parts[0],
           name: parts[1],
-          description: parts.slice(2).join(' | ').trim(),
+          ...(kind ? { kind } : {}),
+          description: parts.slice(kind ? 3 : 2).join(' | ').trim(),
         });
       }
     } else if (section === 'scenes') {
@@ -963,6 +1007,47 @@ export function buildWhereaboutsBlock(treatment: PlacedImages, beforeCue: number
   return `WHERE THE STORY LEFT ITS PEOPLE (keep each one there until the narration moves them):\n${lines.join('\n')}`;
 }
 
+export interface RepeatedImageRun {
+  first: number;
+  last: number;
+  characterIds: string[];
+  locationId?: string;
+}
+
+/**
+ * Stretches of more than maxRun consecutive lines whose images show the same people in the same place:
+ * the clips cut from them come out near-identical however the images are worded ("C5 on the plinth as the
+ * pendulum swings" five times over). Lines are consecutive when their cue numbers are; cues limits the
+ * check to some lines.
+ */
+export function repeatedImageRuns(treatment: PlacedImages, maxRun = 2, cues?: number[]): RepeatedImageRun[] {
+  const places = resolveImagePlaces(treatment);
+  const wanted = cues ? new Set(cues) : undefined;
+  const imageCues = Object.keys(treatment.images || {})
+    .map(Number)
+    .filter((cue) => Number.isFinite(cue) && (treatment.images[cue] || '').trim() && (!wanted || wanted.has(cue)))
+    .sort((a, b) => a - b);
+  const runs: RepeatedImageRun[] = [];
+  let run: (RepeatedImageRun & { key: string }) | null = null;
+  const close = () => {
+    if (run && run.last - run.first + 1 > maxRun) runs.push({ first: run.first, last: run.last, characterIds: run.characterIds, locationId: run.locationId });
+    run = null;
+  };
+  for (const cue of imageCues) {
+    const people = charactersNamedIn(treatment.images[cue], treatment.characters);
+    const locationId = places.get(cue)?.locationId;
+    const key = people.length > 0 ? `${[...people].sort().join('+')}@${locationId ?? '?'}` : '';
+    if (run && key && key === run.key && cue === run.last + 1) {
+      run.last = cue;
+      continue;
+    }
+    close();
+    if (key) run = { first: cue, last: cue, characterIds: people, locationId, key };
+  }
+  close();
+  return runs;
+}
+
 /** The planned images of a clip's lines, in order, with repeated images given once. */
 export function clipBeats(
   clip: Pick<ClipRecord, 'firstCue' | 'lastCue'>,
@@ -1067,6 +1152,8 @@ export function buildSceneUserMessage(params: {
   avoidMotifs?: string[];
   /** Openings of prompts already written for earlier clips in this location, so new shots compose differently. */
   alreadyShown?: string[];
+  /** Clips are rendered from reference pictures of the cast: their look comes from the picture, not the prompt. */
+  appearanceFromReferences?: boolean;
 }): string {
   const {
     treatment,
@@ -1079,6 +1166,7 @@ export function buildSceneUserMessage(params: {
     openingHookClipIndices,
     avoidMotifs,
     alreadyShown,
+    appearanceFromReferences,
   } = params;
   const sections: string[] = [];
 
@@ -1118,7 +1206,9 @@ export function buildSceneUserMessage(params: {
   });
   const loc = findLocation(scene.location);
   const locationLines = [
-    loc ? `LOCATION\n${loc.name}: ${loc.description}` : `LOCATION\n${scene.location}: primary setting for this scene`,
+    loc
+      ? `LOCATION\n${loc.name}${locationKindNote(loc)}: ${loc.description}`
+      : `LOCATION\n${scene.location}: primary setting for this scene`,
   ];
   const otherSettings = clipPlans
     .map((p) => p.setting)
@@ -1126,7 +1216,12 @@ export function buildSceneUserMessage(params: {
   if (otherSettings.length > 0) {
     locationLines.push(
       "OTHER SETTINGS, for the clips whose setting names them",
-      ...otherSettings.map((l) => `${l.name}: ${l.description}`)
+      ...otherSettings.map((l) => `${l.name}${locationKindNote(l)}: ${l.description}`)
+    );
+  }
+  if ([loc, ...otherSettings].some((l) => l?.kind === 'story')) {
+    locationLines.push(
+      "A [story place] is where the narration's own story happens: show only what is really there, as the story has it at that line. A metaphor or abstract line staged there is carried by the place's own real objects, light, weather or the person's gesture (a charm swinging, rain on the glass, a hand going still), never by impossible changes or objects from elsewhere (no staircase rising from the dashboard, no tide in the room)."
     );
   }
   sections.push(locationLines.join('\n'));
@@ -1137,11 +1232,19 @@ export function buildSceneUserMessage(params: {
   const sceneChars = allowed.filter((c) => sceneCharIdSet.has(c.id.toUpperCase()));
   const otherChars = allowed.filter((c) => !sceneCharIdSet.has(c.id.toUpperCase()));
 
+  // With reference pictures, the picture carries the look: prompts name people and say what they do.
+  const castLine = (c: TreatmentCharacter) =>
+    appearanceFromReferences
+      ? `${c.name} | tag: ${characterPhrase(c)}`
+      : `${c.name} | tag: ${characterPhrase(c)} | full appearance: ${c.appearance}`;
+  const appearanceRule = appearanceFromReferences
+    ? 'each person\'s look comes from their reference picture, so never describe their face, hair, build or clothes: say only what they do'
+    : 'full appearance at most once, for their first close shot in this scene';
   if (sceneChars.length > 0) {
     sections.push(
       [
-        'CHARACTERS (name each by their tag, word for word, the first time they appear in a prompt, then by he, she, they or the tag\'s last noun; never write the tag twice in one prompt; full appearance at most once, for their first close shot in this scene)',
-        ...sceneChars.map((c) => `${c.name} | tag: ${characterPhrase(c)} | full appearance: ${c.appearance}`),
+        `CHARACTERS (name each by their tag, word for word, the first time they appear in a prompt, then by he, she, they or the tag's last noun; never write the tag twice in one prompt; ${appearanceRule})`,
+        ...sceneChars.map(castLine),
       ].join('\n')
     );
   }
@@ -1150,7 +1253,7 @@ export function buildSceneUserMessage(params: {
     sections.push(
       [
         "OTHER CHARACTERS YOU MAY USE, only if a line's image calls for one",
-        ...otherChars.map((c) => `${c.name} | tag: ${characterPhrase(c)} | full appearance: ${c.appearance}`),
+        ...otherChars.map(castLine),
       ].join('\n')
     );
   }
@@ -1219,7 +1322,7 @@ export function buildSceneUserMessage(params: {
         ? `beats (one continuous take, no cuts): ${numberedBeats}`
         : `beats (one continuous take in its setting, no cuts; a beat planned elsewhere is carried by this setting's own objects, light, or the cast's gesture, never by that other place's landmarks and never by a reflection, mirror, screen or window showing it): ${numberedBeats}`;
     }
-    const settingField = setting ? ` | setting: ${setting.name}` : '';
+    const settingField = setting ? ` | setting: ${setting.name}${locationKindNote(setting)}` : '';
     // Who the planned images show. With images planned and nobody named, nobody is on screen.
     // A character the narration only names later stays off screen until then.
     const castIds = Array.from(new Set(beats.flatMap((b) => b.characterIds)));

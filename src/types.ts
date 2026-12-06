@@ -141,6 +141,11 @@ export interface StoryboardSettings {
   pauseAfterReferences: boolean;
   /** Put the Export tab's LoRAs (and their trigger words) on the video stage too. */
   applyLoras: boolean;
+  /**
+   * Write prompts for these reference images: each character's look comes from their picture, so prompts
+   * name them by tag and leave their appearance out.
+   */
+  writeForReferences: boolean;
 }
 
 export interface AppSettings {
@@ -250,7 +255,14 @@ export interface TreatmentLocation {
   id: string;
   name: string;
   description: string;
+  /**
+   * "story": where the narration's own story happens (the protagonist's car, office), kept to the story's
+   * real events and objects. "symbolic": built for the essay's metaphors. Missing on older treatments.
+   */
+  kind?: LocationKind;
 }
+
+export type LocationKind = 'story' | 'symbolic';
 
 export interface TreatmentScene {
   number: number;

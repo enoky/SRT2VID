@@ -186,6 +186,10 @@ export function StoryboardCard({
               ['includeLocations', 'Also give each clip an image of its location'],
               ['pauseAfterReferences', 'Pause after the reference images, so I can check or replace them first'],
               ['applyLoras', "Use the LoRAs above on the clips too (they were trained for other models, so test first)"],
+              [
+                'writeForReferences',
+                "Write prompts for these reference images: characters are named by their tag and their look is left to their picture (applies to prompts written from now on)",
+              ],
             ] as const
           ).map(([key, text]) => (
             <label key={key} className="flex items-start gap-3 text-sm text-[#3F3A35] dark:text-[#D9D3C7] min-h-[32px]">

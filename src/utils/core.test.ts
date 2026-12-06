@@ -61,7 +61,10 @@ import {
   serializeTreatment,
   charactersNamedIn,
   locationNamedIn,
+  poseTagWarnings,
+  repeatedImageRuns,
   resolveImagePlaces,
+  tagPoseWords,
   shotsAlreadyShown,
   withFirstNamedCues,
 } from './treatment';
@@ -1261,9 +1264,9 @@ test('Camera-move check counts only the camera: scale pans and tilting objects a
   assert.equal(moves('A tracking shot follows her as the camera cranes up over the plaza.').length, 1);
 });
 
-test('Checker warns on exact counts above three and on a tag written twice in one prompt', () => {
+test('Checker flags exact counts above three and a tag written twice in one prompt', () => {
   const counted = issues('Twelve dark swirling crows burst upward as ten distinct saffron sunbeams stream through the gaps.', 9);
-  assert.ok(counted.some((i) => i.rule === 'exact_count' && i.severity === 'warning'));
+  assert.ok(counted.some((i) => i.rule === 'exact_count' && i.severity === 'error'));
   assert.ok(!issues('Three veiled teachers raise their hands as incense drifts upward past the pillars.', 9).some((i) => i.rule === 'exact_count'));
 
   const characters: Treatment['characters'] = [
@@ -1565,4 +1568,129 @@ test('Treatment chunks are balanced, and later chunks carry the story on', async
   assert.equal(scenes[0].first_cue, 1);
   assert.equal(scenes[scenes.length - 1].last_cue, 130);
   assert.ok(scenes.some((s) => s.first_cue === 66), 'a scene starts where the second chunk does');
+});
+
+test('Tags that name a pose are flagged, on the Write tab and in the log', () => {
+  assert.deepEqual(tagPoseWords('the kneeling student with outstretched arms'), ['kneeling', 'outstretched']);
+  assert.deepEqual(tagPoseWords('the seated director in high-backed chair'), ['seated']);
+  assert.deepEqual(tagPoseWords('the woman in the trench coat'), []);
+  assert.deepEqual(tagPoseWords('three hooded figures in pointed cowls'), []);
+  const warnings = poseTagWarnings([
+    { id: 'C4', name: 'Leader', kind: 'example', tag: 'the seated director', appearance: '' },
+    { id: 'C1', name: 'Lena', kind: 'recurring', tag: 'the woman in the trench coat', appearance: '' },
+  ]);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /^C4's tag "the seated director" names a pose or action \(seated\)/);
+});
+
+test('A scene change inside one shot is a cut; a light gradient is not', () => {
+  const cut = (p: string) => issues(p, 8).some((i) => i.rule === 'cut' && i.severity === 'error');
+  assert.ok(cut('A figure crosses the bridge as the scene transitions into a flat desert horizon at dusk.'));
+  assert.ok(cut('The pendulum slows, then the scene shifts in scale as a smaller figure climbs floating steps.'));
+  assert.ok(cut('Hands turn the dial while the view dissolves into falling rain over the harbour.'));
+  assert.ok(!cut('A wire spans the chamber, lit by a deep blue wash on the left that transitions into gold on the right.'));
+  // Exact counts are errors now, so the automatic rewrite fixes them.
+  assert.ok(issues('Ten radiant amber light beams pierce twelve thorn branches as the camera pushes in.', 8).some((i) => i.rule === 'exact_count' && i.severity === 'error'));
+});
+
+test('Story and symbolic places survive the treatment text and reach the writers', () => {
+  const t = placesTreatment({ 1: 'C1 grips the wheel in L1.', 2: 'The pendulum swings in L4.' }, [
+    { number: 1, first_cue: 1, last_cue: 2, location: 'L1', characters: ['C1'], idea: 'Lena in her car.' },
+  ]);
+  t.locations[0].kind = 'story';
+  t.locations[3].kind = 'symbolic';
+  const text = serializeTreatment(t);
+  assert.match(text, /^L1 \| Parked Car Interior \| story \| Cutout car cabin/m);
+  assert.match(text, /^L2 \| Corporate Boardroom \| Long conference table/m);
+  const back = parseTreatmentText(text, 1, 2, '', false).treatment!;
+  assert.equal(back.locations[0].kind, 'story');
+  assert.equal(back.locations[0].description.startsWith('Cutout car cabin'), true);
+  assert.equal(back.locations[1].kind, undefined);
+  assert.equal(back.locations[3].kind, 'symbolic');
+
+  const clip = (index: number, firstCue: number, lastCue: number): ClipRecord =>
+    ({
+      id: `c${index}`, runId: 'r', index, firstCue, lastCue, partIndex: 1, partTotal: 1, frames: 158, actualSeconds: 6.58,
+      narration: 'line', prompt: '', source: 'ai', status: 'ready', issues: [], rewritten: false, sceneNumber: 1,
+    }) as unknown as ClipRecord;
+  const msg = buildSceneUserMessage({ treatment: back, scene: back.scenes[0], sceneClips: [clip(1, 1, 1), clip(2, 2, 2)] });
+  assert.match(msg, /LOCATION\nParked Car Interior \[story place\]: /);
+  assert.match(msg, /Hall of the Colossal Pendulum \[symbolic place\]: /);
+  assert.match(msg, /A \[story place\] is where the narration's own story happens/);
+  assert.match(msg, /clip 1 \|[^\n]*setting: Parked Car Interior \[story place\]/);
+  assert.match(msg, /Lena \| tag: the woman in the trench coat \| full appearance: Paper cutout\./);
+
+  // Rendered from reference pictures, the cast is named by tag and its look left to the picture.
+  const refMsg = buildSceneUserMessage({ treatment: back, scene: back.scenes[0], sceneClips: [clip(1, 1, 1)], appearanceFromReferences: true });
+  assert.match(refMsg, /Lena \| tag: the woman in the trench coat\n/);
+  assert.doesNotMatch(refMsg, /full appearance/);
+  assert.match(refMsg, /look comes from their reference picture/);
+});
+
+test('More than two lines in a row of the same people in the same place get new images', async () => {
+  const t = placesTreatment(
+    {
+      1: 'In L4, C1 stands on the bridge.',
+      2: 'C1 watches the pendulum.',
+      3: 'C1 steadies herself.',
+      4: 'The pendulum swings below.',
+      5: 'In L1, C1 grips the wheel.',
+      6: 'C1 lowers her phone.',
+    },
+    [{ number: 1, first_cue: 1, last_cue: 6, location: 'L4', characters: ['C1'], idea: 'x' }]
+  );
+  assert.deepEqual(repeatedImageRuns(t), [{ first: 1, last: 3, characterIds: ['C1'], locationId: 'L4' }]);
+
+  const cues = Array.from({ length: 6 }, (_, i) => ({ number: i + 1, start: i * 3, end: i * 3 + 2.8, text: `Line ${i + 1}.` }));
+  const run = {
+    id: 'run-vary', name: 'Vary', cues, brandingApplied: false, introCueEnd: 0, outroCueStart: 0,
+    style: DEFAULT_STYLE_SETTINGS, cutSettings: DEFAULT_CUT_SETTINGS, branding: DEFAULT_BRANDING,
+  } as unknown as RunRecord;
+  const makeAsk = (varyFails: boolean) => {
+    const calls: Array<{ label: string; user: string }> = [];
+    const askJson: AskJsonFn = async <T,>(_sys: string, user: string, schema: string, opts: { label: string }) => {
+      calls.push({ label: opts.label, user });
+      if (schema === 'look') {
+        return {
+          look: { style: 'Shadow puppets.' },
+          characters: [{ id: 'C1', name: 'Lena', kind: 'recurring', tag: 'the seated woman' }],
+          locations: [
+            { id: 'L1', name: 'Parked Car Interior', kind: 'story', description: 'Car cabin.' },
+            { id: 'L2', name: 'Hall of the Pendulum', kind: 'symbolic', description: 'A great pendulum.' },
+          ],
+        } as T;
+      }
+      if (opts.label === 'Line images (varying repeats)') {
+        if (varyFails) throw new Error('bad JSON');
+        return { images: [{ cue: 1, image: 'ignored' }, { cue: 2, image: 'Her hands alone tighten on the rail.' }, { cue: 3, image: 'The empty bridge sways.' }] } as T;
+      }
+      if (schema === 'images') {
+        return { images: [1, 2, 3, 4, 5, 6].map((cue) => ({ cue, image: cue <= 4 ? `In L2, C1 waits (${cue}).` : 'Rain on glass.' })) } as T;
+      }
+      return { scenes: [{ first_cue: 1, last_cue: 6, location: 'L2', characters: ['C1'], idea: 'x' }] } as T;
+    };
+    return { calls, askJson };
+  };
+
+  const logs: string[] = [];
+  const ok = makeAsk(false);
+  const res = await runWriteTreatment({
+    run, clips: [], askJson: ok.askJson, onLog: (level, m) => logs.push(`${level}: ${m}`),
+    modelSettings: { ...DEFAULT_MODEL_SETTINGS, concurrency: 2 },
+  });
+  const vary = ok.calls.find((c) => c.label === 'Line images (varying repeats)')!;
+  assert.match(vary.user, /Lines 1 to 4 \(C1 in L2\):\n\[1\] Line 1\.\n     image \(keep\): In L2, C1 waits \(1\)\./);
+  assert.deepEqual([1, 2, 3, 4].map((cue) => res.treatment.images[cue]), [
+    'In L2, C1 waits (1).', 'Her hands alone tighten on the rail.', 'The empty bridge sways.', 'In L2, C1 waits (4).',
+  ]);
+  assert.deepEqual(res.treatment.locations.map((l) => l.kind), ['story', 'symbolic']);
+  assert.ok(logs.some((l) => /^warn: C1's tag "the seated woman" names a pose/.test(l)));
+  assert.ok(logs.some((l) => l === 'info: images: varied 2 repeated images in 1 stretch (lines 1-4)'));
+  // The scenes are planned from the varied images.
+  assert.match(ok.calls.find((c) => c.label.startsWith('Scenes'))!.user, /image: Her hands alone tighten on the rail\./);
+
+  // A failed varying call keeps the planned images.
+  const failing = makeAsk(true);
+  const kept = await runWriteTreatment({ run, clips: [], askJson: failing.askJson, onLog: () => {}, modelSettings: DEFAULT_MODEL_SETTINGS });
+  assert.equal(kept.treatment.images[2], 'In L2, C1 waits (2).');
 });

@@ -30,6 +30,7 @@ import {
   runWriteTreatment,
 } from './services/pipeline';
 import { buildClipRecordsFromCut, planCut, syncBrandingOnExistingClips } from './utils/cut';
+import { resolveStoryboardSettings } from './utils/storyboard';
 import { getStoryCues, parseTreatmentText, resolveCreativeDirection } from './utils/treatment';
 import { SetupTab } from './components/SetupTab';
 import { CutTab } from './components/CutTab';
@@ -396,6 +397,7 @@ export default function App() {
 
     try {
       const result = await runWritePrompts({
+        appearanceFromReferences: resolveStoryboardSettings(curRun.exportSettings ?? settings.export).writeForReferences,
         clips: curClips,
         treatment: curRun.treatment,
         modelSettings: settings.model,
@@ -584,6 +586,7 @@ export default function App() {
 
     try {
       const updatedClips = await runRegenerateSingleClip({
+        appearanceFromReferences: resolveStoryboardSettings(curRun.exportSettings ?? settings.export).writeForReferences,
         allClips: activeClipsRef.current,
         targetClipIndex: clipIndex,
         treatment: curRun.treatment,

@@ -359,6 +359,7 @@ export const DEFAULT_STORYBOARD_SETTINGS: StoryboardSettings = {
   includeLocations: true,
   pauseAfterReferences: false,
   applyLoras: false,
+  writeForReferences: false,
 };
 
 export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
@@ -435,7 +436,7 @@ Read the whole narration and any creative direction provided, then design a dist
      "tag": "...", "appearance": "..."}
   ],
   "locations": [
-    {"id": "L1", "name": "short label",
+    {"id": "L1", "name": "short label", "kind": "story",
      "description": "architecture, key textures, props, time of day, directional light source"}
   ]
 }
@@ -447,6 +448,8 @@ Rules:
 - Two kinds of character. "recurring": figures the film follows through multiple themes (an everyday seeker, a quiet artisan, an observer). "example": a person mentioned to illustrate one passage (a hurried commuter, a glassblower, a sleeper); give their "lines" as cue ranges like "494-500" or "120-123, 610-612". Example characters appear only in those lines.
 - Each character gets a fixed, distinct appearance and a tag distinct from every other character's. Never depict a real living public figure's face as a likeness.
 - A tag is a short handle that prompts repeat, not a description: under seven words, built from what shows on screen. Give an age only when the style shows faces (never for silhouettes, puppets or masked figures). Everything else belongs in "appearance".
+- A tag names how a character always looks, never a pose, an action, or a prop they hold only some of the time: prompts repeat the tag in every clip, so "the kneeling student" kneels even when he stands. Write "the student in the cropped tunic", not "the kneeling student with outstretched arms"; "the director in heavy spectacles", not "the seated director".
+- Each location has a "kind". "story": a place where the narration's own story happens (the protagonist's car, office, kitchen), shown only as the story has it. "symbolic": a place built for the essay's metaphors and abstract lines (an observatory, a hall with a great pendulum). Most videos with a story thread need two to four story places and many symbolic ones.
 - A character stands for one person (or one tight group that always moves together). Do not invent a character the narration only names late as a stand-in for earlier lines.
 - An example character lives where and when the narration sets their situation: a practice "for the next time fear keeps you awake" happens at night, in bed, not in a sunlit office. Give them a location of their own (or the narration's own place for that situation), never a place that belongs to another character's thread. When the narration walks the viewer through a practice for the situation of a recurring character, let that recurring character do it instead of inventing a new person, in the place and moment where the story has them at those lines.
 - Never use AI quality buzzwords anywhere, the look included: cinematic, stunning, epic, breathtaking, masterpiece, 4k, 8k, hyperrealistic, photorealistic, award-winning. Describe the look in concrete terms instead.
@@ -479,6 +482,9 @@ Rules:
 - A character marked "first named in line N" never appears in an image before line N.
 - A location's landmark (its great pendulum, floating staircase, balance beam, cauldron) belongs to that location. When a line needs the landmark, set the image in that location; never carry the landmark into another place. Showing a second place inside a reflection, mirror, pool, screen or backdrop is a rare device: a handful of times in the whole video at most.
 - When the narration keeps returning to one image for several lines (a pendulum, a scale), vary how it appears: its shadow, a small everyday echo of it (a charm swinging, a kitchen scale), a different scale or place, a hand on it. Do not repeat one composition.
+- Never give more than two lines in a row the same people in the same place: the third becomes a different picture (their hands alone, the object they hold, the place without them, a symbolic echo).
+- A location marked [story place] hosts only the story's own events and objects. An abstract or metaphor line goes to a [symbolic place], or to a real object of the story place (rain on the glass, the charm swinging), never to an impossible event in the story place.
+- No exact counts above three ("ten rays", "twelve branches"): the video model cannot keep them. Write "a fan of rays", "a tangle of branches", or show three or fewer.
 - Put each image on the line that names its subject: an image that illustrates a later line's phrase (a broom for "sweep out the darkness") belongs on that later line.
 - Plain JSON only.`;
 
@@ -503,6 +509,8 @@ Rules:
 - A scene keeps story people where the narration has them at those cues: never place them somewhere they only reach later, and never cast a character before the line that first names them.
 - Example characters appear only in scenes covering their own lines, in a location and time of day that fit those lines, never in a location that belongs to another character's thread.
 - A scene in a story place (where the narration's own story happens) keeps that place in the state the narration gives it at those cues: do not open, light, or resolve it before the narration does.
+- Use a location marked [story place] only for cues where the narration's story happens there: its people, its events, its objects. Set abstract claims and metaphors (a beam walked across a void, a dial turning, a reflected head) in [symbolic place]s, even when they sit between story lines.
+- Never write exact counts above three in an idea ("ten rays", "twelve thorns").
 - Use the given IDs for location and characters. Plain JSON only.`;
 
 export const SYSTEM_SHOTS = `You write prompts for LTX 2.5, a cinematographic text-to-video model: one prompt per B-roll clip of a narrated YouTube video essay. Voiceover plays over the finished video.
@@ -530,6 +538,8 @@ Style, motion, and silence hygiene:
 - Aim closely for the word target given per clip. Spend words on visual composition, directional light, and evolving motion—skip microscopic details LTX 2.5 cannot resolve cleanly.
 - Characters: the first time a character appears in a prompt, name them by their tag exactly as given, word for word and starting with "the" (the woman in the trench coat sets...). After that, refer to them as he, she, they, or the tag's last noun (the woman); never write the full tag twice in one prompt. Never paraphrase the tag or capitalize it mid-sentence. Give full appearance only on the first close shot of that character in the scene, never both tag and full description together.
 - No exact counts above three (not "twelve crows", "ten sunbeams"): the video model cannot keep them. Write "a flock of crows", "a fan of sunbeams".
+- The film's style line, with its medium, palette and texture, is added to every prompt automatically. Do not restate it: never copy the LOOK's own wording (its medium, its named colours, its paper or grain or vellum) into a prompt. Name a colour or material only where it belongs to a thing in this shot (the amber dashboard light, a brass weight), and spend the words on subject, motion and light instead.
+- A setting marked [story place] shows only what is really there: carry a metaphor with its real objects, light or the person's gesture, never with impossible changes or objects from elsewhere.
 - When the style is fixed (such as muted 1990s cel anime with LoRA), NEVER write style words (anime, cel, cel-shaded, two-tone, line art, watercolor, ink outlines, painterly, film grain, desaturated, photorealistic, live-action). Instead stage clean silhouettes, bold atmospheric lighting, flowing fabric/water/weather, and uncluttered backgrounds that animate cleanly in that medium.
 - Never use AI quality buzzwords: cinematic, stunning, epic, beautiful, breathtaking, masterpiece, 4k, 8k, hyperrealistic, award-winning. No quotation marks.
 - Nobody speaks, recites, chants, or moves their lips: people act in complete silence.

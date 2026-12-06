@@ -24,7 +24,7 @@ export function countWords(text: string): number {
 const RE_QUOTES = /["“”]/;
 
 const RE_CUT =
-  /\b(cut to|cuts to|cutting to|montage|transitions? to|dissolves? (?:to|into)|fades? (?:to|into|out)|the scene changes|smash cut|jump cut)\b/i;
+  /\b(cut to|cuts to|cutting to|montage|transitions? to|dissolves? (?:to|into)|fades? (?:to|into|out)|the (?:scene|view|setting) (?:then )?(?:changes|shifts|transitions|transforms|dissolves|morphs|gives way)|shifts? in scale|smash cut|jump cut)\b/i;
 
 const RE_ON_SCREEN_TEXT =
   /\b(captions?|subtitles?|title card|title page|on-screen text|text reads|which reads|that reads|the words|legible|lettering|printed (?:text|words|title|details|page|letters?)|lines? of (?:text|writing|script)|(?:the|its) text\b|writing notes|writes? (?:a|the|notes)|publication page|book title|signs? reading|letters?|typeset\w*|type case|movable type|lead type|inscri\w+|diagrams?|glyphs?|hieroglyph\w*|calligraph\w*|handwrit\w*|reads? the|reading the|columns? of print)\b/i;
@@ -349,7 +349,7 @@ export function issues(prompt: string, seconds: number): ClipIssue[] {
   if (countMatch && !RE_COUNT_NOT_OBJECTS.test(countMatch[0])) {
     result.push({
       rule: 'exact_count',
-      severity: 'warning',
+      severity: 'error',
       message: `Video models don't keep exact counts ("${countMatch[0]}"); write "a flock", "a row", "a scatter", or show three or fewer.`,
     });
   }

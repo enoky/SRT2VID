@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   FileText,
   Play,
@@ -11,7 +12,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { ClipRecord, RunRecord } from '../types';
-import { serializeTreatment } from '../utils/treatment';
+import { poseTagWarnings, serializeTreatment } from '../utils/treatment';
 import { HelpPopover } from './HelpPopover';
 
 interface WriteTabProps {
@@ -269,9 +270,23 @@ export function WriteTab({
           rows={16}
           value={treatmentDraft}
           onChange={(e) => setTreatmentDraft(e.target.value)}
-          placeholder={`TITLE: Your Film Title\n\nLOOK\nStyle: ...\nPalette: ...\nCamera: ...\nLight: ...\nTexture: ...\n\nCHARACTERS  (id | name | role: recurring, or example with its lines | short tag | full appearance)\nC1 | The Seeker | recurring | the hooded seeker with a brass lantern | ...\n\nLOCATIONS  (id | name | description)\nL1 | Candlelit archive | ...\n\nSCENES  (number | cues | location | characters | idea)\n1 | cues 5-12 | L1 | C1 | ...\n\nIMAGES  (line | what the screen shows while it is heard)\n5 | hands lift a tarnished brass astrolabe from a shelf`}
+          placeholder={`TITLE: Your Film Title\n\nLOOK\nStyle: ...\nPalette: ...\nCamera: ...\nLight: ...\nTexture: ...\n\nCHARACTERS  (id | name | role: recurring, or example with its lines | short tag | full appearance)\nC1 | The Seeker | recurring | the hooded seeker with a brass lantern | ...\n\nLOCATIONS  (id | name | kind: story or symbolic | description)\nL1 | Candlelit archive | symbolic | ...\n\nSCENES  (number | cues | location | characters | idea)\n1 | cues 5-12 | L1 | C1 | ...\n\nIMAGES  (line | what the screen shows while it is heard)\n5 | hands lift a tarnished brass astrolabe from a shelf`}
           className="w-full rounded-lg border border-[#D4CEC2] dark:border-[#34303B] bg-[#FAF8F4] dark:bg-[#121116] px-3.5 py-3 text-sm font-mono-tabular leading-relaxed text-[#1C1917] dark:text-[#EDE8DF] focus:outline-none focus:border-[#9A742B] dark:focus:border-[#C5A059]"
         />
+
+        {run.treatment && poseTagWarnings(run.treatment.characters).length > 0 && (
+          <div
+            role="status"
+            className="mt-3 space-y-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-sm text-amber-800 dark:text-amber-300"
+          >
+            {poseTagWarnings(run.treatment.characters).map((warning) => (
+              <div key={warning} className="flex items-start gap-2">
+                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>{warning}</span>
+              </div>
+            ))}
+          </div>
+        )}
 
         {treatmentFeedback.kind !== 'idle' && (
           <div

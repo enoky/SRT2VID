@@ -1064,7 +1064,7 @@ export function SetupTab({
           </div>
           <HelpPopover
             title="Gemini Model & Guardrails"
-            text="gemini-3.8-flash is the default: good direction at a low cost per run. gemini-4-hydrogen and gemini-3.1-flash-lite work on both free and paid keys. gemini-4-neon and gemini-4-carbon require a paid API key. Request pacing spreads concurrent scenes smoothly and pauses all workers together if Gemini returns a rate limit."
+            text="gemini-3.8-flash is the default: half the price of gemini-4-hydrogen through December 31, 2026, then the same. gemini-3.8-flash, gemini-4-hydrogen and gemini-3.1-flash-lite work on both free and paid keys. gemini-4-neon and gemini-4-carbon require a paid API key. Request pacing spreads concurrent scenes smoothly and pauses all workers together if Gemini returns a rate limit."
           />
         </div>
 

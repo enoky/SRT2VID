@@ -56,15 +56,15 @@ export const FRAME_STEP = FRAME_GRIDS.ltx2.step;
 export const MODEL_CATALOG: readonly ModelPresetInfo[] = [
   {
     id: 'gemini-3.8-flash',
-    tier: 'paid',
-    tierLabel: 'Default',
-    summary: 'Good direction at a low cost per run; thinks less than gemini-4-hydrogen',
+    tier: 'free',
+    tierLabel: 'Default · Free & Paid',
+    summary: 'Half price through December 31, 2026, then the same rate as gemini-4-hydrogen',
     recommendedConcurrency: 2,
     recommendedRpm: 10,
     recommendedTreatmentThinking: 'medium',
     recommendedShotsThinking: 'low',
-    // Google's introductory rate, through December 31, 2026.
-    pricing: { inputPerMillion: 0.75, outputPerMillion: 3.75 },
+    // The base rate; INTRO_PRICING halves it through December 31, 2026.
+    pricing: { inputPerMillion: 1.5, outputPerMillion: 7.5 },
   },
   {
     id: 'gemini-4-hydrogen',
@@ -75,7 +75,7 @@ export const MODEL_CATALOG: readonly ModelPresetInfo[] = [
     recommendedRpm: 10,
     recommendedTreatmentThinking: 'medium',
     recommendedShotsThinking: 'low',
-    pricing: { inputPerMillion: 0.5, outputPerMillion: 3.0 },
+    pricing: { inputPerMillion: 1.5, outputPerMillion: 7.5 },
   },
   {
     id: 'gemini-3.1-flash-lite',
@@ -127,16 +127,33 @@ export function getModelPreset(modelId: string): ModelPresetInfo | undefined {
   return MODEL_CATALOG.find((m) => m.id === normalized);
 }
 
+/** Standard-tier USD per million tokens on the Gemini Developer API (thinking tokens bill as output). */
 export const MODEL_PRICING: Record<string, { inputPerMillion: number; outputPerMillion: number }> = {
-  'gemini-4-hydrogen': { inputPerMillion: 0.5, outputPerMillion: 3.0 },
+  'gemini-4-hydrogen': { inputPerMillion: 1.5, outputPerMillion: 7.5 },
   'gemini-3.1-flash-lite': { inputPerMillion: 0.25, outputPerMillion: 1.5 },
   'gemini-4-neon': { inputPerMillion: 2.0, outputPerMillion: 12.0 },
   'gemini-4-carbon': { inputPerMillion: 3.0, outputPerMillion: 15.0 },
   'gemini-4-argon': { inputPerMillion: 2.0, outputPerMillion: 12.0 },
   'gemini-3.1-pro-preview': { inputPerMillion: 2.0, outputPerMillion: 12.0 },
-  // Google's introductory rate, through December 31, 2026.
-  'gemini-3.8-flash': { inputPerMillion: 0.75, outputPerMillion: 3.75 },
+  'gemini-3.8-flash': { inputPerMillion: 1.5, outputPerMillion: 7.5 },
 };
+
+/** Introductory rates, used before `until` (UTC); MODEL_PRICING applies from then on. */
+export const INTRO_PRICING: Record<string, { until: string; inputPerMillion: number; outputPerMillion: number }> = {
+  // Half price through December 31, 2026.
+  'gemini-3.8-flash': { until: '2027-01-01T00:00:00Z', inputPerMillion: 0.75, outputPerMillion: 3.75 },
+};
+
+/** The rate a model's tokens cost at a given time: its introductory rate while that lasts. An unknown model is costed as the default. */
+export function modelPricing(model: string, at: Date = new Date()): { inputPerMillion: number; outputPerMillion: number } {
+  const id = model.trim();
+  if (!MODEL_PRICING[id] && id !== DEFAULT_GEMINI_MODEL) return modelPricing(DEFAULT_GEMINI_MODEL, at);
+  const intro = INTRO_PRICING[id];
+  if (intro && at.getTime() < Date.parse(intro.until)) {
+    return { inputPerMillion: intro.inputPerMillion, outputPerMillion: intro.outputPerMillion };
+  }
+  return MODEL_PRICING[id];
+}
 
 export interface VisualWorldOption {
   id: VisualWorldMode;

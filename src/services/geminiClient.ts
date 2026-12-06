@@ -1,4 +1,4 @@
-import { DEFAULT_GEMINI_MODEL, MODEL_PRICING } from '../constants';
+import { modelPricing } from '../constants';
 import type { AskJsonFn, AskJsonOptions, SchemaId, UsageStats } from '../types';
 import { defensiveJsonParse } from '../utils/treatment';
 
@@ -28,9 +28,10 @@ export function calculateCostUsd(
   model: string,
   promptTokens: number,
   outputTokens: number,
-  thinkingTokens: number
+  thinkingTokens: number,
+  at: Date = new Date()
 ): number {
-  const pricing = MODEL_PRICING[model] || MODEL_PRICING[DEFAULT_GEMINI_MODEL];
+  const pricing = modelPricing(model, at);
   const inCost = (promptTokens / 1_000_000) * pricing.inputPerMillion;
   const outCost = ((outputTokens + thinkingTokens) / 1_000_000) * pricing.outputPerMillion;
   return inCost + outCost;

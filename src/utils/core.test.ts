@@ -680,11 +680,18 @@ test('Calibrated defaults use accessible free-tier model with safe concurrency, 
   assert.equal(DEFAULT_MODEL_SETTINGS.shotsThinking, 'low');
 
   const freeModels = MODEL_CATALOG.filter((m) => m.tier === 'free').map((m) => m.id);
-  assert.deepEqual(freeModels, ['gemini-4-hydrogen', 'gemini-3.1-flash-lite']);
+  assert.deepEqual(freeModels, ['gemini-3.8-flash', 'gemini-4-hydrogen', 'gemini-3.1-flash-lite']);
 
   // Pricing resolves cleanly for calibrated and fallback models
   assert.ok(calculateCostUsd('gemini-4-hydrogen', 1_000_000, 1_000_000, 0) > 0);
-  assert.equal(calculateCostUsd('gemini-3.8-flash', 1_000_000, 1_000_000, 0), 4.5);
+  // 3.8 Flash is half price through December 31, 2026, then costs what hydrogen costs.
+  const december = new Date('2026-12-31T23:59:00Z');
+  const january = new Date('2027-01-01T00:00:00Z');
+  assert.equal(calculateCostUsd('gemini-3.8-flash', 1_000_000, 1_000_000, 0, december), 4.5);
+  assert.equal(calculateCostUsd('gemini-3.8-flash', 1_000_000, 1_000_000, 0, january), 9);
+  assert.equal(calculateCostUsd('gemini-4-hydrogen', 1_000_000, 1_000_000, 0, december), 9);
+  assert.equal(calculateCostUsd('gemini-4-hydrogen', 0, 500_000, 500_000, december), 7.5, 'thinking tokens bill as output');
+  assert.equal(calculateCostUsd('unknown-custom-model', 1_000_000, 1_000_000, 0, january), 9, 'costed as the default');
   assert.ok(calculateCostUsd('gemini-3.1-flash-lite', 1_000_000, 1_000_000, 0) > 0);
   assert.ok(calculateCostUsd('unknown-custom-model', 1_000_000, 1_000_000, 0) > 0);
 });

@@ -259,8 +259,8 @@ export const STYLE_PRESETS: StylePreset[] = [
   },
   {
     id: 'fantasy-anime-lora',
-    label: 'Cinematic fantasy anime, with the Fantasy Anime LoRA',
-    look: 'cinematic high-fantasy anime illustration: hand-drawn linework, painted cel shading, expressive stylised faces, layered fantasy costumes, illustrated magical creatures, atmospheric magical lighting with deep environmental depth and vivid cinematic colour, like a scene from a modern high-end fantasy anime film',
+    label: 'Film-style fantasy anime, with the Fantasy Anime LoRA',
+    look: 'high-fantasy anime film illustration: hand-drawn linework, painted cel shading, expressive stylised faces, layered fantasy costumes, illustrated magical creatures, atmospheric magical lighting with deep environmental depth and vivid, rich colour, like a scene from a modern high-end fantasy anime film',
     line: '',
     lorasText: 'Fantasy_Anime.safetensors | 1.5 | f4nt4sy4n1m6',
   },

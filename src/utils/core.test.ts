@@ -890,9 +890,9 @@ test('Everyday Hermetics & LTX 2.5 defaults and non-destructive settings migrati
   assert.equal(DEFAULT_STYLE_SETTINGS.presetId, 'cel-anime-lora');
   const josei = STYLE_PRESETS.find((p) => p.id === 'josei-manga');
   assert.match(josei?.look ?? '', /^contemporary josei manga illustration in colour: realistic adult proportions/);
-  // Style lines carry no word the checker flags as an AI buzzword (the fantasy LoRA's look keeps its trained wording).
-  for (const preset of STYLE_PRESETS.filter((p) => p.id !== 'fantasy-anime-lora')) {
-    assert.doesNotMatch(`${preset.look} ${preset.line}`, /\b(cinematic|stunning|breathtaking|masterpiece|hyperrealistic|photorealistic|4k|8k)\b/i, preset.id);
+  // Presets carry no word the checker flags as an AI buzzword.
+  for (const preset of STYLE_PRESETS) {
+    assert.doesNotMatch(`${preset.label} ${preset.look} ${preset.line}`, /\b(cinematic|stunning|breathtaking|masterpiece|hyperrealistic|photorealistic|4k|8k)\b/i, preset.id);
   }
   assert.equal(DEFAULT_STYLE_SETTINGS.sound, false);
   assert.equal(DEFAULT_STYLE_SETTINGS.visualWorld, 'everyday-hermetics');

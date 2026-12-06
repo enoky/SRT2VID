@@ -279,6 +279,13 @@ export const STYLE_PRESETS: StylePreset[] = [
     line: 'Muted 1990s hand-drawn cel anime, cel-shaded characters with clean ink outlines, hand-painted watercolor backgrounds, desaturated earthy colors, soft film grain.',
   },
   {
+    // After Gootaku's josei manga style guide: manga for adult women, grounded where shoujo is ornate.
+    id: 'josei-manga',
+    label: 'Josei manga (adult, grounded, in colour)',
+    look: 'contemporary josei manga illustration in colour: realistic adult proportions and anatomy, restrained eyes of normal size with detailed but unsparkling highlights, refined thin ink linework with soft cel shading, sophisticated contemporary fashion such as tailored coats, office wear and knitwear, carefully drawn realistic backgrounds, soft natural light from windows, lamps and office fluorescents, a muted palette of greys, navy and cream with a single accent colour, quiet medium shots and three-quarter angles with generous negative space, and subtle, thoughtful expressions; no sparkles, flower motifs or exaggerated anime faces',
+    line: 'Josei manga style in color, realistic adult proportions, restrained eyes, refined thin ink linework, soft cel shading, muted greys, navy and cream with one accent color, soft natural light.',
+  },
+  {
     id: 'engraving',
     label: 'Engraving come to life',
     look: 'a black-and-white copperplate engraving brought to life: every surface built from dense cross-hatching and fine etched lines on aged cream paper, high contrast, no colour, slow deliberate motion',

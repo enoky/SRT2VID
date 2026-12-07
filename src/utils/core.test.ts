@@ -3155,7 +3155,7 @@ test('A last check after every pass plans again the strangers and speech the lat
   assert.match(final, /\[3\] Line 3\.\n {5}image: In L2, C1 speaks softly to the pendulum\.\n {5}problem: it has someone speaking \("speaks"\)/);
   assert.match(final, /Nobody speaks, whispers, shouts or sings/);
   assert.equal(res.treatment.images[2], 'In L2, the pendulum shadow crosses the floor.');
-  assert.ok(logs.includes('info: images: final check: planned 2 of 2 again (1 with a stranger, 0 in no place, 1 with speech, a count or a changed emblem ground)'), logs.join('\n'));
+  assert.ok(logs.includes('info: images: final check: planned 2 of 2 again (1 with a stranger, 0 in no place, 1 with another problem)'), logs.join('\n'));
   assert.ok(logs.includes('warn: Line 3 still has someone speaking ("whispers"), though people act in silence: In L2, C1 whispers to the dark.'), logs.join('\n'));
 });
 
@@ -3167,4 +3167,33 @@ test('The image and shot prompts keep people silent and emblem grounds plain', (
   const t = idTreatment({ 1: 'In L6, a brass balance settles.' }, scenes);
   t.locations.push({ id: 'L6', name: 'Dawn Mist Plain', kind: 'emblem', description: 'A limestone plain in mist.' });
   assert.match(buildSceneUserMessage({ treatment: t, scene: scenes[0], sceneClips: [sceneClip(1, 1, 1)] }), /the ground stays as its entry describes it: no shore, waves, sand, reeds or weather it does not have\./);
+});
+
+test('Board members and addressing are caught, and an example character outside their lines or alone in the story\'s place is planned again', () => {
+  const t = idTreatment({}, []);
+  const extra = (c: Partial<Treatment['characters'][number]>) => ({ name: c.id, pronoun: 'they', tag: 't', appearance: 'a', ...c }) as Treatment['characters'][number];
+  t.characters.push(
+    extra({ id: 'C3', kind: 'recurring', firstNamedCue: 81 }),
+    extra({ id: 'C4', kind: 'example', lines: '32-35, 52-58' }),
+    extra({ id: 'C5', kind: 'example', lines: '7-10' }),
+    extra({ id: 'C6', kind: 'example', lines: '95-97' })
+  );
+  t.locations.push({ id: 'L6', name: 'Counseling Office', kind: 'story', description: 'Two linen armchairs.' });
+  const images: Record<number, string> = {
+    7: 'In L2, C5 hurries past under a dark umbrella.',
+    8: 'In L2, C5 watches C1 across the table.',
+    14: "In L4, C2 rests a hand on C3's shoulder.",
+    51: 'In L4, C4 stands still as the pendulum descends.',
+    53: 'In L4, C4 stands upright as the pendulum passes.',
+    95: 'In L6, C6 pours water from a carafe.',
+    101: 'In L2, C1 smiles while addressing the listening board members.',
+    105: 'In L2, C1 pushes the door shut.',
+  };
+  const redo = new Map(imagesToRedo(images, t.locations, t.characters, 'mundane-mystical').map((r) => [r.cue, r.reasons]));
+  assert.deepEqual([...redo.keys()], [7, 14, 51, 101]);
+  // The commuter alone in a place where Lena appears; beside her (8) he is part of her story, and the doctor has her own office (95).
+  assert.deepEqual(redo.get(7), ["puts C5, from an example, alone in L2, a place of the story's own people"]);
+  assert.deepEqual(redo.get(14), ['shows C3 before the line that first names them (81)']);
+  assert.deepEqual(redo.get(51), ['shows C4, an example character, outside their lines (32-35, 52-58)']);
+  assert.deepEqual(redo.get(101), ['shows a person who is not one of the characters', 'has someone speaking ("addressing"), though people act in silence']);
 });

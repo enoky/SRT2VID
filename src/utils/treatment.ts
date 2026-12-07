@@ -1459,11 +1459,11 @@ export function buildWhereaboutsBlock(treatment: PlacedImages, beforeCue: number
 
 // A person an image shows without a character ID: a stranger with no reference picture, drawn differently each time.
 const RE_UNCAST_PERSON =
-  /\b(?:figures?|persons?|people|man|men|woman|women|someone|somebody|strangers?|travell?ers?|wanderers?|pilgrims?|seekers?|observers?|onlookers?|passers?-?by|crowds?|clients?|patients?|therapists?|colleagues?|gardeners?|workers?|skateboarders?|anatomists?|monks?|priests?|scholars?|students?|disciples?|apprentices?|acolytes?|novices?|teachers?|listeners?|audiences?|youths?|child|children|boy|girl|silhouettes?)\b/i;
+  /\b(?:figures?|persons?|people|man|men|woman|women|someone|somebody|strangers?|travell?ers?|wanderers?|pilgrims?|seekers?|observers?|onlookers?|passers?-?by|crowds?|clients?|patients?|therapists?|colleagues?|gardeners?|workers?|skateboarders?|anatomists?|monks?|priests?|scholars?|students?|disciples?|apprentices?|acolytes?|novices?|teachers?|listeners?|audiences?|youths?|members?|executives?|directors?|investors?|officials?|guests?|visitors?|spectators?|attendees?|bystanders?|employees?|child|children|boy|girl|silhouettes?)\b/i;
 const RE_LONE_HAND = /\b(?:a|an|one|two|someone's|their)\s+(?:\w+\s+)?hands?\b|^hands?\b/i;
 // People talking: the voiceover is the only voice, and the video model draws moving lips. A singing bowl is a bowl.
 const RE_SPEECH =
-  /\b(?:speak(?:s|ing)?|whisper(?:s|ing|ed)?|shout(?:s|ing|ed)?|yell(?:s|ing|ed)?|sing(?:s|ing)?(?! bowls?\b)|sang|chant(?:s|ing|ed)?|recit(?:e|es|ing|ed)|talk(?:s|ing|ed)?|lips? (?:move|moving|form\w*))\b/i;
+  /\b(?:speak(?:s|ing)?|whisper(?:s|ing|ed)?|shout(?:s|ing|ed)?|yell(?:s|ing|ed)?|sing(?:s|ing)?(?! bowls?\b)|sang|chant(?:s|ing|ed)?|recit(?:e|es|ing|ed)|talk(?:s|ing|ed)?|address(?:es|ing|ed)?|lectur(?:e|es|ing|ed)|preach\w*|explain(?:s|ing|ed)?|lips? (?:move|moving|form\w*))\b/i;
 // A shore, a marsh or weather brought onto an emblem's plain ground, which its reference picture does not have.
 const RE_LANDSCAPE =
   /\b(?:seas?|ocean|shore\w*|beach\w*|waves?|tides?|surf|marsh\w*|swamp\w*|reeds?|sand|dunes?|pebbles?|rain\w*|storm\w*|winds?|windy|gusts?|lightning|snow\w*)\b/gi;
@@ -1501,6 +1501,16 @@ export function imagesToRedo(
     .sort((a, b) => a - b);
   const idsIn = (text: string, re: RegExp, known: Set<string>) => (text.match(re) || []).filter((id) => known.has(id.toUpperCase()));
   const placeless = cues.filter((cue) => idsIn(images[cue], /\bL\d+\b/gi, locIds).length === 0);
+  const characterById = new Map(characters.map((c) => [c.id.toUpperCase(), c]));
+  const placeOf = (cue: number) => locationById.get((images[cue].match(/\bL\d+\b/i)?.[0] || '').toUpperCase());
+  const castOf = (cue: number) =>
+    [...new Set(idsIn(images[cue], /\bC\d+\b/gi, charIds).map((id) => id.toUpperCase()))].map((id) => characterById.get(id)!);
+  // The story places where the story's own (recurring) people appear in some image.
+  const storyPeoplesPlaces = new Set(
+    cues
+      .filter((cue) => placeOf(cue)?.kind === 'story' && castOf(cue).some((c) => c.kind !== 'example'))
+      .map((cue) => placeOf(cue)!.id.toUpperCase())
+  );
   const tooManyPlaceless = visualWorld !== 'nature-macro' && placeless.length > Math.ceil(cues.length / 8);
   const out: ImageToRedo[] = [];
   for (const cue of cues) {
@@ -1515,7 +1525,19 @@ export function imagesToRedo(
     if (speech) reasons.push(`has someone speaking ("${speech[0]}"), though people act in silence`);
     const count = exactCountIn(text);
     if (count) reasons.push(`names an exact count above three ("${count}")`);
-    const place = locationById.get((images[cue].match(/\bL\d+\b/i)?.[0] || '').toUpperCase());
+    const place = placeOf(cue);
+    const cast = castOf(cue);
+    for (const c of cast) {
+      const ranges = c.kind === 'example' ? parseLineRanges(c.lines) : null;
+      if (ranges && !ranges.some(([a, b]) => cue >= a && cue <= b)) {
+        reasons.push(`shows ${c.id}, an example character, outside their lines (${c.lines})`);
+      } else if (!isIntroducedBy(c, cue)) {
+        reasons.push(`shows ${c.id} before the line that first names them (${c.firstNamedCue})`);
+      }
+    }
+    if (place && cast.length > 0 && cast.every((c) => c.kind === 'example') && storyPeoplesPlaces.has(place.id.toUpperCase())) {
+      reasons.push(`puts ${cast.map((c) => c.id).join(' and ')}, from an example, alone in ${place.id}, a place of the story's own people`);
+    }
     const landscape = emblemLandscapeIn(images[cue], place);
     if (landscape.length > 0) {
       reasons.push(`turns the plain emblem ground into a landscape or weather it does not have (${landscape.map((w) => `"${w}"`).join(', ')})`);

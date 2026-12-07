@@ -7,6 +7,9 @@ import {
   UNAVAILABLE_DEFAULT_MODELS,
   PREVIOUS_DEFAULT_GEMINI_MODEL,
   REPLACED_GEMINI_MODELS,
+  PREVIOUS_DEFAULT_STYLE_PRESET_ID,
+  ANIME_LORA_TEXT,
+  STYLE_PRESETS,
 } from '../constants';
 import type { AppSettings, ClipRecord, RunRecord } from '../types';
 
@@ -110,11 +113,28 @@ export function migrateLoadedSettings(saved?: Partial<AppSettings>): AppSettings
     };
   }
 
+  // Schema 6 made fantasy-realism the default style: settings still on the untouched old default
+  // (the 1990s cel anime preset) follow it once, and drop that preset's LoRA.
+  const savedStyle = saved.style || ({} as Partial<AppSettings['style']>);
+  const previousPreset = STYLE_PRESETS.find((p) => p.id === PREVIOUS_DEFAULT_STYLE_PRESET_ID);
+  const onUntouchedOldStyle =
+    savedSchemaVersion < 6 &&
+    savedStyle.presetId === PREVIOUS_DEFAULT_STYLE_PRESET_ID &&
+    !!previousPreset &&
+    (savedStyle.look ?? previousPreset.look) === previousPreset.look &&
+    (savedStyle.line ?? previousPreset.line) === previousPreset.line;
+  const mergedStyle: AppSettings['style'] = onUntouchedOldStyle
+    ? { ...DEFAULT_APP_SETTINGS.style }
+    : { ...DEFAULT_APP_SETTINGS.style, ...savedStyle };
+  if (onUntouchedOldStyle && mergedExport.lorasText.trim() === ANIME_LORA_TEXT) {
+    mergedExport.lorasText = DEFAULT_APP_SETTINGS.export.lorasText;
+  }
+
   return {
     settingsSchemaVersion: SETTINGS_SCHEMA_VERSION,
     theme: saved.theme === 'light' ? 'light' : 'dark',
     model: mergedModel,
-    style: { ...DEFAULT_APP_SETTINGS.style, ...(saved.style || {}) },
+    style: mergedStyle,
     branding: {
       enabled:
         typeof saved.branding?.enabled === 'boolean'

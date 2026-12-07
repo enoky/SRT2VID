@@ -13,6 +13,7 @@ import {
   MODEL_PRICING,
   SAMPLE_SRT_20,
   STYLE_PRESETS,
+  ANIME_LORA_TEXT,
   shotsSystemPrompt,
 } from '../constants';
 import type { AskJsonFn, ClipRecord, RunRecord, Treatment } from '../types';
@@ -562,7 +563,7 @@ test('Acceptance check 6: Exported queue.json is a bare array with exact keys an
 
   assert.equal(validateForExport(clips).length, 0);
 
-  const queue = buildQueueJson(clips, DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS);
+  const queue = buildQueueJson(clips, { ...DEFAULT_EXPORT_SETTINGS, lorasText: ANIME_LORA_TEXT }, DEFAULT_STYLE_SETTINGS);
   assert.equal(Array.isArray(queue), true);
   assert.equal(queue.length, clips.length);
 
@@ -887,7 +888,9 @@ test('createAskJson retries 503 UNAVAILABLE with shared cooldown and recovers cl
 
 test('Everyday Hermetics & LTX 2.5 defaults and non-destructive settings migration', () => {
   assert.equal(DEFAULT_EXPORT_SETTINGS.modelType, 'ltx2_25_22B_distilled');
-  assert.equal(DEFAULT_STYLE_SETTINGS.presetId, 'cel-anime-lora');
+  assert.equal(DEFAULT_STYLE_SETTINGS.presetId, 'fantasy-realism');
+  assert.match(DEFAULT_STYLE_SETTINGS.look, /soft light bloom.*background softly out of focus behind sharp characters.*never dim or grey/);
+  assert.equal(DEFAULT_EXPORT_SETTINGS.lorasText, '');
   const josei = STYLE_PRESETS.find((p) => p.id === 'josei-manga');
   assert.match(josei?.look ?? '', /^contemporary josei manga illustration in colour: realistic adult proportions/);
   // Presets carry no word the checker flags as an AI buzzword.
@@ -932,11 +935,27 @@ test('Everyday Hermetics & LTX 2.5 defaults and non-destructive settings migrati
   const exportWith = (referenceModelType: string) => ({ ...DEFAULT_EXPORT_SETTINGS, storyboard: storyboard(referenceModelType) });
   const moved = migrateLoadedSettings({ settingsSchemaVersion: 2, export: exportWith('minimax_h3_image') });
   assert.equal(moved.export.storyboard?.referenceModelType, 'minimax_h3_image_pruned');
-  assert.equal(moved.settingsSchemaVersion, 5);
+  assert.equal(moved.settingsSchemaVersion, 6);
   const kept = migrateLoadedSettings({ settingsSchemaVersion: 2, export: exportWith('flux2_klein_9b') });
   assert.equal(kept.export.storyboard?.referenceModelType, 'flux2_klein_9b');
   const chosen = migrateLoadedSettings({ settingsSchemaVersion: 3, export: exportWith('minimax_h3_image') });
   assert.equal(chosen.export.storyboard?.referenceModelType, 'minimax_h3_image');
+
+  // Schema 6: untouched settings on the old cel anime default move to fantasy-realism and drop its LoRA once;
+  // an edited look, another LoRA, or a choice made on schema 6 stays.
+  const oldPreset = STYLE_PRESETS.find((p) => p.id === 'cel-anime-lora')!;
+  const oldStyle = { ...DEFAULT_STYLE_SETTINGS, presetId: oldPreset.id, look: oldPreset.look, line: oldPreset.line, channelBrief: 'Mine' };
+  const styled = (style: typeof DEFAULT_STYLE_SETTINGS, lorasText: string, settingsSchemaVersion: number) =>
+    migrateLoadedSettings({ settingsSchemaVersion, style, export: { ...DEFAULT_EXPORT_SETTINGS, lorasText } });
+  const restyled = styled(oldStyle, oldPreset.lorasText!, 5);
+  assert.equal(restyled.style.presetId, 'fantasy-realism');
+  assert.equal(restyled.style.look, DEFAULT_STYLE_SETTINGS.look);
+  assert.equal(restyled.export.lorasText, '');
+  assert.equal(styled(oldStyle, 'custom.safetensors | 1 | TRIG', 5).export.lorasText, 'custom.safetensors | 1 | TRIG');
+  const editedLook = styled({ ...oldStyle, look: 'my own look' }, oldPreset.lorasText!, 5);
+  assert.equal(editedLook.style.presetId, 'cel-anime-lora');
+  assert.equal(editedLook.export.lorasText, oldPreset.lorasText);
+  assert.equal(styled(oldStyle, oldPreset.lorasText!, 6).style.presetId, 'cel-anime-lora');
 
   // Schema 4: the old hydrogen default moves to gemini-3.8-flash once; a model picked since stays, 3.8 Flash included.
   const modelWith = (model: string, settingsSchemaVersion: number) =>

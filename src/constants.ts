@@ -14,7 +14,7 @@ import type {
   VisualWorldMode,
 } from './types';
 
-export const SETTINGS_SCHEMA_VERSION = 5;
+export const SETTINGS_SCHEMA_VERSION = 6;
 
 export const FPS = 24;
 
@@ -249,13 +249,24 @@ export interface StylePreset {
 const ANIME_LOOK =
   'muted 1990s hand-drawn cel anime: cel-shaded characters with clean ink outlines and flat two-tone shadows, hand-painted watercolour backgrounds, a desaturated earthy palette, soft film grain and the slightly limited motion of traditional animation';
 
+/** The default style until schema 6, and its LoRA: untouched settings on it move to the new default once. */
+export const PREVIOUS_DEFAULT_STYLE_PRESET_ID = 'cel-anime-lora';
+export const ANIME_LORA_TEXT = 'anime90s-step00053000.comfy.safetensors | 1 | ANIMSTY';
+
 export const STYLE_PRESETS: StylePreset[] = [
   {
-    id: 'cel-anime-lora',
+    id: 'fantasy-realism',
+    label: 'Fantasy-realism anime (default)',
+    look: 'fantasy-realism anime: realistic adult characters with natural proportions, clean thin ink lines and crisp cel shading with soft highlights; lush, detailed hand-painted backgrounds with atmospheric depth; rich, softened natural colour (deep greens, clear sky blues, warm skin tones and golden light) with lifted, coloured shadows and gentle contrast; soft light bloom around bright areas, a gentle diffusion glow and warm rim light, with the background softly out of focus behind sharp characters; each scene keeps its own light, but never dim or grey',
+    line: 'Fantasy-realism anime, realistic characters, clean thin lines, crisp cel shading, lush painted backgrounds, rich softened natural colors, lifted shadows, soft light bloom and gentle glow.',
+    lorasText: '',
+  },
+  {
+    id: PREVIOUS_DEFAULT_STYLE_PRESET_ID,
     label: 'Muted 1990s cel anime, with the anime LoRA',
     look: ANIME_LOOK,
     line: '',
-    lorasText: 'anime90s-step00053000.comfy.safetensors | 1 | ANIMSTY',
+    lorasText: ANIME_LORA_TEXT,
   },
   {
     id: 'fantasy-anime-lora',
@@ -437,7 +448,7 @@ export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
   resolution: '1280x704',
   firstQueueId: 1,
   settingsVersion: 2.83,
-  lorasText: 'anime90s-step00053000.comfy.safetensors | 1 | ANIMSTY',
+  lorasText: '',
   storyboard: DEFAULT_STORYBOARD_SETTINGS,
 };
 

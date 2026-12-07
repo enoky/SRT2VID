@@ -309,6 +309,12 @@ export interface TreatmentLocation {
   layout?: string;
   /** Fixed camera positions of a story place, each drawn once as a reference picture of the same layout. */
   views?: LocationView[];
+  /**
+   * The id of the location this one is another visit to: the same physical place at another time or in another
+   * state (the car parked this morning, the car driving home yesterday). Its reference picture is redrawn from
+   * that location's, so both show one place; its own description sets the light and state.
+   */
+  sameAs?: string;
 }
 
 /** One fixed camera position in a story place: its reference picture is the same layout seen from there. */

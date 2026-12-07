@@ -102,6 +102,10 @@ import {
   poseTagWarnings,
   repeatedImageRuns,
   resolveImagePlaces,
+  imagesToRedo,
+  withSameAs,
+  storyWhereabouts,
+  storyPlaceOf,
   tagPoseWords,
   shotsAlreadyShown,
   withFirstNamedCues,
@@ -2699,4 +2703,75 @@ test('Camera views: a story place keeps one layout, its views are drawn from its
   assert.equal(chooseView(views, undefined, 'A frame from the passenger side looks across at her.')?.key, 'passenger');
   assert.equal(chooseView(views, 'nowhere', 'A tight close-up of her hands.'), undefined);
   assert.deepEqual(normalizeViews([{ key: 'Back Seat!', name: 'from the back seat', camera: 'Behind her.' }, { key: 'back seat', name: 'again', camera: 'Also behind.' }]).map((v) => v.key), ['back-seat', 'back-seat-2']);
+});
+
+test('Strangers, and too many images in no place, are planned again; a story person on a symbolic stair stays in her car', () => {
+  const t = idTreatment({}, []);
+  const images: Record<number, string> = {
+    1: 'In L1, C1 taps her phone.',
+    2: 'In L5, a figure steps up from the water onto the stair.',
+    3: 'A hand tilts a cut glass prism.',
+    4: "In L1, C1's hand sets the phone face down.",
+    5: 'In L2, a therapist nods warmly.',
+    6: 'A skateboarder rolls back down a ramp.',
+    7: "In L5, C1's silhouette climbs the stair.",
+    8: 'Rain beads on the windshield of a parked car.',
+  };
+  const redo = imagesToRedo(images, t.locations, t.characters, 'mundane-mystical');
+  assert.deepEqual(redo.map((r) => r.cue), [2, 3, 5, 6, 8]);
+  assert.deepEqual(redo.find((r) => r.cue === 3)!.reasons, ['shows a person who is not one of the characters', 'is set in no location']);
+  assert.deepEqual(redo.find((r) => r.cue === 8)!.reasons, ['is set in no location']);
+  // A world of nature and objects keeps its placeless images; strangers still go.
+  assert.deepEqual(imagesToRedo(images, t.locations, t.characters, 'nature-macro').map((r) => r.cue), [2, 3, 5, 6]);
+
+  const scenes: Treatment['scenes'] = [{ number: 1, first_cue: 1, last_cue: 3, location: 'L1', characters: ['C1'], idea: 'Lena in her car.' }];
+  const stair = idTreatment({ 1: 'In L1, C1 grips the wheel.', 2: 'In L5, C1 climbs the stair out of the lake.', 3: 'C1 sighs.' }, scenes);
+  assert.deepEqual(storyWhereabouts(stair, 3).map((w) => [w.id, w.locationId]), [['C1', 'L1']]);
+  assert.equal(storyPlaceOf(stair, 'C1', 3), 'L1');
+  assert.equal(resolveImagePlaces(stair).get(3)?.locationId, 'L1');
+  // A person seen only in symbolic places keeps them.
+  const hermes = idTreatment({ 1: 'In L4, C2 raises his staff.', 2: 'In L5, C2 descends the stair.' }, []);
+  assert.deepEqual(storyWhereabouts(hermes, 3).map((w) => [w.id, w.locationId]), [['C2', 'L5']]);
+});
+
+test('Another visit to a place is drawn from that place, so the car parked this morning and driving yesterday is one car', () => {
+  const locs = withSameAs([
+    { id: 'L1', name: 'Car', description: 'a' },
+    { id: 'L4', name: 'Drive', description: 'b', sameAs: 'l1' },
+    { id: 'L5', name: 'Drive again', description: 'c', sameAs: 'L4' },
+    { id: 'L6', name: 'Lost', description: 'd', sameAs: 'L9' },
+    { id: 'L7', name: 'Self', description: 'e', sameAs: 'L7' },
+  ]);
+  assert.deepEqual(locs.map((l) => l.sameAs), [undefined, 'L1', 'L1', undefined, undefined]);
+
+  const scenes: Treatment['scenes'] = [{ number: 1, first_cue: 1, last_cue: 1, location: 'L2', characters: ['C1'], idea: 'Yesterday.' }];
+  const t = idTreatment({ 1: 'In L2, C1 drives home singing.' }, scenes);
+  t.locations[1] = { ...t.locations[1], name: 'Sunset Drive', description: 'the same car interior at sunset, window open', sameAs: 'L1' };
+  // The treatment text keeps it.
+  const text = serializeTreatment(t);
+  assert.match(text, /L2 \| Sunset Drive \| story \| same as L1 \| the same car interior at sunset/);
+  assert.equal(parseTreatmentText(text, 1, 10, '', false).treatment!.locations[1].sameAs, 'L1');
+
+  const run = { id: 'r', name: 'car', srtFileName: 'car.srt', treatment: t, cutSettings: { ...DEFAULT_CUT_SETTINGS, frameGrid: 'minimax_h3' as const } } as unknown as RunRecord;
+  const { storyboard } = buildStoryboard(run, [sceneClip(1, 1, 1, 'The woman in the trench coat drives with the window down.')], DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS);
+  const refs = stageOf(storyboard, 'references').tasks;
+  // L1 is drawn though no clip uses it, before the visit drawn from it.
+  assert.deepEqual(refs.filter((r) => r.key.startsWith('loc_')).map((r) => r.key), ['loc_L1', 'loc_L2']);
+  const visit = refs.find((r) => r.key === 'loc_L2')!;
+  assert.deepEqual(visit.params.image_refs, ['@loc_L1']);
+  assert.match(String(visit.params.prompt), /^<Picture 1> shows .*Parked Car Interior.*\. Draw the same place on another visit, as .*Sunset Drive/);
+  assert.match(String(visit.params.prompt), /The light, the weather and the state of things follow this description, not <Picture 1>\./);
+  assert.equal(storyboard.version, 2, 'a reference names another of its stage');
+  assert.deepEqual(stageOf(storyboard, 'video').tasks[0].params.image_refs, ['@char_C1', '@loc_L2']);
+});
+
+test('A clip with nobody in it gets the style line without its people', () => {
+  const scenes: Treatment['scenes'] = [{ number: 1, first_cue: 1, last_cue: 2, location: 'L4', characters: [], idea: 'The pendulum.' }];
+  const t = idTreatment({ 1: 'In L4, the pendulum sweeps.', 2: 'In L4, C2 raises his staff.' }, scenes);
+  const run = { id: 'r', name: 'p', srtFileName: 'p.srt', treatment: t, cutSettings: { ...DEFAULT_CUT_SETTINGS, frameGrid: 'minimax_h3' as const } } as unknown as RunRecord;
+  const { storyboard } = buildStoryboard(run, [sceneClip(1, 1, 1, 'The great pendulum sweeps across the floor.'), sceneClip(2, 2, 2, 'The robed master with staff raises it high.')], DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS);
+  const [empty, cast] = stageOf(storyboard, 'video').tasks.map((task) => String(task.params.prompt));
+  assert.match(empty, /Fantasy-realism anime, clean thin lines, crisp cel shading/);
+  assert.doesNotMatch(empty, /realistic characters/);
+  assert.match(cast, /Fantasy-realism anime, realistic characters, clean thin lines/);
 });

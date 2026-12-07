@@ -479,6 +479,23 @@ export function characterSheetStyle(style: string): string {
 const RE_STILL_PERSON =
   /\b(hands?|fingers?|palms?|arms?|figures?|person|people|man|woman|men|women|silhouettes?|someone|crowds?|faces?|feet|footsteps?|shoulders?|child|children|boy|girl|he|she|his|her)\b/i;
 
+/**
+ * The locations the references stage draws, in treatment order but with every first visit before the later
+ * visits redrawn from it; a first visit no clip uses is drawn too when a later one is.
+ */
+export function placesToDraw(locations: TreatmentLocation[], used: Map<string, TreatmentLocation>): TreatmentLocation[] {
+  const byId = new Map(locations.map((l) => [l.id, l]));
+  const wanted = new Set<string>();
+  for (const l of locations) {
+    if (!used.has(l.id)) continue;
+    wanted.add(l.id);
+    if (l.sameAs && byId.has(l.sameAs)) wanted.add(l.sameAs);
+  }
+  const chosen = locations.filter((l) => wanted.has(l.id));
+  const isLater = (l: TreatmentLocation) => Boolean(l.sameAs && wanted.has(l.sameAs));
+  return [...chosen.filter((l) => !isLater(l)), ...chosen.filter(isLater)];
+}
+
 export function characterSheetPrompt(character: TreatmentCharacter, visualStyle: string): string {
   return [
     `A character reference sheet of one person: ${endWithPeriod(character.appearance)}`,
@@ -497,6 +514,23 @@ export function locationSheetPrompt(location: TreatmentLocation, visualStyle: st
     location.layout?.trim() ? `Layout: ${endWithPeriod(location.layout)}` : '',
     'A wide eye-level view that shows the whole space, no people, no text.',
     emptyPlaceStyle(visualStyle) ? `Visual style: ${endWithPeriod(emptyPlaceStyle(visualStyle))}` : '',
+    'The place is empty: no person, figure or face anywhere in the picture.',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+/**
+ * Another visit to a place drawn from that place's own picture (<Picture 1>), so the car parked this morning and
+ * the car driving home yesterday are one car: the design stays, the light and state follow this description.
+ */
+export function samePlaceSheetPrompt(location: TreatmentLocation, original: TreatmentLocation, visualStyle: string): string {
+  const style = emptyPlaceStyle(visualStyle);
+  return [
+    `<Picture 1> shows ${locationPhrase(original)}. Draw the same place on another visit, as ${locationPhrase(location)}: ${endWithPeriod(location.description)}`,
+    `Keep the place itself: its design, every fixed thing in the same spot${location.layout?.trim() ? ` (${location.layout.trim().replace(/[.\s]+$/, '')})` : ''}, with the same materials and colors as in <Picture 1>. The light, the weather and the state of things follow this description, not <Picture 1>.`,
+    'A wide eye-level view that shows the whole space, no people, no text.',
+    style ? `Visual style: ${endWithPeriod(style)}` : '',
     'The place is empty: no person, figure or face anywhere in the picture.',
   ]
     .filter(Boolean)
@@ -721,7 +755,9 @@ export function buildStoryboard(
     const startFrame = settings.firstFrames && !isBrand && Boolean(clip.prompt.trim());
     // Starting on its frame, a clip written as frame + motion needs only the motion; otherwise the whole shot.
     const videoText = startFrame ? clip.prompt : shotPrompt(clip);
-    const finalPrompt = assembleFinalPrompt(videoText, style, loras);
+    // A clip with nobody in it gets the style line without its people ("realistic characters").
+    const clipStyle = characters.length > 0 || isBrand ? style : { ...style, line: emptyPlaceStyle(style.line) };
+    const finalPrompt = assembleFinalPrompt(videoText, clipStyle, loras);
 
     // Every treatment character a clip shows gets a picture, a one-off example included: the picture is
     // what holds them to the look the treatment designed.
@@ -746,7 +782,7 @@ export function buildStoryboard(
       withRefs += 1;
       // Split the sound sentence off first: a style line added at the end must stay in the description.
       const { description, audio } = splitAudioSentence(videoText);
-      const shot = assembleFinalPrompt(description, style, loras);
+      const shot = assembleFinalPrompt(description, clipStyle, loras);
       const clipIdea = clipSummary(beats, treatment, location?.id);
       params.prompt = buildRef2vaPrompt(shot, subjects, clipIdea, audio || ambienceOf(location), startFrame);
       params.video_prompt_type = 'I';
@@ -798,14 +834,23 @@ export function buildStoryboard(
         label: `${c.name.trim()} (${c.id})`,
         params: imageParams(characterSheetPrompt(c, visualStyle), settings.characterResolution),
       })),
-    ...treatment.locations
-      .filter((l) => usedLocations.has(l.id))
-      .map((l) => ({
+    // A first visit before its later visits, which are redrawn from its picture (and drawn even if no clip uses it).
+    ...placesToDraw(treatment.locations, usedLocations).map((l) => {
+      const original = l.sameAs ? treatment.locations.find((o) => o.id === l.sameAs) : undefined;
+      return {
         key: locationKey(l),
         label: `${l.name.trim()} (${l.id})`,
-        params: imageParams(locationSheetPrompt(l, visualStyle), settings.locationResolution),
-      })),
+        params: original
+          ? {
+              ...imageParams(samePlaceSheetPrompt(l, original, visualStyle), settings.locationResolution),
+              video_prompt_type: 'I',
+              image_refs: [`@${locationKey(original)}`],
+            }
+          : imageParams(locationSheetPrompt(l, visualStyle), settings.locationResolution),
+      };
+    }),
   ];
+  const samePlaceReferences = referenceTasks.filter((t) => Array.isArray(t.params.image_refs)).length;
 
   // Each view redraws its place's own picture from that camera position, so every view keeps one layout.
   const viewTasks: StoryboardTask[] = [...usedViews.entries()].map(([key, { location, view }]) => ({
@@ -823,7 +868,8 @@ export function buildStoryboard(
   return {
     storyboard: {
       format: STORYBOARD_FORMAT,
-      version: continuityFrames > 0 ? STORYBOARD_VERSION : 1,
+      // A task naming another of its own stage (a frame after a frame, a place after its first visit) needs version 2.
+      version: continuityFrames > 0 || samePlaceReferences > 0 ? STORYBOARD_VERSION : 1,
       generated_by: 'SRT2VID',
       title: (treatment.title || run.name).trim(),
       srt_file_name: run.srtFileName,

@@ -250,6 +250,26 @@ export function normalizeCharacterPronoun(pronoun: string | undefined): Characte
   return p === 'he' || p === 'she' || p === 'they' ? p : undefined;
 }
 
+/**
+ * Keeps each location's sameAs only when it names another listed location that is itself no second visit
+ * (a chain points at its first place); a location named by none keeps no sameAs.
+ */
+export function withSameAs(locations: TreatmentLocation[]): TreatmentLocation[] {
+  const byId = new Map(locations.map((l) => [l.id.toUpperCase(), l]));
+  const root = (l: TreatmentLocation, seen = new Set<string>()): TreatmentLocation | undefined => {
+    const target = l.sameAs ? byId.get(l.sameAs.trim().toUpperCase()) : undefined;
+    if (!target || target === l || seen.has(target.id)) return undefined;
+    seen.add(l.id);
+    return root(target, seen) ?? target;
+  };
+  return locations.map((l) => {
+    if (!l.sameAs) return l;
+    const { sameAs: _drop, ...rest } = l;
+    const target = root(l);
+    return target && target.id !== l.id ? { ...rest, sameAs: target.id } : rest;
+  });
+}
+
 export function normalizeLocationKind(kind: string | undefined): LocationKind | undefined {
   const k = (kind || '').trim().toLowerCase();
   if (k.startsWith('story')) return 'story';
@@ -581,9 +601,10 @@ export function serializeTreatment(treatment: Treatment): string {
     lines.push(`${c.id} | ${c.name} | ${role}${pronoun} | ${c.tag} | ${c.appearance}`);
   }
   lines.push('');
-  lines.push('LOCATIONS  (id | name | kind: story or symbolic | description)');
+  lines.push('LOCATIONS  (id | name | kind: story or symbolic | "same as L1" for another visit to a place, if any | description)');
   for (const l of treatment.locations) {
-    lines.push(l.kind ? `${l.id} | ${l.name} | ${l.kind} | ${l.description}` : `${l.id} | ${l.name} | ${l.description}`);
+    const same = l.sameAs ? ` | same as ${l.sameAs}` : '';
+    lines.push(l.kind ? `${l.id} | ${l.name} | ${l.kind}${same} | ${l.description}` : `${l.id} | ${l.name}${same} | ${l.description}`);
   }
   const laidOut = treatment.locations.filter((l) => (l.layout || '').trim());
   if (laidOut.length > 0) {
@@ -716,13 +737,18 @@ export function parseTreatmentText(
     } else if (section === 'locations') {
       const parts = line.split('|').map((p) => p.trim());
       if (parts.length >= 2) {
-        // "L1 | Car | story | description"; older treatments have no kind column.
+        // "L1 | Car | story | description", "L4 | Drive | story | same as L1 | description"; older treatments
+        // have no kind column.
         const kind = parts.length >= 4 && /^(story|symbolic)$/i.test(parts[2]) ? normalizeLocationKind(parts[2]) : undefined;
+        let next = kind ? 3 : 2;
+        const same = parts.length > next + 1 ? parts[next].match(/^same as\s+(\S+)$/i) : null;
+        if (same) next += 1;
         locations.push({
           id: parts[0],
           name: parts[1],
           ...(kind ? { kind } : {}),
-          description: parts.slice(kind ? 3 : 2).join(' | ').trim(),
+          ...(same ? { sameAs: same[1] } : {}),
+          description: parts.slice(next).join(' | ').trim(),
         });
       }
     } else if (section === 'layouts') {
@@ -804,7 +830,7 @@ export function parseTreatmentText(
         style: styleFixed ? styleFixed : look.style,
       },
       characters: cast.characters,
-      locations,
+      locations: withSameAs(locations),
       scenes: cast.scenes,
       images,
       styleFixed,
@@ -1193,6 +1219,10 @@ export function resolveImagePlaces(treatment: PlacedImages): Map<number, ImagePl
     if (place) {
       places.set(cue, place);
       for (const id of shown) {
+        // A story person drawn into a symbolic place is the figure of a metaphor, outside the story's time:
+        // Lena on the lake stair is still in her car as far as the story goes.
+        const now = whereabouts.get(id);
+        if (kindOf.get(place.locationId) === 'symbolic' && now && kindOf.get(now.locationId) === 'story') continue;
         whereabouts.set(id, { ...place, since: cue });
         trail.set(id, [...(trail.get(id) ?? []), { cue, locationId: place.locationId }]);
       }
@@ -1254,21 +1284,37 @@ export function placeBreaks(treatment: PlacedImages): number[] {
  * Where the images so far last showed each character before a line: the place and the line. For a later
  * stretch of images, so it carries the story's people on from where the earlier stretch left them.
  */
+/**
+ * The cues whose images place a person for the story, in order: every image that shows them in a named place,
+ * except one in a symbolic place once the story has had them in a story place (Lena on the lake stair is a
+ * metaphor; the story still has her in her car).
+ */
+function storyCuesOf(treatment: PlacedImages, places: Map<number, ImagePlace>, characterId: string): number[] {
+  const kindOf = new Map((treatment.locations || []).map((l) => [l.id, l.kind]));
+  const cues = Object.keys(treatment.images || {})
+    .map(Number)
+    .filter((c) => places.has(c) && charactersNamedIn(treatment.images[c], treatment.characters).includes(characterId))
+    .sort((a, b) => a - b);
+  const kept: number[] = [];
+  for (const cue of cues) {
+    const prev = kept.length > 0 ? places.get(kept[kept.length - 1])!.locationId : undefined;
+    if (prev && kindOf.get(places.get(cue)!.locationId) === 'symbolic' && kindOf.get(prev) === 'story') continue;
+    kept.push(cue);
+  }
+  return kept;
+}
+
 export function storyWhereabouts(
   treatment: PlacedImages,
   beforeCue: number
 ): Array<{ id: string; locationId: string; cue: number }> {
   const places = resolveImagePlaces(treatment);
   const last = new Map<string, { locationId: string; cue: number }>();
-  const cues = Object.keys(treatment.images || {})
-    .map(Number)
-    .filter((cue) => cue < beforeCue)
-    .sort((a, b) => a - b);
-  for (const cue of cues) {
-    const place = places.get(cue);
-    if (!place) continue;
-    for (const id of charactersNamedIn(treatment.images[cue], treatment.characters)) {
-      last.set(id, { locationId: place.locationId, cue });
+  for (const c of treatment.characters) {
+    const cues = storyCuesOf(treatment, places, c.id).filter((cue) => cue < beforeCue);
+    if (cues.length > 0) {
+      const cue = cues[cues.length - 1];
+      last.set(c.id, { locationId: places.get(cue)!.locationId, cue });
     }
   }
   return treatment.characters.filter((c) => last.has(c.id)).map((c) => ({ id: c.id, ...last.get(c.id)! }));
@@ -1281,10 +1327,7 @@ export function storyWhereabouts(
  */
 export function storyPlaceOf(treatment: PlacedImages, characterId: string, cue: number): string | undefined {
   const places = resolveImagePlaces(treatment);
-  const seen = Object.keys(treatment.images || {})
-    .map(Number)
-    .filter((c) => places.has(c) && charactersNamedIn(treatment.images[c], treatment.characters).includes(characterId))
-    .sort((a, b) => a - b);
+  const seen = storyCuesOf(treatment, places, characterId);
   const at = (c: number) => places.get(c)!.locationId;
   const before = seen.filter((c) => c < cue);
   const after = seen.find((c) => c >= cue);
@@ -1308,6 +1351,51 @@ export function buildWhereaboutsBlock(treatment: PlacedImages, beforeCue: number
     return `- ${id} (${charById.get(id)?.name ?? id}): in ${locationId}${l ? ` (${l.name})` : ''}, last shown in line ${cue}`;
   });
   return `WHERE THE STORY LEFT ITS PEOPLE (keep each one there until the narration moves them):\n${lines.join('\n')}`;
+}
+
+// A person an image shows without a character ID: a stranger with no reference picture, drawn differently each time.
+const RE_UNCAST_PERSON =
+  /\b(?:figures?|persons?|people|man|men|woman|women|someone|somebody|strangers?|travell?ers?|wanderers?|pilgrims?|seekers?|observers?|onlookers?|passers?-?by|crowds?|clients?|patients?|therapists?|colleagues?|gardeners?|workers?|skateboarders?|anatomists?|monks?|priests?|scholars?|child|children|boy|girl|silhouettes?)\b/i;
+const RE_LONE_HAND = /\b(?:a|an|one|two|someone's|their)\s+(?:\w+\s+)?hands?\b|^hands?\b/i;
+
+export interface ImageToRedo {
+  cue: number;
+  reasons: string[];
+}
+
+/**
+ * The planned images to plan again: those showing a person who is not one of the characters (a figure, a
+ * therapist, a hand with no owner), and, past about one in eight, those set in no place, which get no reference
+ * picture and drift from the film's look. Visual worlds made of objects and nature keep their placeless images.
+ */
+export function imagesToRedo(
+  images: Record<number, string>,
+  locations: TreatmentLocation[],
+  characters: TreatmentCharacter[],
+  visualWorld?: string
+): ImageToRedo[] {
+  const locIds = new Set(locations.map((l) => l.id.toUpperCase()));
+  const charIds = new Set(characters.map((c) => c.id.toUpperCase()));
+  const cues = Object.keys(images)
+    .map(Number)
+    .filter((cue) => Number.isFinite(cue) && (images[cue] || '').trim())
+    .sort((a, b) => a - b);
+  const idsIn = (text: string, re: RegExp, known: Set<string>) => (text.match(re) || []).filter((id) => known.has(id.toUpperCase()));
+  const placeless = cues.filter((cue) => idsIn(images[cue], /\bL\d+\b/gi, locIds).length === 0);
+  const tooManyPlaceless = visualWorld !== 'nature-macro' && placeless.length > Math.ceil(cues.length / 8);
+  const out: ImageToRedo[] = [];
+  for (const cue of cues) {
+    // A character's own silhouette or hand ("C1's silhouette") is that character, not a stranger.
+    const text = images[cue].replace(/\bC\d+(?:'s)?\s+(?:\w+\s+)?(?:silhouettes?|figures?|hands?)\b/gi, 'C');
+    const reasons: string[] = [];
+    const hasCast = idsIn(text, /\bC\d+\b/gi, charIds).length > 0;
+    if (RE_UNCAST_PERSON.test(text) || (!hasCast && RE_LONE_HAND.test(text))) {
+      reasons.push('shows a person who is not one of the characters');
+    }
+    if (tooManyPlaceless && placeless.includes(cue)) reasons.push('is set in no location');
+    if (reasons.length > 0) out.push({ cue, reasons });
+  }
+  return out;
 }
 
 // An image's unnamed person: "a figure", "a lone silhouette", "a traveler".

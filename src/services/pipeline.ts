@@ -2,6 +2,7 @@ import { SYSTEM_IMAGES, SYSTEM_LOOK, SYSTEM_PLACE_KINDS, SYSTEM_PLACE_LAYOUTS, S
 import type {
   AskJsonFn,
   ClipRecord,
+  CreativeDirectionSettings,
   ModelSettings,
   RunRecord,
   SrtCue,
@@ -22,6 +23,8 @@ import {
   buildCastBlock,
   checkContextFor,
   buildCreativeDirectionBlock,
+  imagesToRedo,
+  withSameAs,
   buildWhereaboutsBlock,
   buildSceneUserMessage,
   getStoryCues,
@@ -107,6 +110,7 @@ interface LookResponse {
     kind?: string;
     name?: string;
     description?: string;
+    sameAs?: string;
   }>;
 }
 
@@ -207,7 +211,10 @@ export async function withPlaceLayouts(params: {
   const { locations, characters, numberedNarration, askJson, onLog, signal } = params;
   const places = locations.filter((l) => l.kind === 'story' && !(l.layout || '').trim());
   if (places.length === 0) return;
-  const list = places.map((l) => `${l.id}: ${l.name}: ${l.description}`).join('\n');
+  const byIdAll = new Map(locations.map((l) => [l.id.toUpperCase(), l]));
+  const list = places
+    .map((l) => `${l.id}: ${l.name}: ${l.description}${l.sameAs ? ` (the same place as ${l.sameAs}: give it the same layout)` : ''}`)
+    .join('\n');
   const cast = characters.map((c) => `${c.id}: ${c.name} (${c.tag})`).join('\n');
   const user = `STORY PLACES\n${list}\n\nCAST\n${cast || 'none'}\n\nTHE NARRATION:\n${numberedNarration}\n\nGive every story place its layout and views now.`;
   let res: PlaceLayoutsResponse;
@@ -233,6 +240,11 @@ export async function withPlaceLayouts(params: {
     if (layout) place.layout = layout;
     if (views.length > 0) place.views = views;
     if (layout || views.length > 0) done.push(`${place.id} (${views.map((v) => v.key).join(', ') || 'no views'})`);
+  }
+  // Another visit to a place has that place's fixed things where they are.
+  for (const place of places) {
+    const original = place.sameAs ? byIdAll.get(place.sameAs.toUpperCase()) : undefined;
+    if (original?.layout?.trim()) place.layout = original.layout;
   }
   onLog('info', `story place layouts: ${done.join('; ') || 'none given'}`);
 }
@@ -344,12 +356,15 @@ export async function runWriteTreatment(params: {
     storyCues.map((c) => ({ number: c.number, text: c.text }))
   );
 
-  const draftLocations: TreatmentLocation[] = (lookRaw.locations || []).map((l, idx) => ({
-    id: (l.id || `L${idx + 1}`).trim(),
-    name: (l.name || `Location ${idx + 1}`).trim(),
-    description: (l.description || '').trim(),
-    ...(normalizeLocationKind(l.kind) ? { kind: normalizeLocationKind(l.kind) } : {}),
-  }));
+  const draftLocations: TreatmentLocation[] = withSameAs(
+    (lookRaw.locations || []).map((l, idx) => ({
+      id: (l.id || `L${idx + 1}`).trim(),
+      name: (l.name || `Location ${idx + 1}`).trim(),
+      description: (l.description || '').trim(),
+      ...(normalizeLocationKind(l.kind) ? { kind: normalizeLocationKind(l.kind) } : {}),
+      ...(typeof l.sameAs === 'string' && l.sameAs.trim() ? { sameAs: l.sameAs.trim() } : {}),
+    }))
+  );
 
   // Story places are kept to the story's own events; the look sometimes leaves the kinds out.
   const locations = await withLocationKinds({
@@ -430,6 +445,11 @@ export async function runWriteTreatment(params: {
     signal
   );
 
+  // Strangers with no reference picture, and too many images in no place, are planned again once.
+  if (!imagesResult.aborted && !imagesResult.stoppedByCap) {
+    await redoImages({ imagesByCue, storyCues, locations, characters, direction, directionBlock, castBlock, modelSettings, askJson, onLog, signal });
+  }
+
   let completedChunks = 0;
   const poolResult =
     imagesResult.aborted || imagesResult.stoppedByCap
@@ -506,6 +526,61 @@ export async function runWriteTreatment(params: {
     cutSummary: recut.cutSummary,
     recutHappened: recut.recutHappened,
   };
+}
+
+/**
+ * Plans again, in one call and in place, the images that show a person who is not a character (a figure, a
+ * therapist, an unowned hand: each drawn as a different stranger) and, past about one in eight, those set in
+ * no place (no reference picture, so they drift from the film's look). If the call fails, the images stay.
+ */
+async function redoImages(params: {
+  imagesByCue: Record<number, string>;
+  storyCues: SrtCue[];
+  locations: TreatmentLocation[];
+  characters: TreatmentCharacter[];
+  direction: CreativeDirectionSettings;
+  directionBlock: string;
+  castBlock: string;
+  modelSettings: ModelSettings;
+  askJson: AskJsonFn;
+  onLog: (level: 'info' | 'warn' | 'error', message: string) => void;
+  signal?: AbortSignal;
+}): Promise<void> {
+  const { imagesByCue, storyCues, locations, characters, direction, directionBlock, castBlock, modelSettings, askJson, onLog, signal } = params;
+  const redo = imagesToRedo(imagesByCue, locations, characters, direction.visualWorld);
+  if (redo.length === 0) return;
+  const cueText = new Map(storyCues.map((c) => [c.number, c.text]));
+  const fixable = new Set(redo.map((r) => r.cue));
+  const lines = redo.map(
+    (r) => `[${r.cue}] ${cueText.get(r.cue) ?? ''}\n     image: ${imagesByCue[r.cue]}\n     problem: it ${r.reasons.join(' and ')}`
+  );
+  const user = `${directionBlock}\n\n${castBlock}\n\nIMAGES TO PLAN AGAIN: each image below has a problem. A person who is not one of the characters has no reference picture, so every shot draws a different stranger: show one of the characters by ID instead (a recurring character may stand in a symbolic location as the figure of a metaphor, looking exactly as in daily life), or an image with no person. An image in no location has no reference picture either: set it in one of the locations by ID; keep it in none only as a close detail of something that belongs to the film's own places or story. Keep each line's meaning and the narration's exact details.\n\n${lines.join('\n\n')}\n\nGive a new image for every line listed, and only for those.`;
+  let res: ImagesResponse;
+  try {
+    res = await askJson<ImagesResponse>(SYSTEM_IMAGES, user, 'images', {
+      maxOutputTokens: 12000,
+      temperature: 0.6,
+      thinking: modelSettings.treatmentThinking,
+      label: 'Line images (recasting strangers, placing images)',
+      signal,
+    });
+  } catch (err: unknown) {
+    if (err instanceof SpendingCapError || isAbortError(err) || signal?.aborted) throw err;
+    onLog('warn', `Could not plan the flagged images again, so they stay as planned: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+  let changed = 0;
+  for (const entry of res.images || []) {
+    const cueNum = typeof entry.cue === 'number' ? Math.trunc(entry.cue) : parseInt(String(entry.cue), 10);
+    const imgText = (entry.image || '').replace(/\s+/g, ' ').trim();
+    if (fixable.has(cueNum) && imgText) {
+      imagesByCue[cueNum] = imgText;
+      changed++;
+    }
+  }
+  const strangers = redo.filter((r) => r.reasons.some((x) => x.includes('person'))).length;
+  const placeless = redo.filter((r) => r.reasons.some((x) => x.includes('no location'))).length;
+  onLog('info', `images: planned ${changed} of ${redo.length} again (${strangers} with a stranger, ${placeless} in no place)`);
 }
 
 /**

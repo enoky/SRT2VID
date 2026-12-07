@@ -172,6 +172,17 @@ another; not its framing.` The first frame of each scene starts afresh. The fram
 version 2. The clips keep their own pictures: only the frames chain. Setting a frame aside in the
 runner also sets aside the later frames drawn from it, unless that is unticked.
 
+## Another visit to a place
+
+When the story visits one physical place at two times or in two states (the car parked in this
+morning's rain, the same car on yesterday's drive home), the treatment keeps two locations, so each
+keeps its own light and story details, and marks the second `sameAs` the first (`L4 | Sunset Drive |
+story | same as L1 | ...` in the treatment text). Its reference task then takes `"image_refs":
+["@loc_L1"]` and redraws that picture: `<Picture 1> shows ... Draw the same place on another visit
+... Keep the place itself ... The light, the weather and the state of things follow this
+description, not <Picture 1>.` The first visit is listed before it, and drawn even when no clip
+uses it. Such a bundle is version 2, and the runner draws the second place in a later wave.
+
 ## Camera views
 
 A story place can have a layout (where its fixed things are) and two or three fixed camera views,

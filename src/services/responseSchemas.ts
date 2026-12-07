@@ -79,6 +79,26 @@ export const RESPONSE_SCHEMAS: Record<string, Schema> = {
     },
     required: ['locations'],
   },
+  // Symbolic places and emblem spaces added when the look made too few.
+  moreplaces: {
+    type: Type.OBJECT,
+    properties: {
+      locations: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            id: { type: Type.STRING },
+            name: { type: Type.STRING },
+            kind: { type: Type.STRING, enum: LOCATION_KINDS.filter((k) => k !== 'story') },
+            description: { type: Type.STRING },
+          },
+          required: ['id', 'name', 'kind', 'description'],
+        },
+      },
+    },
+    required: ['locations'],
+  },
   images: {
     type: Type.OBJECT,
     properties: {

@@ -401,7 +401,7 @@ export interface LoraSpec {
   trigger: string;
 }
 
-export type SchemaId = 'ping' | 'look' | 'places' | 'layouts' | 'images' | 'scenes' | 'shots';
+export type SchemaId = 'ping' | 'look' | 'places' | 'moreplaces' | 'layouts' | 'images' | 'scenes' | 'shots';
 
 export interface AskJsonOptions {
   maxOutputTokens: number;

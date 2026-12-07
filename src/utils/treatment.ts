@@ -312,6 +312,77 @@ export function placeHopWarnings(treatment: PlacedImages, minLines = 5): string[
   );
 }
 
+/**
+ * The fewest symbolic places and emblem spaces a narration of this many lines needs: each hosts at most about one image
+ * in eight, so with too few every one fills up, its one landmark returns a dozen times, and the spreading pass can only
+ * shuffle single lines between full rooms. About one per twelve lines, at least four and at most sixteen; a narration
+ * too short for the share check needs none.
+ */
+export function minMysticalPlaces(lineCount: number): number {
+  if (lineCount < 16) return 0;
+  return Math.min(16, Math.max(4, Math.round(lineCount / 12)));
+}
+
+/** The symbolic places and emblem spaces among the locations, each counted once (a second visit is the same place). */
+export function mysticalPlaceCount(locations: TreatmentLocation[]): number {
+  return locations.filter((l) => isMysticalKind(l.kind) && !l.sameAs).length;
+}
+
+/**
+ * Keeps symbolic places and emblem spaces within their share while a pass writes new images: counts each one's images
+ * (as resolveImagePlaces places them), and takes a new image for a line unless it moves the line into a place that
+ * already hosts its most (about one in eight). A line that stays where it was is always taken.
+ */
+export function placeShareGuard(treatment: PlacedImages, maxShare = 1 / 8) {
+  const cues = Object.keys(treatment.images || {})
+    .map(Number)
+    .filter((cue) => Number.isFinite(cue) && (treatment.images[cue] || '').trim());
+  // Like crowdedPlaces, a film of fewer than sixteen images has no share to keep.
+  const cap = cues.length < 16 ? Infinity : Math.max(1, Math.floor(cues.length * maxShare));
+  const mystical = new Map(
+    treatment.locations.filter((l) => isMysticalKind(l.kind)).map((l) => [l.id.toUpperCase(), l])
+  );
+  const known = new Set(treatment.locations.map((l) => l.id.toUpperCase()));
+  const resolved = resolveImagePlaces(treatment);
+  const where = new Map<number, string | undefined>();
+  const counts = new Map<string, number>();
+  for (const cue of cues) {
+    const id = resolved.get(cue)?.locationId.toUpperCase();
+    where.set(cue, id);
+    if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  const named = (image: string) => (image.match(/\bL\d+\b/gi) || []).map((id) => id.toUpperCase()).find((id) => known.has(id));
+  return {
+    cap,
+    /** The symbolic places and emblem spaces at their most, with their counts. */
+    full(): Array<{ id: string; name: string; count: number }> {
+      return [...mystical.values()]
+        .filter((l) => (counts.get(l.id.toUpperCase()) ?? 0) >= cap)
+        .map((l) => ({ id: l.id, name: l.name, count: counts.get(l.id.toUpperCase()) ?? 0 }));
+    },
+    /** Whether the new image for this line may replace its old one; when it may, the counts follow it. */
+    accept(cue: number, image: string): boolean {
+      const was = where.get(cue);
+      const now = named(image);
+      // An image that names no place may still be set where the story has its people: count it where it was.
+      if (!now || now === was) return true;
+      if (mystical.has(now) && (counts.get(now) ?? 0) >= cap) return false;
+      if (was) counts.set(was, (counts.get(was) ?? 0) - 1);
+      counts.set(now, (counts.get(now) ?? 0) + 1);
+      where.set(cue, now);
+      return true;
+    },
+  };
+}
+
+/** The full symbolic places and emblem spaces, for a pass that writes new images: it must move no line into them. */
+export function fullPlacesBlock(full: Array<{ id: string; name: string; count: number }>, cap: number): string {
+  if (full.length === 0) return '';
+  return `FULL PLACES (each already hosts its most images, ${cap}: never move a line into one; a line already set there may stay):\n${full
+    .map((p) => `- ${p.id} (${p.name}): ${p.count}`)
+    .join('\n')}`;
+}
+
 export function placeShareWarnings(treatment: Treatment, maxShare = 1 / 8): string[] {
   return crowdedPlaces(treatment, maxShare).map(
     (p) => `${p.id} (${p.name}) hosts ${p.count} of ${p.total} images: move some of its metaphor lines to other symbolic places or emblem spaces.`
@@ -1459,7 +1530,7 @@ export function buildWhereaboutsBlock(treatment: PlacedImages, beforeCue: number
 
 // A person an image shows without a character ID: a stranger with no reference picture, drawn differently each time.
 const RE_UNCAST_PERSON =
-  /\b(?:figures?|persons?|people|man|men|woman|women|someone|somebody|strangers?|travell?ers?|wanderers?|pilgrims?|seekers?|observers?|onlookers?|passers?-?by|crowds?|clients?|patients?|therapists?|colleagues?|gardeners?|workers?|skateboarders?|anatomists?|monks?|priests?|scholars?|students?|disciples?|apprentices?|acolytes?|novices?|teachers?|listeners?|audiences?|youths?|members?|executives?|directors?|investors?|officials?|guests?|visitors?|spectators?|attendees?|bystanders?|employees?|child|children|boy|girl|silhouettes?)\b/i;
+  /\b(?:figures?|persons?|people|man|men|woman|women|someone|somebody|strangers?|travell?ers?|wanderers?|pilgrims?|seekers?|observers?|onlookers?|passers?-?by|crowds?|clients?|patients?|therapists?|colleagues?|gardeners?|workers?|skateboarders?|anatomists?|monks?|priests?|scholars?|students?|disciples?|apprentices?|acolytes?|novices?|teachers?|listeners?|audiences?|youths?|members?|executives?|directors?|investors?|officials?|guests?|visitors?|spectators?|attendees?|bystanders?|employees?|child|children|boy|girl|silhouettes?|alchemists?|magus|magi|philosophers?|astronomers?|astrologers?|physicians?|healers?|merchants?|scribes?|artisans?|craftsm[ae]n|craftswom[ae]n|blacksmiths?|weavers?|mentors?|adepts?|sorcerers?|wizards?|hermits?(?! crabs?)|potters?(?!'s wheels?)|(?<!(?:dried|fresh|burning|of) )sages?(?! (?:leaf|leaves|bundles?|smoke|sprigs?|green|brush)))\b/i;
 const RE_LONE_HAND = /\b(?:a|an|one|two|someone's|their)\s+(?:\w+\s+)?hands?\b|^hands?\b/i;
 // People talking: the voiceover is the only voice, and the video model draws moving lips. A singing bowl is a bowl.
 const RE_SPEECH =
@@ -1467,6 +1538,44 @@ const RE_SPEECH =
 // A shore, a marsh or weather brought onto an emblem's plain ground, which its reference picture does not have.
 const RE_LANDSCAPE =
   /\b(?:seas?|ocean|shore\w*|beach\w*|waves?|tides?|surf|marsh\w*|swamp\w*|reeds?|sand|dunes?|pebbles?|rain\w*|storm\w*|winds?|windy|gusts?|lightning|snow\w*)\b/gi;
+
+// Readable writing the video model cannot draw: numerals, lettering, a screen's text or an app's interface.
+const RE_WRITING =
+  /\b(?:numerals?|digits|lettering|inscriptions?|inscribed (?:words|letters|text)|captions?|headlines?|subtitles?|spreadsheets?|(?:\w+ )?interfaces?|(?:on-?screen|screen|typed) (?:text|words)|text (?:on|across) (?:the |a )?(?:screen|page|display)|lines of text)\b/i;
+
+// What an emblem's empty ground is made of: light, air and sky, and the words that move or colour them. An emblem image
+// of only these and the ground's own words places nothing on the ground.
+const EMPTY_GROUND_WORDS = new Set(
+  (
+    'a an the of and in on at to its it is are with from into onto over under through upon before across along around ' +
+    'beneath above below behind toward towards against between far near up down out away where while as ' +
+    'light lights ray rays beam beams band bands glow glows glowing shine shines shining gleam gleams glimmer glimmers ' +
+    'shimmer shimmers sheen haze mist mists misty fog cloud clouds sky skies horizon expanse distance air dawn dusk ' +
+    'sunrise sunset sun sunlight sunbeam sunbeams moon moonlight starlight star stars shadow shadows reflection ' +
+    'reflections ripple ripples surface ground floor plain water morning evening night twilight daylight ' +
+    'bright golden gold soft pale white silver silent empty bare vast wide endless quiet still calm warm cool faint ' +
+    'deep thin thick dense low high long widening smooth flat level open whole entire pure clear dark first last new ' +
+    'cuts cut parts part shines spreads spread spills falls fall sweeps sweep glides glide drifts drift rises rise ' +
+    'settles settle washes wash fills fill breaks break pours pour flickers fades fade brightens dims grows grow widens ' +
+    'opens open moves move crosses cross curls curl swirls swirl thins thin lifts lift clears clear stretches stretch ' +
+    'reaches reach touches touch bathes bathe catches catch lies lie rolls roll gathers gather passes pass turns turn ' +
+    'slowly smoothly endlessly gently softly quietly steadily silently'
+  ).split(' ')
+);
+
+/**
+ * Whether an emblem image shows the plain ground with nothing on it (dawn light spreading over the empty mist plain):
+ * no character, and no word but light, air and the ground's own. An emblem places one or two solid things there.
+ */
+function emptyEmblemGround(image: string, location: TreatmentLocation | undefined, hasCast: boolean): boolean {
+  if (location?.kind !== 'emblem' || hasCast) return false;
+  const ground = new Set(`${location.name} ${location.description}`.toLowerCase().match(/[a-z]+/g) || []);
+  const words = image
+    .toLowerCase()
+    .replace(/\bl\d+\b/g, ' ')
+    .match(/[a-z]+/g) || [];
+  return words.length > 0 && words.every((w) => ground.has(w) || EMPTY_GROUND_WORDS.has(w) || (w.length > 4 && w.endsWith('ly')));
+}
 
 /** The words of an image that turn an emblem space's plain ground into a landscape or weather it does not have. */
 function emblemLandscapeIn(image: string, location: TreatmentLocation | undefined): string[] {
@@ -1512,10 +1621,17 @@ export function imagesToRedo(
       .map((cue) => placeOf(cue)!.id.toUpperCase())
   );
   const tooManyPlaceless = visualWorld !== 'nature-macro' && placeless.length > Math.ceil(cues.length / 8);
+  const locationNames = locations.map((l) => l.name.trim()).filter((name) => name.length > 3);
+  const reLocationName =
+    locationNames.length > 0
+      ? new RegExp(locationNames.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'gi')
+      : undefined;
   const out: ImageToRedo[] = [];
   for (const cue of cues) {
-    // A character's own silhouette or hand ("C1's silhouette") is that character, not a stranger.
-    const text = images[cue].replace(/\bC\d+(?:'s)?\s+(?:\w+\s+)?(?:silhouettes?|figures?|hands?)\b/gi, 'C');
+    // A character's own silhouette or hand ("C1's silhouette") is that character, not a stranger, and a place's own
+    // name ("the Alchemist's Workshop") is a place.
+    const own = images[cue].replace(/\bC\d+(?:'s)?\s+(?:\w+\s+)?(?:silhouettes?|figures?|hands?)\b/gi, 'C');
+    const text = reLocationName ? own.replace(reLocationName, 'L') : own;
     const reasons: string[] = [];
     const hasCast = idsIn(text, /\bC\d+\b/gi, charIds).length > 0;
     if (RE_UNCAST_PERSON.test(text) || (!hasCast && RE_LONE_HAND.test(text))) {
@@ -1525,6 +1641,8 @@ export function imagesToRedo(
     if (speech) reasons.push(`has someone speaking ("${speech[0]}"), though people act in silence`);
     const count = exactCountIn(text);
     if (count) reasons.push(`names an exact count above three ("${count}")`);
+    const writing = text.match(RE_WRITING);
+    if (writing) reasons.push(`shows readable writing ("${writing[0]}"), which the video model cannot draw`);
     const place = placeOf(cue);
     const cast = castOf(cue);
     for (const c of cast) {
@@ -1541,6 +1659,9 @@ export function imagesToRedo(
     const landscape = emblemLandscapeIn(images[cue], place);
     if (landscape.length > 0) {
       reasons.push(`turns the plain emblem ground into a landscape or weather it does not have (${landscape.map((w) => `"${w}"`).join(', ')})`);
+    }
+    if (emptyEmblemGround(images[cue], place, cast.length > 0)) {
+      reasons.push('shows the plain emblem ground with nothing on it, though an emblem places one or two solid things there');
     }
     if (tooManyPlaceless && placeless.includes(cue)) reasons.push('is set in no location');
     if (reasons.length > 0) out.push({ cue, reasons });

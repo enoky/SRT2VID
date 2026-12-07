@@ -1,4 +1,4 @@
-import { SYSTEM_IMAGES, SYSTEM_LOOK, SYSTEM_PLACE_KINDS, SYSTEM_PLACE_LAYOUTS, SYSTEM_SCENES, shotsSystemPrompt } from '../constants';
+import { SYSTEM_IMAGES, SYSTEM_LOOK, SYSTEM_MORE_PLACES, SYSTEM_PLACE_KINDS, SYSTEM_PLACE_LAYOUTS, SYSTEM_SCENES, shotsSystemPrompt } from '../constants';
 import type {
   AskJsonFn,
   ClipRecord,
@@ -25,6 +25,10 @@ import {
   buildCreativeDirectionBlock,
   imagesToRedo,
   crowdedPlaces,
+  fullPlacesBlock,
+  minMysticalPlaces,
+  mysticalPlaceCount,
+  placeShareGuard,
   resolveImagePlaces,
   symbolicPlaceTally,
   withSameAs,
@@ -198,6 +202,10 @@ interface PlaceKindsResponse {
   locations?: Array<{ id?: string; kind?: string }>;
 }
 
+interface MorePlacesResponse {
+  locations?: Array<{ id?: string; name?: string; kind?: string; description?: string }>;
+}
+
 interface PlaceLayoutsResponse {
   places?: Array<{ id?: string; layout?: string; views?: unknown }>;
 }
@@ -301,6 +309,71 @@ async function withLocationKinds(params: {
   return sorted;
 }
 
+/** Whether a creative direction gives the essay's metaphors symbolic places of their own: a strictly grounded one carries them with real places. */
+function wantsSymbolicPlaces(direction: CreativeDirectionSettings): boolean {
+  return direction.metaphorBoldness !== 'strictly-grounded';
+}
+
+/**
+ * The locations with symbolic places or emblem spaces added when the look made fewer than the narration needs
+ * (minMysticalPlaces): each hosts at most about one image in eight, so with too few every one fills up and its one
+ * landmark returns a dozen times. One small call adds the missing ones; if it fails, the locations stay as they are.
+ */
+async function withEnoughPlaces(params: {
+  locations: TreatmentLocation[];
+  look: TreatmentLook;
+  lineCount: number;
+  numberedNarration: string;
+  direction: CreativeDirectionSettings;
+  directionBlock: string;
+  modelSettings: ModelSettings;
+  askJson: AskJsonFn;
+  onLog: (level: 'info' | 'warn' | 'error', message: string) => void;
+  signal?: AbortSignal;
+}): Promise<TreatmentLocation[]> {
+  const { locations, look, lineCount, numberedNarration, direction, directionBlock, modelSettings, askJson, onLog, signal } = params;
+  const need = wantsSymbolicPlaces(direction) ? minMysticalPlaces(lineCount) : 0;
+  const have = mysticalPlaceCount(locations);
+  if (have >= need) return locations;
+  const missing = need - have;
+  const emblemsHave = locations.filter((l) => l.kind === 'emblem' && !l.sameAs).length;
+  const emblems = direction.metaphorBoldness === 'grounded-and-symbolic' ? Math.min(missing, Math.max(0, 2 - emblemsHave)) : 0;
+  const next = Math.max(0, ...locations.map((l) => Number(l.id.match(/^L(\d+)$/i)?.[1] ?? 0))) + 1;
+  const cap = Math.max(1, Math.floor(lineCount / 8));
+  const kindNote = (l: TreatmentLocation) => (l.kind === 'story' ? ' [story place]' : l.kind === 'emblem' ? ' [emblem space]' : l.kind === 'symbolic' ? ' [symbolic place]' : '');
+  const list = locations.map((l) => `- ${l.id} (${l.name})${kindNote(l)}: ${l.description}`).join('\n');
+  const asked =
+    emblems > 0
+      ? `${emblems} emblem space${emblems === 1 ? '' : 's'}${missing > emblems ? ` and ${missing - emblems} symbolic place${missing - emblems === 1 ? '' : 's'}` : ''}`
+      : `all symbolic places`;
+  const user = `${directionBlock}\n\nTHE LOOK\nStyle: ${look.style}\nPalette: ${look.palette}\nLight: ${look.light}\n\nTHE LOCATIONS SO FAR (repeat none of them or their landmarks):\n${list}\n\nTHE NARRATION, ${lineCount} lines, numbered:\n${numberedNarration}\n\nEach symbolic place or emblem space hosts at most about ${cap} of the ${lineCount} lines' images, but the list has only ${have}, and the narration needs at least ${need}. Add ${missing} new location${missing === 1 ? '' : 's'}, numbered from L${next}: ${asked}, each carrying metaphors or principles of the narration that the places listed do not.`;
+  let res: MorePlacesResponse;
+  try {
+    res = await askJson<MorePlacesResponse>(SYSTEM_MORE_PLACES, user, 'moreplaces', {
+      maxOutputTokens: 8000,
+      temperature: 0.7,
+      thinking: modelSettings.treatmentThinking,
+      label: 'More symbolic places',
+      signal,
+    });
+  } catch (err: unknown) {
+    if (err instanceof SpendingCapError || isAbortError(err) || signal?.aborted) throw err;
+    onLog('warn', `The look made ${have} symbolic places and emblem spaces of the ${need} the narration needs, and adding more failed, so they will fill up: ${err instanceof Error ? err.message : String(err)}`);
+    return locations;
+  }
+  const added: TreatmentLocation[] = (res.locations || [])
+    .map((l) => ({ name: (l.name || '').trim(), description: (l.description || '').trim(), kind: normalizeLocationKind(l.kind) }))
+    .filter((l) => l.name && l.description)
+    .slice(0, missing)
+    .map((l, i) => ({ id: `L${next + i}`, name: l.name, description: l.description, kind: l.kind === 'emblem' ? 'emblem' : 'symbolic' }));
+  const short = need - have - added.length;
+  onLog(
+    short > 0 ? 'warn' : 'info',
+    `places: the look made ${have} symbolic places and emblem spaces of the ${need} the narration needs; added ${added.map((l) => `${l.id} (${l.name})`).join(', ') || 'none'}${short > 0 ? `, still ${short} short` : ''}`
+  );
+  return [...locations, ...added];
+}
+
 export async function runWriteTreatment(params: {
   run: RunRecord;
   clips: ClipRecord[];
@@ -322,7 +395,12 @@ export async function runWriteTreatment(params: {
   const direction = resolveCreativeDirection(run.style);
   const directionBlock = buildCreativeDirectionBlock(direction);
   const numberedNarration = storyCues.map((c) => `[${c.number}] ${c.text}`).join('\n');
-  let lookUser = `${directionBlock}\n\nThe narration, ${storyCues.length} cues, numbered:\n\n${numberedNarration}\n\nWrite the look, characters and locations now.`;
+  const placesNeeded = wantsSymbolicPlaces(direction) ? minMysticalPlaces(storyCues.length) : 0;
+  const placesBlock =
+    placesNeeded > 0
+      ? `\n\nTHE PLACES NEEDED: the narration has ${storyCues.length} lines, and each symbolic place or emblem space hosts at most about ${Math.floor(storyCues.length / 8)} of their images (one in eight), so make at least ${placesNeeded} symbolic places and emblem spaces together, each with its own landmark.`
+      : '';
+  let lookUser = `${directionBlock}\n\nThe narration, ${storyCues.length} cues, numbered:\n\n${numberedNarration}${placesBlock}\n\nWrite the look, characters and locations now.`;
   const fixedLook = run.style.look.trim();
   if (fixedLook) {
     lookUser += `\n\nTHE STYLE IS FIXED: ${fixedLook}. Use it as look.style, choose the palette, camera, light and texture to suit it, and design characters and locations that read clearly in this style.`;
@@ -373,9 +451,22 @@ export async function runWriteTreatment(params: {
   );
 
   // Story places are kept to the story's own events; the look sometimes leaves the kinds out.
-  const locations = await withLocationKinds({
+  const sortedLocations = await withLocationKinds({
     locations: draftLocations,
     numberedNarration,
+    modelSettings,
+    askJson,
+    onLog,
+    signal,
+  });
+  // Enough symbolic places and emblem spaces that the metaphors spread without filling every one.
+  const locations = await withEnoughPlaces({
+    locations: sortedLocations,
+    look,
+    lineCount: storyCues.length,
+    numberedNarration,
+    direction,
+    directionBlock,
     modelSettings,
     askJson,
     onLog,
@@ -454,7 +545,7 @@ export async function runWriteTreatment(params: {
 
   // Strangers with no reference picture, and too many images in no place, are planned again once.
   if (!imagesResult.aborted && !imagesResult.stoppedByCap) {
-    await redoImages({ imagesByCue, storyCues, locations, characters, direction, directionBlock, castBlock, modelSettings, askJson, onLog, signal });
+    await redoImages({ imagesByCue, storyCues, locations, characters, direction, directionBlock, castBlock, modelSettings, askJson, onLog, signal, placed: placed() });
     // Then no symbolic place keeps more than about one image in eight.
     await spreadCrowdedPlaces({ placed, imagesByCue, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal });
   }
@@ -526,9 +617,14 @@ export async function runWriteTreatment(params: {
   const varied = await varyRepeatedImages({ treatment: planned, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal });
   // The passes after the first check (spreading, varying) write new images: check them all once more.
   const finalImages = { ...varied.images };
+  const placedFinal = (): PlacedImages => ({ ...varied, images: { ...finalImages } });
+  // With the scenes known, an image of people that names no place is set where its scene is: a place can fill up again.
+  await spreadCrowdedPlaces({
+    placed: placedFinal, imagesByCue: finalImages, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal, stage: 'final',
+  });
   await redoImages({
     imagesByCue: finalImages, storyCues, locations: varied.locations, characters: varied.characters, direction, directionBlock, castBlock,
-    modelSettings, askJson, onLog, signal, stage: 'final',
+    modelSettings, askJson, onLog, signal, stage: 'final', placed: placedFinal(),
   });
   const treatment: Treatment = { ...varied, images: finalImages };
   for (const left of imagesToRedo(finalImages, treatment.locations, treatment.characters, direction.visualWorld)) {
@@ -567,6 +663,8 @@ async function redoImages(params: {
   signal?: AbortSignal;
   /** 'final': the check once every pass has written its images, after the scenes. */
   stage?: 'first' | 'final';
+  /** The images as placed so far, to name the symbolic places already at their share. */
+  placed?: PlacedImages;
 }): Promise<void> {
   const { imagesByCue, storyCues, locations, characters, direction, directionBlock, castBlock, modelSettings, askJson, onLog, signal } = params;
   const final = params.stage === 'final';
@@ -581,7 +679,9 @@ async function redoImages(params: {
   const lines = redo.map(
     (r) => `[${r.cue}] ${cueText.get(r.cue) ?? ''}\n     image: ${imagesByCue[r.cue]}\n     problem: it ${r.reasons.join(' and ')}`
   );
-  const user = `${directionBlock}\n\n${castBlock}\n\nIMAGES TO PLAN AGAIN: each image below has a problem. A person who is not one of the characters has no reference picture, so every shot draws a different stranger: show one of the characters by ID instead (a recurring character may stand in a symbolic location as the figure of a metaphor, looking exactly as in daily life), or an image with no person. An image in no location has no reference picture either: set it in one of the locations by ID (a pure symbol belongs in an emblem space); keep it in none only as a close detail of something that belongs to the film's own places or story. Nobody speaks, whispers, shouts or sings, since the voiceover is the only voice: show what the words do instead (a hand on a shoulder, a listener's face, a smile with the window down). The video model cannot keep an exact count above three: write a row, a ring or a scatter, or show three or fewer. An emblem space keeps its plain ground as described: place its symbols on it, never a shore, waves, sand, reeds or weather. An example character appears only within their own lines, and never alone in a place of the story's own people (the protagonist's car, her office lot): outside their lines show a recurring character or no person, and give an example their own place or a symbolic one. Keep each line's meaning and the narration's exact details.\n\n${lines.join('\n\n')}\n\nGive a new image for every line listed, and only for those.`;
+  const guard = params.placed ? placeShareGuard(params.placed) : undefined;
+  const full = guard ? fullPlacesBlock(guard.full(), guard.cap) : '';
+  const user = `${directionBlock}\n\n${castBlock}\n\n${full ? `${full}\n\n` : ''}IMAGES TO PLAN AGAIN: each image below has a problem. A person who is not one of the characters has no reference picture, so every shot draws a different stranger: show one of the characters by ID instead (a recurring character may stand in a symbolic location as the figure of a metaphor, looking exactly as in daily life), or an image with no person. An image in no location has no reference picture either: set it in one of the locations by ID (a pure symbol belongs in an emblem space); keep it in none only as a close detail of something that belongs to the film's own places or story. Nobody speaks, whispers, shouts or sings, since the voiceover is the only voice: show what the words do instead (a hand on a shoulder, a listener's face, a smile with the window down). The video model cannot keep an exact count above three: write a row, a ring or a scatter, or show three or fewer. An emblem space keeps its plain ground as described: place one or two solid symbols on it (light or mist alone on the empty ground is no emblem), never a shore, waves, sand, reeds or weather. Readable writing cannot be drawn: show a dial by its pointer, a screen by its glow, never numerals, lettering or an app's interface. An example character appears only within their own lines, and never alone in a place of the story's own people (the protagonist's car, her office lot): outside their lines show a recurring character or no person, and give an example their own place or a symbolic one. Keep each line's meaning and the narration's exact details.\n\n${lines.join('\n\n')}\n\nGive a new image for every line listed, and only for those.`;
   let res: ImagesResponse;
   try {
     res = await askJson<ImagesResponse>(SYSTEM_IMAGES, user, 'images', {
@@ -628,6 +728,8 @@ async function spreadCrowdedPlaces(params: {
   askJson: AskJsonFn;
   onLog: (level: 'info' | 'warn' | 'error', message: string) => void;
   signal?: AbortSignal;
+  /** 'final': once more after the variety pass, with the scenes known. */
+  stage?: 'first' | 'final';
 }): Promise<void> {
   const { placed, imagesByCue, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal } = params;
   const snapshot = placed();
@@ -666,7 +768,7 @@ async function spreadCrowdedPlaces(params: {
       maxOutputTokens: 12000,
       temperature: 0.6,
       thinking: modelSettings.treatmentThinking,
-      label: 'Line images (spreading crowded places)',
+      label: params.stage === 'final' ? 'Line images (spreading crowded places again)' : 'Line images (spreading crowded places)',
       signal,
     });
   } catch (err: unknown) {
@@ -674,18 +776,24 @@ async function spreadCrowdedPlaces(params: {
     onLog('warn', `Could not move images out of the crowded places, so they stay as planned: ${err instanceof Error ? err.message : String(err)}`);
     return;
   }
+  // A line moved into a place already at its share stays where it was: the move would only crowd another room.
+  const guard = placeShareGuard(snapshot);
   let changed = 0;
+  let refused = 0;
   for (const entry of res.images || []) {
     const cueNum = typeof entry.cue === 'number' ? Math.trunc(entry.cue) : parseInt(String(entry.cue), 10);
     const imgText = (entry.image || '').replace(/\s+/g, ' ').trim();
-    if (fixable.has(cueNum) && imgText) {
-      imagesByCue[cueNum] = imgText;
-      changed++;
+    if (!fixable.has(cueNum) || !imgText) continue;
+    if (!guard.accept(cueNum, imgText)) {
+      refused++;
+      continue;
     }
+    imagesByCue[cueNum] = imgText;
+    changed++;
   }
   onLog(
     'info',
-    `images: moved ${changed} of ${fixable.size} out of crowded places (${crowded.map((p) => `${p.id} ${p.count}`).join(', ')}; at most ${cap} each)`
+    `images: ${params.stage === 'final' ? 'once more: ' : ''}moved ${changed} of ${fixable.size} out of crowded places (${crowded.map((p) => `${p.id} ${p.count}`).join(', ')}; at most ${cap} each)${refused > 0 ? `; ${refused} kept where they were, as their new place was full` : ''}`
   );
 }
 
@@ -724,7 +832,9 @@ async function varyRepeatedImages(params: {
       : '';
     return `Lines ${r.first} to ${r.last} (${who}${r.locationId ? ` in ${r.locationId}` : ''}${story}):\n${lines.join('\n')}`;
   });
-  const varyUser = `${directionBlock}\n\n${castBlock}\n\nREPEATED IMAGES: in each stretch below, the same people, or the same thing with nobody in it, keep appearing in the same place (or the same thing keeps coming back from place to place), so their clips would look the same. Replace every image marked (new) with one that looks clearly different from the others in its stretch: another scale (the hands alone, the object they hold, the place without them, a wide of the whole room, the thing's shadow or a close detail of it), that line's own claim, or an everyday echo of it. Keep each new image in that line's place and keep the people where the story has them; keep the narration's exact details. An unnamed figure counts as that stretch's person.\n\n${groups.join('\n\n')}\n\nGive a new image for every line marked (new), and only for those.`;
+  const guard = placeShareGuard(treatment);
+  const full = fullPlacesBlock(guard.full(), guard.cap);
+  const varyUser = `${directionBlock}\n\n${castBlock}\n\n${full ? `${full}\n\n` : ''}REPEATED IMAGES: in each stretch below, the same people, or the same thing with nobody in it, keep appearing in the same place (or the same thing keeps coming back from place to place), so their clips would look the same. Replace every image marked (new) with one that looks clearly different from the others in its stretch: another scale (the hands alone, the object they hold, the place without them, a wide of the whole room, the thing's shadow or a close detail of it), that line's own claim, or an everyday echo of it. Keep each new image in that line's place and keep the people where the story has them; keep the narration's exact details. An unnamed figure counts as that stretch's person.\n\n${groups.join('\n\n')}\n\nGive a new image for every line marked (new), and only for those.`;
 
   let res: ImagesResponse;
   try {
@@ -747,17 +857,22 @@ async function varyRepeatedImages(params: {
   }
   const images = { ...treatment.images };
   let changed = 0;
+  let refused = 0;
   for (const entry of res.images || []) {
     const cueNum = typeof entry.cue === 'number' ? Math.trunc(entry.cue) : parseInt(String(entry.cue), 10);
     const imgText = (entry.image || '').replace(/\s+/g, ' ').trim();
-    if (fixable.has(cueNum) && imgText) {
-      images[cueNum] = imgText;
-      changed++;
+    if (!fixable.has(cueNum) || !imgText) continue;
+    // A new image that moves its line into a full place would push that place past its share: the old one stays.
+    if (!guard.accept(cueNum, imgText)) {
+      refused++;
+      continue;
     }
+    images[cueNum] = imgText;
+    changed++;
   }
   onLog(
     'info',
-    `images: varied ${changed} repeated image${changed === 1 ? '' : 's'} in ${runs.length} stretch${runs.length === 1 ? '' : 'es'} (lines ${runs.map((r) => `${r.first}-${r.last}`).join(', ')})`
+    `images: varied ${changed} repeated image${changed === 1 ? '' : 's'} in ${runs.length} stretch${runs.length === 1 ? '' : 'es'} (lines ${runs.map((r) => `${r.first}-${r.last}`).join(', ')})${refused > 0 ? `; kept ${refused} whose new image moved into a full place` : ''}`
   );
   return { ...treatment, images };
 }

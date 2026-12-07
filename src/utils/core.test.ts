@@ -21,6 +21,7 @@ import {
   VISUAL_WORLD_OPTIONS,
   SYSTEM_IMAGES,
   SYSTEM_LOOK,
+  SYSTEM_MORE_PLACES,
   SYSTEM_PLACE_KINDS,
   SYSTEM_PLACE_LAYOUTS,
   SYSTEM_SCENES,
@@ -120,6 +121,10 @@ import {
   isMysticalKind,
   placeHops,
   placeHopWarnings,
+  minMysticalPlaces,
+  mysticalPlaceCount,
+  placeShareGuard,
+  fullPlacesBlock,
   fixedThingsOnly,
   storyWhereabouts,
   storyPlaceOf,
@@ -1773,6 +1778,18 @@ test('Treatment chunks are balanced, and later chunks carry the story on', async
       assert.match(user, /^LOCATIONS\nL1: Parked Car Interior: Car cabin, dashboard\./);
       return { locations: [{ id: 'L1', kind: 'story' }, { id: 'l2', kind: 'symbolic' }] } as T;
     }
+    if (schema === 'moreplaces') {
+      // One symbolic place for 130 lines: the rest are asked for, two of them emblem spaces, numbered on from L3.
+      assert.match(user, /THE LOCATIONS SO FAR [^\n]*\n- L1 \(Parked Car Interior\) \[story place\]: Car cabin, dashboard\.\n- L2 \(Hall of the Pendulum\) \[symbolic place\]: A great pendulum\./);
+      assert.match(user, /hosts at most about 16 of the 130 lines' images, but the list has only 1, and the narration needs at least 11\. Add 10 new locations, numbered from L3: 2 emblem spaces and 8 symbolic places/);
+      return {
+        locations: [
+          { id: 'L7', name: 'Night Water', kind: 'emblem', description: 'Black still water under a night sky.' },
+          { id: 'L8', name: 'Nameless', kind: 'symbolic', description: '' },
+          { id: 'L2', name: 'Walled Rose Garden', kind: 'story', description: 'Roses round a fountain, afternoon sun.' },
+        ],
+      } as T;
+    }
     if (schema === 'layouts') {
       // Only the story place is laid out.
       assert.match(user, /^STORY PLACES\nL1: Parked Car Interior: Car cabin, dashboard\.\n\nCAST\nC1: Lena/);
@@ -1805,20 +1822,27 @@ test('Treatment chunks are balanced, and later chunks carry the story on', async
     return { scenes: [{ first_cue: first, last_cue: last, location: 'L2', characters: [], idea: 'x' }] } as T;
   };
 
+  const logs: string[] = [];
   const res = await runWriteTreatment({
-    run, clips: [], askJson, onLog: () => {},
+    run, clips: [], askJson, onLog: (level, m) => logs.push(`${level}: ${m}`),
     modelSettings: { ...DEFAULT_MODEL_SETTINGS, concurrency: 4 },
   });
   const labels = calls.map((c) => c.label);
-  // The look gave no kinds, so one small call sorts the places before any image is planned.
-  assert.deepEqual(labels.slice(1, 5), ['Story and symbolic places', 'Story place layouts', 'Line images (chunk 1/2)', 'Line images (chunk 2/2)']);
-  assert.deepEqual(res.treatment.locations.map((l) => l.kind), ['story', 'symbolic']);
+  // The look is told how many symbolic places the narration needs.
+  assert.match(calls[0].user, /THE PLACES NEEDED: the narration has 130 lines, and each symbolic place or emblem space hosts at most about 16 of their images \(one in eight\), so make at least 11 symbolic places and emblem spaces together, each with its own landmark\./);
+  // The look gave no kinds, so one small call sorts the places; it made too few symbolic ones, so one more adds them.
+  assert.deepEqual(labels.slice(1, 6), ['Story and symbolic places', 'More symbolic places', 'Story place layouts', 'Line images (chunk 1/2)', 'Line images (chunk 2/2)']);
+  // Added places are numbered on from the last, a story kind becomes symbolic, and one without a description is dropped.
+  assert.deepEqual(res.treatment.locations.map((l) => `${l.id} ${l.kind} ${l.name}`), [
+    'L1 story Parked Car Interior', 'L2 symbolic Hall of the Pendulum', 'L3 emblem Night Water', 'L4 symbolic Walled Rose Garden',
+  ]);
+  assert.ok(logs.includes('warn: places: the look made 1 symbolic places and emblem spaces of the 11 the narration needs; added L3 (Night Water), L4 (Walled Rose Garden), still 8 short'), logs.join('\n'));
   // The story place gets its layout and its views (keys tidied, a view without a camera dropped).
   const car = res.treatment.locations[0];
   assert.equal(car.layout, "The driver's seat on the left with the steering wheel directly in front of it");
   assert.deepEqual(car.views?.map((v) => v.key), ['passenger', 'windshield']);
   assert.equal(res.treatment.locations[1].layout, undefined);
-  assert.match(calls[3].user, /L1: Parked Car Interior \[story place\]: Car cabin, dashboard\. Layout: The driver's seat on the left with the steering wheel directly in front of it\./);
+  assert.match(calls[4].user, /L1: Parked Car Interior \[story place\]: Car cabin, dashboard\. Layout: The driver's seat on the left with the steering wheel directly in front of it\./);
   assert.equal(labels.filter((l) => l.startsWith('Scenes')).length, 2);
   const [firstImages, secondImages] = calls.filter((c) => c.label.startsWith('Line images'));
   assert.doesNotMatch(firstImages.user, /THE STORY SO FAR/);
@@ -2989,6 +3013,10 @@ test('The response schemas let Gemini answer every kind of place and every field
     if (key !== 'shots') assert.ok(key in shotFields, `shot field ${key}`);
   }
   assert.deepEqual(keysIn(between(SYSTEM_PLACE_KINDS, '{"locations": [', '\n')).filter((k) => k !== 'locations'), Object.keys(props(RESPONSE_SCHEMAS.places, 'locations', '[]').properties));
+  // The places added when the look made too few: every field of the example, and only the two kinds that are not story.
+  const more = props(RESPONSE_SCHEMAS.moreplaces, 'locations', '[]').properties;
+  assert.deepEqual(keysIn(between(SYSTEM_MORE_PLACES, '{"locations": [', '\n')).filter((k) => k !== 'locations'), Object.keys(more));
+  assert.deepEqual(more.kind.enum, ['symbolic', 'emblem']);
 });
 
 test('An example character showing the steps of a practice line after line is varied, even in a story place', () => {
@@ -3041,7 +3069,7 @@ test('A listener, disciples or students in an image are strangers, and titles, s
     4: 'In L4, C2 raises his staff.',
   };
   assert.deepEqual(imagesToRedo(images, t.locations, t.characters, 'mundane-mystical').map((r) => r.cue), [1, 2, 3]);
-  assert.match(SYSTEM_IMAGES, /no letters, captions, a title on a book's cover, lines of text on a screen, diagrams, or pages being read/);
+  assert.match(SYSTEM_IMAGES, /no letters, numerals, captions, a title on a book's cover, lines of text on a screen, an app's interface, diagrams, or pages being read/);
 });
 
 test('The stranger check also catches speech, exact counts, and a shore or weather brought onto an emblem ground', () => {
@@ -3196,4 +3224,127 @@ test('Board members and addressing are caught, and an example character outside 
   assert.deepEqual(redo.get(14), ['shows C3 before the line that first names them (81)']);
   assert.deepEqual(redo.get(51), ['shows C4, an example character, outside their lines (32-35, 52-58)']);
   assert.deepEqual(redo.get(101), ['shows a person who is not one of the characters', 'has someone speaking ("addressing"), though people act in silence']);
+});
+
+test('A narration needs about one symbolic place per twelve lines, and a pass may not move a line into a full place', () => {
+  assert.deepEqual([10, 24, 110, 130, 600].map(minMysticalPlaces), [0, 4, 9, 11, 16]);
+  const t = idTreatment({}, []);
+  t.locations.push({ id: 'L6', name: 'Dawn Mist Plain', kind: 'emblem', description: 'A mist plain.' });
+  t.locations.push({ id: 'L7', name: 'The Pendulum at Dusk', kind: 'symbolic', description: 'x', sameAs: 'L4' });
+  // L3, L4, L5 and the emblem space; the second visit to L4 is the same place.
+  assert.equal(mysticalPlaceCount(t.locations), 4);
+
+  t.images = Object.fromEntries(
+    Array.from({ length: 16 }, (_, i) => [i + 1, i < 2 ? `In L3, the obelisks cast shadows (${i + 1}).` : i === 2 ? 'In L4, the pendulum sweeps.' : `In L1, C1 grips the wheel (${i + 1}).`])
+  );
+  const guard = placeShareGuard(t);
+  assert.equal(guard.cap, 2);
+  assert.deepEqual(guard.full().map((p) => `${p.id} ${p.count}`), ['L3 2']);
+  assert.equal(guard.accept(1, 'In L3, the obelisks at noon.'), true, 'a line may stay in its full place');
+  assert.equal(guard.accept(5, 'In L3, a third shadow.'), false, 'but no line may move into it');
+  assert.equal(guard.accept(5, 'In L4, the pendulum shadow.'), true);
+  assert.equal(guard.accept(6, 'In L4, the pendulum cable.'), false, 'the move filled L4');
+  assert.equal(guard.accept(6, 'C1 grips the wheel.'), true, 'an image naming no place is taken');
+  assert.equal(guard.accept(1, 'In L1, C1 grips the wheel.'), true);
+  assert.equal(guard.accept(7, 'In L3, the obelisks at dusk.'), true, 'the line that left L3 made room');
+  assert.equal(
+    fullPlacesBlock(guard.full(), guard.cap),
+    'FULL PLACES (each already hosts its most images, 2: never move a line into one; a line already set there may stay):\n- L3 (Desert of Twin Pillars): 2\n- L4 (Hall of the Colossal Pendulum): 2'
+  );
+  assert.equal(fullPlacesBlock([], 2), '');
+});
+
+test('Spreading and varying keep every other place within its share, and a place still crowded after varying is spread again', async () => {
+  const cues = Array.from({ length: 24 }, (_, i) => ({ number: i + 1, start: i * 3, end: i * 3 + 2.8, text: `Line ${i + 1}.` }));
+  const run = {
+    id: 'run-guard', name: 'Guard', cues, brandingApplied: false, introCueEnd: 0, outroCueStart: 0,
+    style: DEFAULT_STYLE_SETTINGS, cutSettings: DEFAULT_CUT_SETTINGS, branding: DEFAULT_BRANDING,
+  } as unknown as RunRecord;
+  const calls: Array<{ label: string; user: string }> = [];
+  const asked = (user: string) => [...user.matchAll(/^\[(\d+)\] /gm)].map((m) => Number(m[1]));
+  const askJson: AskJsonFn = async <T,>(_sys: string, user: string, schema: string, opts: { label: string }) => {
+    calls.push({ label: opts.label, user });
+    if (schema === 'look') {
+      return {
+        look: { style: 'Shadow puppets.' },
+        characters: [{ id: 'C1', name: 'Lena', kind: 'recurring', tag: 'the woman in the rust blazer' }],
+        locations: [
+          { id: 'L1', name: 'Parked Car', kind: 'story', description: 'Car cabin.' },
+          { id: 'L2', name: 'Hall of the Pendulum', kind: 'symbolic', description: 'A great pendulum.' },
+          { id: 'L3', name: 'Desert of Twin Pillars', kind: 'symbolic', description: 'Two obelisks.' },
+          { id: 'L4', name: 'Sundial Court', kind: 'symbolic', description: 'A sundial.' },
+          { id: 'L5', name: 'Night Water', kind: 'emblem', description: 'Black still water under a night sky.' },
+        ],
+      } as T;
+    }
+    // Every pass sends all its lines to one place: only as many as it has room for are taken.
+    if (opts.label === 'Line images (spreading crowded places)') return { images: asked(user).map((cue) => ({ cue, image: `In L3, the obelisks (${cue}).` })) } as T;
+    if (opts.label === 'Line images (varying repeats)') {
+      return { images: [...user.matchAll(/^\[(\d+)\] [^\n]*\n {5}image \(new\)/gm)].map((m) => ({ cue: Number(m[1]), image: `In L4, the sundial shadow (${m[1]}).` })) } as T;
+    }
+    if (opts.label === 'Line images (spreading crowded places again)') {
+      return { images: asked(user).map((cue, i) => ({ cue, image: i === 0 ? `In L5, a figure sets down a brass balance (${cue}).` : `In L5, a brass balance settles (${cue}).` })) } as T;
+    }
+    if (opts.label.startsWith('Line images (chunk')) {
+      return { images: cues.map((c) => ({ cue: c.number, image: c.number <= 12 ? `In L2, the pendulum sweeps (${c.number}).` : `In L1, C1 grips the wheel (${c.number}).` })) } as T;
+    }
+    if (schema === 'images') return { images: [] } as T;
+    return { scenes: [{ first_cue: 1, last_cue: 24, location: 'L2', characters: ['C1'], idea: 'x' }] } as T;
+  };
+  const logs: string[] = [];
+  const res = await runWriteTreatment({ run, clips: [], askJson, onLog: (level, m) => logs.push(`${level}: ${m}`), modelSettings: DEFAULT_MODEL_SETTINGS });
+
+  const order = calls.map((c) => c.label);
+  assert.ok(!order.includes('More symbolic places'), 'four symbolic places are enough for 24 lines');
+  assert.ok(logs.includes('info: images: moved 3 of 9 out of crowded places (L2 12; at most 3 each); 6 kept where they were, as their new place was full'), logs.join('\n'));
+  const vary = calls.find((c) => c.label === 'Line images (varying repeats)')!.user;
+  assert.match(vary, /FULL PLACES \(each already hosts its most images, 3: never move a line into one; a line already set there may stay\):\n- L2 \(Hall of the Pendulum\): 9\n- L3 \(Desert of Twin Pillars\): 3\n\nREPEATED IMAGES/);
+  // The variety pass takes three new images in the sundial court, which then is full, and keeps the old image of the rest.
+  assert.ok(logs.includes('info: images: varied 3 repeated images in 2 stretches (lines 2-12, 13-24); kept 11 whose new image moved into a full place'), logs.join('\n'));
+  // L2 is still crowded once the scenes exist, so it is spread once more, into the place with room.
+  assert.ok(order.indexOf('Line images (spreading crowded places again)') > order.indexOf('Line images (varying repeats)'));
+  assert.ok(logs.includes('info: images: once more: moved 3 of 3 out of crowded places (L2 6; at most 3 each)'), logs.join('\n'));
+  const count = (id: string) => Object.values(res.treatment.images).filter((img) => img.startsWith(`In ${id},`)).length;
+  assert.deepEqual(['L3', 'L4', 'L5'].map(count), [3, 3, 3]);
+  // The final check, for the stranger the last spread wrote, is told which places are full.
+  assert.match(calls.find((c) => c.label === 'Line images (final check)')!.user, /FULL PLACES \(each already hosts its most images, 3: [^\n]*\n- L2 \(Hall of the Pendulum\): 3\n- L3 \(Desert of Twin Pillars\): 3\n- L4 \(Sundial Court\): 3\n- L5 \(Night Water\): 3\n\nIMAGES TO PLAN AGAIN/);
+  // A short film has no share to keep.
+  assert.deepEqual(placeShareGuard({ ...res.treatment, images: { 1: 'In L2, the pendulum.', 2: 'In L2, the cable.' } }).full(), []);
+});
+
+test('The stranger check catches readable writing, an empty emblem ground, and a person behind a possessive', () => {
+  const t = idTreatment({}, []);
+  t.locations.push(
+    { id: 'L6', name: 'Dawn Mist Plain', kind: 'emblem', description: 'A level floor of pale grey limestone in seamless low white morning mist, flat pearl-white dawn light.' },
+    { id: 'L7', name: "The Alchemist's Workshop", kind: 'symbolic', description: 'Flasks and a furnace.' }
+  );
+  const images: Record<number, string> = {
+    1: 'In L4, the fine brass dial pointers glide across polished celestial numerals.',
+    2: 'In L1, C1 taps her phone screen, refreshing the dark email interface.',
+    3: "In L7, an alchemist's mortar grinds dried herbs into powder.",
+    4: 'In L7, a pestle grinds dried sage in a stone mortar.',
+    5: "In L7, a potter's wheel spins wet clay.",
+    6: "In L7, flasks bubble along the shelves of the Alchemist's Workshop.",
+    7: 'In L6, soft golden dawn light spreads endlessly across the pearl-white mist.',
+    8: 'In L6, the golden dawn light shines upon the silent, empty limestone expanse.',
+    9: 'In L6, a tall bronze balance rod tilts slowly toward the right.',
+    10: 'In L6, C1 stands still in the low white mist.',
+    11: 'In L4, the dial pointer passes engraved marks.',
+  };
+  const redo = new Map(imagesToRedo(images, t.locations, t.characters, 'mundane-mystical').map((r) => [r.cue, r.reasons.join(' | ')]));
+  assert.deepEqual([...redo.keys()], [1, 2, 3, 7, 8]);
+  assert.equal(redo.get(1), 'shows readable writing ("numerals"), which the video model cannot draw');
+  assert.equal(redo.get(2), 'shows readable writing ("email interface"), which the video model cannot draw');
+  assert.equal(redo.get(3), 'shows a person who is not one of the characters');
+  assert.equal(redo.get(7), 'shows the plain emblem ground with nothing on it, though an emblem places one or two solid things there');
+});
+
+test('The look asks for enough places with fixed descriptions and no lanterns, and an emblem image is never the empty ground', () => {
+  assert.match(SYSTEM_LOOK, /- Make at least as many symbolic places and emblem spaces as THE PLACES NEEDED asks, each with its own landmark/);
+  assert.match(SYSTEM_LOOK, /Describe each thing as it is, never in a passing state \(motionless, swinging, open, shut, steaming\)/);
+  assert.match(SYSTEM_LOOK, /never candles or lanterns, in look\.light or in any description/);
+  assert.match(SYSTEM_MORE_PLACES, /never candles or lanterns/);
+  assert.match(SYSTEM_IMAGES, /Every emblem image places one or two solid things on the ground, or a character: light, mist or sky alone on the empty ground is not an emblem\./);
+  assert.doesNotMatch(SYSTEM_IMAGES, /an alchemist's flask/);
+  for (const prompt of [SYSTEM_LOOK, SYSTEM_MORE_PLACES]) assert.doesNotMatch(prompt, /\$\{/);
 });

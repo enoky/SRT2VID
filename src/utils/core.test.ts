@@ -14,7 +14,7 @@ import {
   SAMPLE_SRT_20,
   STYLE_PRESETS,
   ANIME_LORA_TEXT,
-  PREVIOUS_CHANNEL_BRIEF,
+  PREVIOUS_CHANNEL_BRIEFS,
   shotsSystemPrompt,
 } from '../constants';
 import type { AskJsonFn, ClipRecord, RunRecord, Treatment } from '../types';
@@ -908,6 +908,8 @@ test('Everyday Hermetics & LTX 2.5 defaults and non-destructive settings migrati
   assert.doesNotMatch(direction, /\b(cinematic|stunning|breathtaking|masterpiece|hyperrealistic|photorealistic|4k|8k)\b/i);
   assert.equal(DEFAULT_STYLE_SETTINGS.hookBoost, true);
   assert.match(DEFAULT_STYLE_SETTINGS.channelBrief, /^Practical wisdom from the old esoteric books/);
+  assert.match(DEFAULT_STYLE_SETTINGS.channelBrief, /Visual notes: one fantasy-realism look for every shot, everyday and symbolic alike/);
+  assert.doesNotMatch(DEFAULT_STYLE_SETTINGS.channelBrief, /\b(cinematic|stunning|breathtaking|masterpiece|hyperrealistic|photorealistic|4k|8k)\b/i);
 
   // Legacy v1 settings with untouched ltx2_22B_distilled_1_1 upgrade cleanly to LTX 2.5
   const migrated = migrateLoadedSettings({
@@ -966,7 +968,7 @@ test('Everyday Hermetics & LTX 2.5 defaults and non-destructive settings migrati
 
   // Schema 7: the old Everyday Hermetics direction (both settings untouched) and the untouched old brief move once;
   // a changed pair, an edited brief, or a choice made on schema 7 stays.
-  const oldDirection = { ...DEFAULT_STYLE_SETTINGS, visualWorld: 'everyday-hermetics', metaphorBoldness: 'grounded-surreal', channelBrief: PREVIOUS_CHANNEL_BRIEF } as typeof DEFAULT_STYLE_SETTINGS;
+  const oldDirection = { ...DEFAULT_STYLE_SETTINGS, visualWorld: 'everyday-hermetics', metaphorBoldness: 'grounded-surreal', channelBrief: PREVIOUS_CHANNEL_BRIEFS[0] } as typeof DEFAULT_STYLE_SETTINGS;
   const redirected = styled(oldDirection, '', 6).style;
   assert.equal(redirected.visualWorld, 'mundane-mystical');
   assert.equal(redirected.metaphorBoldness, 'grounded-and-symbolic');
@@ -976,6 +978,8 @@ test('Everyday Hermetics & LTX 2.5 defaults and non-destructive settings migrati
   assert.equal(halfChanged.metaphorBoldness, 'bold-surreal');
   assert.equal(halfChanged.channelBrief, 'Mine');
   assert.equal(styled(oldDirection, '', 7).style.visualWorld, 'everyday-hermetics');
+  // The schema 7 brief (before visual notes) also follows the current default, on any schema.
+  assert.equal(styled({ ...DEFAULT_STYLE_SETTINGS, channelBrief: PREVIOUS_CHANNEL_BRIEFS[1] }, '', 7).style.channelBrief, DEFAULT_STYLE_SETTINGS.channelBrief);
 
   // Schema 4: the old hydrogen default moves to gemini-3.8-flash once; a model picked since stays, 3.8 Flash included.
   const modelWith = (model: string, settingsSchemaVersion: number) =>

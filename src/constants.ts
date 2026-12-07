@@ -237,12 +237,17 @@ export const METAPHOR_BOLDNESS_OPTIONS: readonly MetaphorBoldnessOption[] = [
   },
 ] as const;
 
-/** The default channel brief until schema 7: untouched settings on it move to the new one once. */
-export const PREVIOUS_CHANNEL_BRIEF =
-  'Everyday Hermetics: contemplative YouTube essays exploring Hermetic wisdom and practical spirituality. Make every shot visually intriguing, emotionally resonant with the narration, and fresh—blending quiet modern daily life with timeless symbolism, crisp silhouettes, directional light, and tactile motion.';
 
 export const DEFAULT_CHANNEL_BRIEF =
-  'Practical wisdom from the old esoteric books (the Hermetica, alchemy, Kabbalah, Plato and the Neoplatonists, Gnostic and mystery texts) for a broad mature audience: each video turns one teaching into something a viewer can do today. Show the teaching lived in ordinary modern life, let the world of the books break through at the turning points, then come back. Warm, clear and hopeful, never gloomy; fresh, specific images rather than occult clichés.';
+  'Practical wisdom from the old esoteric books (the Hermetica, alchemy, Kabbalah, Plato and the Neoplatonists, Gnostic and mystery texts) for a broad mature audience: each video turns one teaching into something a viewer can do today. Show the teaching lived in ordinary present-day life, let the world of the books break through at the turning points, then come back. Visual notes: one fantasy-realism look for every shot, everyday and symbolic alike; warm, clear and hopeful, never gloomy or grey; golden or soft daylight with lifted shadows, a gentle bloom on bright areas, faces and hands sharp against softly blurred backgrounds; clear silhouettes, uncluttered frames and calm, deliberate motion. Fresh, specific images, never occult clichés.';
+
+/** Earlier default channel briefs: settings still on one, untouched, move to the current default. */
+export const PREVIOUS_CHANNEL_BRIEFS: readonly string[] = [
+  // The Everyday Hermetics brief, the default until schema 7
+  'Everyday Hermetics: contemplative YouTube essays exploring Hermetic wisdom and practical spirituality. Make every shot visually intriguing, emotionally resonant with the narration, and fresh—blending quiet modern daily life with timeless symbolism, crisp silhouettes, directional light, and tactile motion.',
+  // The schema 7 brief, before it had visual notes
+  'Practical wisdom from the old esoteric books (the Hermetica, alchemy, Kabbalah, Plato and the Neoplatonists, Gnostic and mystery texts) for a broad mature audience: each video turns one teaching into something a viewer can do today. Show the teaching lived in ordinary modern life, let the world of the books break through at the turning points, then come back. Warm, clear and hopeful, never gloomy; fresh, specific images rather than occult clichés.',
+];
 
 /** The creative direction defaults until schema 7: settings still on both move to the new defaults once. */
 export const PREVIOUS_DEFAULT_VISUAL_WORLD: VisualWorldMode = 'everyday-hermetics';

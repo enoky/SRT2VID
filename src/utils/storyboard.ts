@@ -365,8 +365,8 @@ export function buildRef2vaPrompt(
     ...definitions,
     'summary:',
     `[reference generation] ${summary}`,
-    'retention_analysis:',
-    ...retention,
+    // With no reference pictures (only a start frame) there is nothing to retain.
+    ...(retention.length > 0 ? ['retention_analysis:', ...retention] : []),
     'detailed_description:',
     `[Shot 1] ${bound}`,
     `overall_soundscape: ${audio.trim() || SILENT_SOUNDSCAPE}`,
@@ -784,13 +784,17 @@ export function buildStoryboard(
       resolution: exportSettings.resolution.trim(),
       video_prompt_type: '',
     };
-    if (subjects.length > 0) {
-      withRefs += 1;
+    // A clip with reference pictures, or with only its start frame (an object shot with no cast and no place),
+    // gets the structured prompt: which picture is what, a summary, the shot, and its soundscape.
+    if (subjects.length > 0 || startFrame) {
       // Split the sound sentence off first: a style line added at the end must stay in the description.
       const { description, audio } = splitAudioSentence(videoText);
       const shot = assembleFinalPrompt(description, clipStyle, loras);
       const clipIdea = clipSummary(beats, treatment, location?.id);
       params.prompt = buildRef2vaPrompt(shot, subjects, clipIdea, audio || ambienceOf(location), startFrame);
+    }
+    if (subjects.length > 0) {
+      withRefs += 1;
       params.video_prompt_type = 'I';
       params.image_refs = subjects.map(refOf);
     }

@@ -2788,3 +2788,21 @@ test('A clip with nobody in it gets the style line without its people', () => {
   assert.doesNotMatch(empty, /realistic characters/);
   assert.match(cast, /Fantasy-realism anime, realistic characters, clean thin lines/);
 });
+
+test('A clip with only its start frame (no cast, no place) gets the structured prompt too', () => {
+  const scenes: Treatment['scenes'] = [{ number: 1, first_cue: 1, last_cue: 1, location: 'L4', characters: [], idea: 'An echo.' }];
+  const t = idTreatment({ 1: 'Rainwater surges down a curb into an iron drain.' }, scenes);
+  const run = { id: 'r', name: 'p', srtFileName: 'p.srt', treatment: t, cutSettings: { ...DEFAULT_CUT_SETTINGS, frameGrid: 'minimax_h3' as const } } as unknown as RunRecord;
+  const { storyboard, summary } = buildStoryboard(run, [sceneClip(1, 1, 1, 'Rainwater surges down the curb into the dark slots of an iron drain.')], DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS);
+  const clip = stageOf(storyboard, 'video').tasks[0];
+  assert.equal(clip.params.image_start, '@frame_clip0001');
+  assert.equal('image_refs' in clip.params, false);
+  assert.equal(clip.params.video_prompt_type, '');
+  assert.equal(summary.clipsWithReferences, 0);
+  const prompt = String(clip.params.prompt);
+  assert.match(prompt, /^subject_definitions:\n<Picture 1> is the first frame of \[Shot 1\]: the video opens exactly on it/);
+  assert.match(prompt, /\nsummary:\n\[reference generation\] Rainwater surges down a curb into an iron drain\.\n/);
+  assert.match(prompt, /\ndetailed_description:\n\[Shot 1\] Rainwater surges down the curb/);
+  assert.match(prompt, /\noverall_soundscape: Quiet natural ambience of the setting, no speech, no dialogue\.\nnon_diegetic_music: N\/A$/);
+  assert.doesNotMatch(prompt, /retention_analysis|<Subject/);
+});

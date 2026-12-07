@@ -1447,9 +1447,22 @@ test('Summaries stay in the clip setting, place names read naturally, buzzwords 
     { cue: 2, raw: 'C1 resting his palm on the shutters of L1', text: '', locationId: 'L1', characterIds: ['C1'] },
     { cue: 3, raw: 'Two stone weights bobbing on a beam', text: '', locationId: 'L1', characterIds: [] },
   ];
+  // Only images set in the clip's setting: the shutters of L8 are another place, which the shot does not visit.
   assert.equal(
     clipSummary(beats, treatment, 'L1'),
-    'Hands pushing open shutters, releasing sunbeams, then the restless man, late thirties, dark henley resting his palm on the shutters of the Shuttered Bedroom, then two stone weights bobbing on a beam.'
+    'The restless man, late thirties, dark henley resting his palm on the shutters of the Shuttered Bedroom, then two stone weights bobbing on a beam.'
+  );
+  // An image with no place that took the scene's by default is restaged by the shot writer, so it is left out;
+  // with nothing left, the summary is empty and the shot's own first sentence stands in.
+  const restaged = [
+    { cue: 4, raw: 'Ocean waves crest in brilliant foam', text: 'Ocean waves crest in brilliant foam', locationId: 'L1', placeSource: 'scene' as const, characterIds: [] },
+  ];
+  assert.equal(clipSummary(restaged, treatment, 'L1'), '');
+  assert.equal(clipSummary(restaged, treatment), 'Ocean waves crest in brilliant foam.');
+  // Leaving out another place's words never leaves a stray comma.
+  assert.equal(
+    clipSummary([{ cue: 5, raw: 'In L8, sunlight glints across the columns', text: '', locationId: 'L1', placeSource: 'image' as const, characterIds: [] }], treatment, 'L1'),
+    'Sunlight glints across the columns.'
   );
 
   assert.equal(stripBuzzwords('Painterly cinematic realism blended with mythic surrealism.'), 'Painterly realism blended with mythic surrealism.');

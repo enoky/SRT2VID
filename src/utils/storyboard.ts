@@ -381,10 +381,16 @@ function treatmentStyle(treatment: Treatment, style: StyleSettings): string {
 
 /**
  * What a clip shows, for the summary: its planned images joined with "then". The clip is staged in one
- * setting, so any other place an image names is left out, as the shot description leaves it out.
+ * setting, so only the images set there count: an image of another place, or one with no place that took the
+ * scene's by default, is carried or restaged by the shot writer (the waves become the charm swinging in the
+ * car), and listing it would tell the video model something the shot does not show. With none left, the
+ * summary is '' and the shot's own first sentence stands in.
  */
 export function clipSummary(beats: ClipBeat[], treatment: Treatment, settingId?: string): string {
   const keep = settingId ? new Set([settingId]) : undefined;
+  if (settingId) {
+    beats = beats.filter((b) => b.locationId?.toUpperCase() === settingId.toUpperCase() && b.placeSource !== 'scene');
+  }
   const names = new Set(
     [...treatment.characters.map((c) => c.name), ...treatment.locations.map((l) => l.name)]
       .flatMap((name) => (name || '').split(/\s+/))
@@ -392,11 +398,11 @@ export function clipSummary(beats: ClipBeat[], treatment: Treatment, settingId?:
   );
   const idea = beats
     .map((b, n) => {
-      const text = (keep ? expandIdsInImage(b.raw, treatment.characters, treatment.locations, keep) : b.text).replace(
-        /[.!?\s]+$/,
-        ''
-      );
-      if (n === 0) return text;
+      // "In L11, sunlight glints" with L11 left out must not leave ", sunlight glints".
+      const text = (keep ? expandIdsInImage(b.raw, treatment.characters, treatment.locations, keep) : b.text)
+        .replace(/[.!?\s]+$/, '')
+        .replace(/^[\s,;:]+/, '');
+      if (n === 0) return text.charAt(0).toUpperCase() + text.slice(1);
       // "then Two stone weights" reads "then two stone weights"; a name ("Hermes") keeps its capital.
       const first = text.split(/\s/)[0];
       return /^[A-Z][a-z-]*$/.test(first) && !names.has(first) ? text.charAt(0).toLowerCase() + text.slice(1) : text;

@@ -500,7 +500,7 @@ export const WANGP_MODEL_SUGGESTIONS = [
 export const HOOK_COVERAGE: readonly string[] = [
   'striking wide architectural or atmospheric frame with strong foreground-to-background depth and one unexpected visual contrast',
   'tight macro close-up revealing a surprising physical reflection, refraction, or surreal detail in motion',
-  'dramatic low-angle medium shot with crisp silhouettes against directional golden or twilight light',
+  'eye-level medium shot with a crisp silhouette against directional golden or twilight light',
   'overhead top-down shot turning an everyday object, shadow, or surface into a compelling symbolic pattern',
 ];
 
@@ -509,7 +509,7 @@ export const COVERAGE: readonly string[] = [
   'medium shot focused on deliberate physical action in directional light',
   'close-up on hands, an object in motion, or a revealing reflection',
   'environmental cutaway with no recurring character: architecture, weather, water, shadows, or light shifting',
-  'expressive low-angle or overhead framing that reframes the scale of the moment',
+  'expressive high-angle or overhead framing that reframes the scale of the moment',
   'tactile macro close-up of a surface, liquid, light beam, or material transforming',
   'over-the-shoulder or distant silhouette frame emphasizing atmosphere and negative space',
   'reverse wide angle revealing a contrasting side of the setting or horizon',
@@ -520,7 +520,7 @@ export const SCENE_OPENERS: readonly string[] = [
   'wide frame of the whole setting with clear foreground, midground, and background depth',
   'open close on one telling object or gesture of this place, then let the camera reveal the setting around it',
   'side-on medium-wide frame with the subject already in motion across the setting',
-  'distant low-angle view of the setting with the subject small against it and strong negative space',
+  'distant eye-level view of the setting with the subject small against it and strong negative space',
   'reverse wide frame from inside the setting looking out past a foreground object',
 ];
 
@@ -678,7 +678,7 @@ export const SYSTEM_SHOTS = `You write prompts for LTX 2.5, a cinematographic te
 Write LTX 2.5 cinematographic prose:
 - Write ONE flowing paragraph in present tense that reads like a director's shot note—never bullet lists, comma-separated tag soup, or labels like "Subject:", "Camera:", or "Lighting:".
 - Structure each shot naturally in sequence:
-  1. Shot size, angle, and framing early (a wide frame, tight macro close-up, low-angle medium shot, overhead top-down view) with clear foreground, midground, and background depth. Only a scene's first clip may call its frame "establishing". Do not open prompt after prompt with the same words: start some with the subject or its action ("Rain beads on the windshield as...", "The student plants his feet...") and give the framing after; never begin the way the listed recent prompts began.
+  1. Shot size, angle, and framing early (a wide frame, tight macro close-up, eye-level medium shot, overhead top-down view) with clear foreground, midground, and background depth. Most shots sit at eye level: use a low angle only when the beat is about looking up at something tall (a towering pendulum, a stair into cloud), and never for most of a scene. Only a scene's first clip may call its frame "establishing". Do not open prompt after prompt with the same words: start some with the subject or its action ("Rain beads on the windshield as...", "The student plants his feet...") and give the framing after; never begin the way the listed recent prompts began.
   2. One clear, directional light source and atmosphere (e.g. cool overcast window light from the left, warm late-afternoon sunlight raking across wet stone, pale twilight glow over dark water)—never vague lighting words. Keep one time of day in a shot: no dawn light spreading under a twilight or night sky.
   3. Concrete subject and active physical motion right away.
   4. Chronological progression in ONE continuous shot with zero cuts, within the clip's action budget ("actions: at most N"): a short clip shows one clear physical action, a longer one up to two or three in order, joined by natural transitions ("as", "then", "slowly"). Each action needs about four seconds to read; when the beats outnumber the budget, show the main beat and let the rest become small details or leave them out.

@@ -210,7 +210,7 @@ export function standInWarnings(treatment: Treatment, maxShare = 1 / 6): string[
     const shown = cues.filter((cue) => charactersNamedIn(treatment.images[cue], treatment.characters).includes(c.id));
     const symbolic = shown.filter((cue) => {
       const id = places.get(cue)?.locationId;
-      return id !== undefined && kinds.get(id) === 'symbolic';
+      return id !== undefined && isMysticalKind(kinds.get(id));
     });
     if (shown.length > cues.length * maxShare && symbolic.length >= shown.length * 0.75) {
       warnings.push(
@@ -242,7 +242,7 @@ export interface CrowdedPlace {
  * a scene staged in it; among equals, the later image goes first.
  */
 export function crowdedPlaces(treatment: PlacedImages, maxShare = 1 / 8): CrowdedPlace[] {
-  const symbolic = treatment.locations.filter((l) => l.kind === 'symbolic');
+  const symbolic = treatment.locations.filter((l) => isMysticalKind(l.kind));
   if (symbolic.length === 0) return [];
   const places = resolveImagePlaces(treatment);
   const cues = Object.keys(treatment.images || {})
@@ -269,7 +269,7 @@ export function crowdedPlaces(treatment: PlacedImages, maxShare = 1 / 8): Crowde
 
 export function placeShareWarnings(treatment: Treatment, maxShare = 1 / 8): string[] {
   return crowdedPlaces(treatment, maxShare).map(
-    (p) => `${p.id} (${p.name}) hosts ${p.count} of ${p.total} images: move some of its metaphor lines to other symbolic places.`
+    (p) => `${p.id} (${p.name}) hosts ${p.count} of ${p.total} images: move some of its metaphor lines to other symbolic places or emblem spaces.`
   );
 }
 
@@ -278,7 +278,7 @@ export function placeShareWarnings(treatment: Treatment, maxShare = 1 / 8): stri
  * one chunk at a time, each chunk sees only the last few images, so without a tally three rooms take half the film.
  */
 export function symbolicPlaceTally(treatment: PlacedImages, beforeCue: number, totalLines: number, maxShare = 1 / 8): string {
-  const symbolic = treatment.locations.filter((l) => l.kind === 'symbolic');
+  const symbolic = treatment.locations.filter((l) => isMysticalKind(l.kind));
   if (symbolic.length === 0 || totalLines < 16) return '';
   const places = resolveImagePlaces(treatment);
   const counts = new Map(symbolic.map((l) => [l.id, 0]));
@@ -289,9 +289,9 @@ export function symbolicPlaceTally(treatment: PlacedImages, beforeCue: number, t
   const cap = Math.max(1, Math.floor(totalLines * maxShare));
   const rows = symbolic.map((l) => {
     const n = counts.get(l.id)!;
-    return `- ${l.id} (${l.name}): ${n}${n >= cap ? ' (full: use another place)' : ''}`;
+    return `- ${l.id} (${l.name})${l.kind === 'emblem' ? ' [emblem space]' : ''}: ${n}${n >= cap ? ' (full: use another place)' : ''}`;
   });
-  return `SYMBOLIC PLACES SO FAR (images each has hosted; at most ${cap} each over the whole film of ${totalLines} lines, so prefer the less used):\n${rows.join('\n')}`;
+  return `SYMBOLIC PLACES SO FAR (symbolic places and emblem spaces, with the images each has hosted; at most ${cap} each over the whole film of ${totalLines} lines, so prefer the less used):\n${rows.join('\n')}`;
 }
 
 export function normalizeCharacterPronoun(pronoun: string | undefined): CharacterPronoun | undefined {
@@ -323,7 +323,16 @@ export function normalizeLocationKind(kind: string | undefined): LocationKind | 
   const k = (kind || '').trim().toLowerCase();
   if (k.startsWith('story')) return 'story';
   if (k.startsWith('symbol')) return 'symbolic';
+  if (k.startsWith('emblem')) return 'emblem';
   return undefined;
+}
+
+/**
+ * A place outside the story: a symbolic place or an emblem space. A story person shown there is the figure of a
+ * metaphor and stays where the story left them; these places share the metaphors and their crowding limit.
+ */
+export function isMysticalKind(kind: LocationKind | undefined): boolean {
+  return kind === 'symbolic' || kind === 'emblem';
 }
 
 /** A view key as a short, file-name safe word: "Passenger seat!" becomes "passenger-seat". */
@@ -359,8 +368,9 @@ export function locationLayoutNote(location: TreatmentLocation): string {
   return layout ? ` Layout: ${/[.!?]$/.test(layout) ? layout : `${layout}.`}` : '';
 }
 
-/** "[story place]" or "[symbolic place]" after a location's name, or '' when the treatment does not say. */
+/** "[story place]", "[symbolic place]" or "[emblem space]" after a location's name, or '' when the treatment does not say. */
 export function locationKindNote(location: TreatmentLocation): string {
+  if (location.kind === 'emblem') return ' [emblem space]';
   return location.kind ? ` [${location.kind} place]` : '';
 }
 
@@ -393,7 +403,7 @@ export function buildCastBlock(
   ].join('\n');
 
   const kinds = locations.some((l) => l.kind)
-    ? ' ([story place]: where the narration\'s own story happens, for its real events and objects only; [symbolic place]: for metaphors and abstract lines)'
+    ? ' ([story place]: where the narration\'s own story happens, for its real events and objects only; [symbolic place]: a room or landscape for metaphors and abstract lines; [emblem space]: a plain ground where a principle is shown as one or two solid symbols arranged as on an emblem plate)'
     : '';
   const locLines = [
     `LOCATIONS${kinds}`,
@@ -650,7 +660,7 @@ export function serializeTreatment(treatment: Treatment): string {
     lines.push(`${c.id} | ${c.name} | ${role}${pronoun} | ${c.tag} | ${c.appearance}`);
   }
   lines.push('');
-  lines.push('LOCATIONS  (id | name | kind: story or symbolic | "same as L1" for another visit to a place, if any | description)');
+  lines.push('LOCATIONS  (id | name | kind: story, symbolic or emblem | "same as L1" for another visit to a place, if any | description)');
   for (const l of treatment.locations) {
     const same = l.sameAs ? ` | same as ${l.sameAs}` : '';
     lines.push(l.kind ? `${l.id} | ${l.name} | ${l.kind}${same} | ${l.description}` : `${l.id} | ${l.name}${same} | ${l.description}`);
@@ -788,7 +798,7 @@ export function parseTreatmentText(
       if (parts.length >= 2) {
         // "L1 | Car | story | description", "L4 | Drive | story | same as L1 | description"; older treatments
         // have no kind column.
-        const kind = parts.length >= 4 && /^(story|symbolic)$/i.test(parts[2]) ? normalizeLocationKind(parts[2]) : undefined;
+        const kind = parts.length >= 4 && /^(story|symbolic|emblem)$/i.test(parts[2]) ? normalizeLocationKind(parts[2]) : undefined;
         let next = kind ? 3 : 2;
         const same = parts.length > next + 1 ? parts[next].match(/^same as\s+(\S+)$/i) : null;
         if (same) next += 1;
@@ -1258,7 +1268,7 @@ export function resolveImagePlaces(treatment: PlacedImages): Map<number, ImagePl
         // the metaphor goes on around them, Lena stays in her car.
         const now = whereabouts.get(id);
         const heldByStory =
-          kindOf.get(locationId) === 'symbolic' && now && fromImages(now.source) && kindOf.get(now.locationId) === 'story';
+          isMysticalKind(kindOf.get(locationId)) && now && fromImages(now.source) && kindOf.get(now.locationId) === 'story';
         if (!heldByStory) whereabouts.set(id, { locationId, source: 'scene', since: cue });
       }
     }
@@ -1271,7 +1281,7 @@ export function resolveImagePlaces(treatment: PlacedImages): Map<number, ImagePl
         // A story person drawn into a symbolic place is the figure of a metaphor, outside the story's time:
         // Lena on the lake stair is still in her car as far as the story goes.
         const now = whereabouts.get(id);
-        if (kindOf.get(place.locationId) === 'symbolic' && now && kindOf.get(now.locationId) === 'story') continue;
+        if (isMysticalKind(kindOf.get(place.locationId)) && now && kindOf.get(now.locationId) === 'story') continue;
         whereabouts.set(id, { ...place, since: cue });
         trail.set(id, [...(trail.get(id) ?? []), { cue, locationId: place.locationId }]);
       }
@@ -1347,7 +1357,7 @@ function storyCuesOf(treatment: PlacedImages, places: Map<number, ImagePlace>, c
   const kept: number[] = [];
   for (const cue of cues) {
     const prev = kept.length > 0 ? places.get(kept[kept.length - 1])!.locationId : undefined;
-    if (prev && kindOf.get(places.get(cue)!.locationId) === 'symbolic' && kindOf.get(prev) === 'story') continue;
+    if (prev && isMysticalKind(kindOf.get(places.get(cue)!.locationId)) && kindOf.get(prev) === 'story') continue;
     kept.push(cue);
   }
   return kept;
@@ -2045,6 +2055,11 @@ export function buildSceneUserMessage(params: {
   if ([loc, ...otherSettings].some((l) => l?.kind === 'story')) {
     locationLines.push(
       "A [story place] is where the narration's own story happens: show only what is really there, as the story has it at that line. A metaphor or abstract line staged there is carried by the place's own real objects, light, weather or the person's gesture (a charm swinging, rain on the glass, a hand going still), never by impossible changes or objects from elsewhere (no staircase rising from the dashboard, no tide in the room)."
+    );
+  }
+  if ([loc, ...otherSettings].some((l) => l?.kind === 'emblem')) {
+    locationLines.push(
+      "An [emblem space] is a plain ground, not a room: no walls, floor plan or architecture. Stage its clip as one clear arrangement of one or two solid symbols (a sun and a moon face to face, a serpent ring, a balance, a vessel), or a character placed like a figure on an emblem plate, against that ground, framed flat-on or symmetrically, with slow deliberate motion (the balance settling, the ring turning, the vessel filling). Things may hang in the air there and take any scale, each named with its material and colour. Nothing else wanders into frame."
     );
   }
   sections.push(locationLines.join('\n'));

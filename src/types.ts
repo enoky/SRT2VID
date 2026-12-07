@@ -299,7 +299,8 @@ export interface TreatmentLocation {
   description: string;
   /**
    * "story": where the narration's own story happens (the protagonist's car, office), kept to the story's
-   * real events and objects. "symbolic": built for the essay's metaphors. Missing on older treatments.
+   * real events and objects. "symbolic": built for the essay's metaphors. "emblem": a plain ground for a principle
+   * shown as a symbol. Missing on older treatments.
    */
   kind?: LocationKind;
   /**
@@ -327,7 +328,12 @@ export interface LocationView {
   camera: string;
 }
 
-export type LocationKind = 'story' | 'symbolic';
+/**
+ * "story": where the narration's own story happens. "symbolic": a room or landscape built for the essay's
+ * metaphors. "emblem": a plain ground (night sky over still water, a gold ground) where a principle is shown as a
+ * symbol arranged as on an emblem plate.
+ */
+export type LocationKind = 'story' | 'symbolic' | 'emblem';
 
 export interface TreatmentScene {
   number: number;

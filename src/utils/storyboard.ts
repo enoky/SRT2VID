@@ -350,6 +350,11 @@ export function buildRef2vaPrompt(
       retention.push(
         `${label} (appears in [Shot 1]): fully_preserved - identity, face, hair, proportions and clothing stay recognizable and unchanged; only pose, action, framing and light are new.`
       );
+    } else if (subject.location?.kind === 'emblem') {
+      definitions.push(`${label} is the plain ground shown in ${picture}: ${subject.location.name.trim()}.`);
+      retention.push(
+        `${label} (appears in [Shot 1]): partially_preserved - the ground, its light and colours carry over; the symbols on it and the framing follow the shot.`
+      );
     } else if (subject.location) {
       definitions.push(`${label} is the place shown in ${picture}: ${subject.location.name.trim()}.`);
       retention.push(
@@ -515,6 +520,18 @@ export function characterSheetPrompt(character: TreatmentCharacter, visualStyle:
 }
 
 export function locationSheetPrompt(location: TreatmentLocation, visualStyle: string): string {
+  if (location.kind === 'emblem') {
+    // A plain ground, drawn bare: the symbols arrive with each shot.
+    const style = emptyPlaceStyle(visualStyle);
+    return [
+      `An empty emblem ground, ${locationPhrase(location)}: ${endWithPeriod(location.description)}`,
+      'A flat-on view of the whole ground with nothing placed on it: no buildings, no objects, no people, no text.',
+      style ? `Visual style: ${endWithPeriod(style)}` : '',
+      'The ground is empty: no person, figure, face or object anywhere in the picture.',
+    ]
+      .filter(Boolean)
+      .join(' ');
+  }
   return [
     `An empty view of ${locationPhrase(location)}: ${endWithPeriod(location.description)}`,
     location.layout?.trim() ? `Layout: ${endWithPeriod(location.layout)}` : '',
@@ -629,6 +646,9 @@ export function buildFramePrompt(still: string, subjects: Subject[], visualStyle
     }
     if (subject.view) {
       return `${picture} shows ${locationPhrase(subject.location!)} seen ${subject.view.name}: keep its layout, fixtures, materials and colors, and frame the picture from this same viewpoint.`;
+    }
+    if (subject.location?.kind === 'emblem') {
+      return `${picture} shows ${locationPhrase(subject.location)}, a plain emblem ground: keep its ground, light and colors, and arrange this frame's symbols against it.`;
     }
     return `${picture} shows ${locationPhrase(subject.location!)}: keep its layout, fixtures, materials and colors, seen from the angle this frame needs.`;
   });

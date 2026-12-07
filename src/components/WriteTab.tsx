@@ -293,7 +293,7 @@ export function WriteTab({
           rows={16}
           value={treatmentDraft}
           onChange={(e) => setTreatmentDraft(e.target.value)}
-          placeholder={`TITLE: Your Film Title\n\nLOOK\nStyle: ...\nPalette: ...\nCamera: ...\nLight: ...\nTexture: ...\n\nCHARACTERS  (id | name | role: recurring, or example with its lines | pronoun | short tag | full appearance)\nC1 | The Seeker | recurring | she | the seeker in the hooded cloak | ...\n\nLOCATIONS  (id | name | kind: story or symbolic | description)\nL1 | Candlelit archive | symbolic | ...\n\nSCENES  (number | cues | location | characters | idea)\n1 | cues 5-12 | L1 | C1 | ...\n\nIMAGES  (line | what the screen shows while it is heard)\n5 | hands lift a tarnished brass astrolabe from a shelf`}
+          placeholder={`TITLE: Your Film Title\n\nLOOK\nStyle: ...\nPalette: ...\nCamera: ...\nLight: ...\nTexture: ...\n\nCHARACTERS  (id | name | role: recurring, or example with its lines | pronoun | short tag | full appearance)\nC1 | The Seeker | recurring | she | the seeker in the hooded cloak | ...\n\nLOCATIONS  (id | name | kind: story, symbolic or emblem | description)\nL1 | Candlelit archive | symbolic | ...\n\nSCENES  (number | cues | location | characters | idea)\n1 | cues 5-12 | L1 | C1 | ...\n\nIMAGES  (line | what the screen shows while it is heard)\n5 | hands lift a tarnished brass astrolabe from a shelf`}
           className="w-full rounded-lg border border-[#D4CEC2] dark:border-[#34303B] bg-[#FAF8F4] dark:bg-[#121116] px-3.5 py-3 text-sm font-mono-tabular leading-relaxed text-[#1C1917] dark:text-[#EDE8DF] focus:outline-none focus:border-[#9A742B] dark:focus:border-[#C5A059]"
         />
 

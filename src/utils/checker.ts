@@ -831,7 +831,7 @@ export function checkSceneClips(
         );
       }
       if (ctx) {
-        if (ctx.setting?.kind === 'symbolic') {
+        if (ctx.setting?.kind === 'symbolic' || ctx.setting?.kind === 'emblem') {
           clipIssues.push(...foreignElementIssues(trimmed, ctx.setting?.description ?? '', ctx.story));
         }
         clipIssues.push(...storyFactIssues(trimmed, [ctx.story, ...ctx.facts].join('. ')));

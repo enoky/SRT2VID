@@ -165,6 +165,13 @@ export function modelPricing(model: string, at: Date = new Date()): { inputPerMi
   return MODEL_PRICING[id];
 }
 
+/**
+ * How light is drawn: it always has a source and falls on things. Free-floating light (auras, energy from hands,
+ * swirls with no source) is ruled out; a vision of light the source text itself describes is shown at its turning point.
+ */
+export const LIGHT_RULE =
+  "Light always has a source and falls on things (a sunbeam through a high window, a small sun hanging in a vault and lighting the stone, a flask glowing as the furnace heats it); never free-floating light: no auras around people, no energy streaming from hands, no swirls or particles of light with no source. When the source text describes a vision of light (Poimandres' light, the tomb lit by an inner sun, sunlight on a pewter dish), show it at that turning point, drawn the same way.";
+
 export interface VisualWorldOption {
   id: VisualWorldMode;
   label: string;
@@ -176,7 +183,7 @@ export const VISUAL_WORLD_OPTIONS: readonly VisualWorldOption[] = [
     id: 'mundane-mystical',
     label: 'Mundane and mystical: daily life, and the world of the old books',
     guidance:
-      'Two worlds in one film, drawn in the same style. The everyday world: present-day ordinary life where the teaching is lived (a kitchen table at first light, a bus window in the rain, an office stairwell, a hospital corridor, an allotment garden, a desk with a closed notebook, a walk home under streetlamps). The mystical world: the imagery of the old books themselves, made solid and specific (an alchemist\'s room that is half workshop and half chapel, a glass flask over a small furnace, a king and queen meeting in a walled garden, a black sun over a marsh, a stone ring of a serpent biting its tail, nested brass rings of the planetary spheres turning in a night sky, a stone stair rising out of a still lake into cloud, a pearl lying in dark water, a charioteer driving one white and one black horse, a temple courtyard in old Alexandria). Story places belong to the everyday world, symbolic places to the mystical one. Let one shared thing rhyme across the cut between them (a cup and an alchemist\'s flask, a stairwell and the stone stair, a ring on a finger and the serpent ring). Both worlds are bright and warm, never gloomy, and free of occult clichés: no hooded robes, skulls, candle clusters, pentagrams or tarot cards as props.',
+      'Two worlds in one film, drawn in the same style. The everyday world: present-day ordinary life where the teaching is lived (a kitchen table at first light, a bus window in the rain, an office stairwell, a hospital corridor, an allotment garden, a desk with a closed notebook, a walk home under streetlamps). The mystical world: the imagery of the old books themselves, made solid and specific (an alchemist\'s room that is half workshop and half chapel, a glass flask over a small furnace, a king and queen meeting in a walled garden, a black sun over a marsh, a stone ring of a serpent biting its tail, nested brass rings of the planetary spheres turning in a night sky, a stone stair rising out of a still lake into cloud, a pearl lying in dark water, a charioteer driving one white and one black horse, a temple courtyard in old Alexandria). Story places belong to the everyday world, symbolic places to the mystical one, and a few emblem spaces hold the plainest symbols of all, set out on a bare ground as on the plates of the old books (a sun and a moon face to face over black still water, a serpent ring turning on a gold ground, a balance in a mist plain at dawn). Let one shared thing rhyme across the cut between them (a cup and an alchemist\'s flask, a stairwell and the stone stair, a ring on a finger and the serpent ring). Both worlds are bright and warm, never gloomy, and free of occult clichés: no hooded robes, skulls, candle clusters, pentagrams or tarot cards as props.',
   },
   {
     id: 'everyday-hermetics',
@@ -215,7 +222,7 @@ export const METAPHOR_BOLDNESS_OPTIONS: readonly MetaphorBoldnessOption[] = [
     id: 'grounded-and-symbolic',
     label: 'Grounded shots, with bold symbolic shots at the turns',
     guidance:
-      'Alternate two kinds of shot. Grounded shots, most of the film (about two in three): physically plausible, ordinary actions that show the teaching being lived or the trouble it answers, with nothing impossible in a story place. Symbolic shots (about one in three), at the lines that name a principle, an inner state, a saying from the source text, or a turning point: openly fantastical images from the tradition, staged in symbolic places at full scale and with confidence (a stone stair rising out of a still lake into cloud, a glass flask holding a small turning storm, a king rising from a marsh at dawn, a garden growing out of an open hand), every surface and motion described as plainly as a real object. Return to the everyday world after each symbolic passage, so the lesson lands back in daily life. The story\'s people may cross into the symbolic world, looking exactly as they do in daily life. Never vague glowing energy, auras, beams or abstract swirls of light.',
+      'Alternate two kinds of shot. Grounded shots, most of the film (about two in three): physically plausible, ordinary actions that show the teaching being lived or the trouble it answers, with nothing impossible in a story place. Symbolic shots (about one in three), at the lines that name a principle, an inner state, a saying from the source text, or a turning point: openly fantastical images from the tradition, staged in symbolic places or emblem spaces at full scale and with confidence (a stone stair rising out of a still lake into cloud, a glass flask holding a small turning storm, a king rising from a marsh at dawn, a garden growing out of an open hand), every surface and motion described as plainly as a real object. A line that states a principle outright may become an emblem: one or two solid symbols on a plain ground, or one of the story\'s people placed there like a figure on an emblem plate. Return to the everyday world after each symbolic passage, so the lesson lands back in daily life. The story\'s people may cross into the symbolic world, looking exactly as they do in daily life. ' + LIGHT_RULE,
   },
   {
     id: 'grounded-surreal',
@@ -551,7 +558,7 @@ Read the whole narration and any creative direction provided, then design a dist
      "tag": "...", "appearance": "..."}
   ],
   "locations": [
-    {"id": "L1", "name": "short label", "kind": "story or symbolic (every location needs one)",
+    {"id": "L1", "name": "short label", "kind": "story, symbolic or emblem (every location needs one)",
      "description": "what is always there: architecture, furniture, fixtures, key textures and lasting props, time of day, directional light source",
      "sameAs": "only for another visit to a place already listed: that location's id"}
   ]
@@ -571,19 +578,21 @@ Rules:
 - Light a story location for the time of day the story is there (a rainy morning lot is grey-teal morning light, not night), unless the story visits it at several times of day: then keep its description free of the hour.
 - A location's description holds only what stays there: architecture, furniture, fixtures, materials, lasting props and its light. Never people, animals, or vehicles that come and go (a team of horses, a chariot, a train pulling in), nor passing events (falling petals, a bird taking off): the location's reference picture would draw them into every shot there. The images bring them in when a line needs them.
 - Every person the images will show must be one of the characters, since only characters get a reference picture; an unlisted figure is drawn as a different stranger in every shot. When the essay's symbolic lines need a person (someone climbing the stair, standing between the pillars), plan for the story's own recurring person to cross into the symbolic place, looking exactly as in daily life; with no story person, create one recurring character for those lines (a seeker). Passages that need someone else (a therapist and her client) get example characters.
-- Each location has a "kind". "story": a place where the narration's own story happens (the protagonist's car, office, kitchen), shown only as the story has it. "symbolic": a place built for the essay's metaphors and abstract lines (an observatory, a hall with a great pendulum). Most videos with a story thread need two to four story places and many symbolic ones.
+- Each location has a "kind". "story": a place where the narration's own story happens (the protagonist's car, office, kitchen), shown only as the story has it. "symbolic": a place built for the essay's metaphors and abstract lines (an observatory, a hall with a great pendulum). "emblem": a plain ground with no architecture, where a line that states a principle outright is shown as one or two solid symbols set out as on an emblem plate (a night sky over black still water, a gold ground like an illuminated page, a mist plain at dawn). Most videos with a story thread need two to four story places and many symbolic ones; an essay that states principles outright also needs two to four emblem spaces.
+- An emblem space's description holds only its ground, its light and its colours (black still water under a deep blue night sky lit by a low moon from the left): no walls, buildings, furniture or symbols. The images place the symbols on it.
 - A character stands for one person (or one tight group that always moves together). Do not invent a character the narration only names late as a stand-in for earlier lines.
 - An example character lives where and when the narration sets their situation: a practice "for the next time fear keeps you awake" happens at night, in bed, not in a sunlit office. Give them a location of their own (or the narration's own place for that situation), never a place that belongs to another character's thread. When the narration walks the viewer through a practice for the situation of a recurring character, let that recurring character do it instead of inventing a new person, in the place and moment where the story has them at those lines.
 - Never use AI quality buzzwords anywhere, the look included: cinematic, stunning, epic, breathtaking, masterpiece, 4k, 8k, hyperrealistic, photorealistic, award-winning. Describe the look in concrete terms instead.
 - No on-screen text anywhere: no titles, captions, or legible writing.
 - Plain JSON only: no markdown, no comments, no trailing commas.`;
 
-export const SYSTEM_PLACE_KINDS = `You sort the locations of a narrated video essay into two kinds, for the people planning its images.
+export const SYSTEM_PLACE_KINDS = `You sort the locations of a narrated video essay into three kinds, for the people planning its images.
 
 "story": a place where the narration's own story happens, the real places its people live through (the protagonist's car, her office, yesterday's boardroom, the parking lot). These show only the story's events and objects.
 "symbolic": a place built for the essay's metaphors and abstract lines (a hall with a great pendulum, a bridge shaped like a scale, an observatory, a desert mirror), or for an example person who only illustrates one passage.
+"emblem": a plain ground with no architecture (a night sky over black still water, a gold ground like an illuminated page, a mist plain at dawn), where a principle is shown as one or two solid symbols set out as on an emblem plate.
 
-When the narration has no story thread of its own, every location is symbolic. Answer with one JSON object and nothing else:
+When the narration has no story thread of its own, every location is symbolic or emblem. Answer with one JSON object and nothing else:
 {"locations": [{"id": "L1", "kind": "story"}]}
 with one entry for every location given. Plain JSON only.`;
 
@@ -618,8 +627,9 @@ Rules:
   * Never literalize an idiom or show the opposite of the line's meaning.
   * For abstract spiritual or philosophical lines, obey the CREATIVE DIRECTION's metaphor boldness:
     - With grounded surrealism allowed, craft memorable physical metaphors and quiet impossible-physics moments: a morning teacup reflecting a slow-turning night sky, rainwater beads drifting upward on glass, black ink blooming into fine branches in clear water, a commuter's shadow stretching into stone arches on wet pavement, sunlight splitting through a glass carafe into moving prism bands across a wooden table, a pocket mirror catching dusk clouds at noon, brass weights finding stillness on a balance beam.
-    - With grounded shots and bold symbolic shots, keep story lines plain and physically real, and give lines that name a principle, an inner state or a saying a bold, solid image from the tradition in a symbolic place (a stair rising out of a lake, a flask holding a small storm, a king rising from a marsh); after it, come back to daily life.
+    - With grounded shots and bold symbolic shots, keep story lines plain and physically real, and give lines that name a principle, an inner state or a saying a bold, solid image from the tradition in a symbolic place (a stair rising out of a lake, a flask holding a small storm, a king rising from a marsh). A line that states a principle outright (as above, so below; the one thing at work in all things) may become an emblem in an [emblem space]: one or two solid symbols on its plain ground (a sun and a moon face to face, a serpent ring turning, a balance settling), or a character placed there like a figure on an emblem plate. After it, come back to daily life.
     - Never use unfilmable buzzwords or generic AI tropes: no glowing energy fields, floating neon geometry, astral auras, chakras, or vague cosmic voids.
+    - ${LIGHT_RULE}
 - Anti-cliché variety: do NOT fall back on candles, lanterns, dust motes, hourglasses, hooded cloaks, or someone staring blankly out a window on repeated lines. Vary scale (macro texture, human hands, architectural wide, weather/water, reflection, sky) from line to line.
 - Never make readable writing, letters, captions, or pages being read the subject.
 - Show what a line means, never a pun on its words or numbers: the two steps of a practice are not two stone steps, three breaths are not three reeds.
@@ -635,11 +645,12 @@ Rules:
 - A location's landmark (its great pendulum, floating staircase, balance beam, cauldron) belongs to that location. When a line needs the landmark, set the image in that location; never carry the landmark into another place. Showing a second place inside a reflection, mirror, pool, screen or backdrop is a rare device: a handful of times in the whole video at most.
 - When the narration keeps returning to one image for several lines (a pendulum, a scale), vary how it appears: its shadow, a small everyday echo of it (a charm swinging, a kitchen scale), a different scale or place, a hand on it. Do not repeat one composition.
 - A stand-in who lives only in the essay's metaphors (a student, a seeker, a sage, never the story's own person) appears in at most about one image in six, and always doing something visible (climbing, pouring, turning a dial), never just standing or sitting while something happens around them. Most metaphor lines show an object, a place, weather or hands instead.
-- Spread the metaphors over the symbolic locations: no symbolic location hosts more than about one image in eight over the whole film. SYMBOLIC PLACES SO FAR, when given, counts each one's images before these lines: prefer the less used, and never use one marked full.
+- Spread the metaphors over the symbolic locations and emblem spaces: none hosts more than about one image in eight over the whole film. SYMBOLIC PLACES SO FAR, when given, counts each one's images before these lines: prefer the less used, and never use one marked full.
 - Spread a recurring object too, wherever it is: a pendulum, a plumb bob and a metronome read as the same image, so show that thing in at most three of any ten lines and give the lines between other pictures.
 - When the narration recalls a moment with other people in it (speaking to the board, a teacher with his student), the image shows them too, not an empty room.
 - Never give more than two lines in a row the same people in the same place: the third becomes a different picture (their hands alone, the object they hold, the place without them, a symbolic echo).
-- A location marked [story place] hosts only the story's own events and objects. An abstract or metaphor line goes to a [symbolic place], or to a real object of the story place (rain on the glass, the charm swinging), never to an impossible event in the story place.
+- A location marked [story place] hosts only the story's own events and objects. An abstract or metaphor line goes to a [symbolic place] or an [emblem space], or to a real object of the story place (rain on the glass, the charm swinging), never to an impossible event in the story place.
+- An [emblem space] is a plain ground, not a room: its image is one or two solid symbols on it, or a character placed there like a figure on an emblem plate, never a crowd, a building or a story event. Keep emblems for the lines that state a principle outright.
 - No exact counts above three ("ten rays", "twelve branches"): the video model cannot keep them. Write "a fan of rays", "a tangle of branches", or show three or fewer.
 - Put each image on the line that names its subject: an image that illustrates a later line's phrase (a broom for "sweep out the darkness") belongs on that later line.
 - Plain JSON only.`;
@@ -665,7 +676,8 @@ Rules:
 - A scene keeps story people where the narration has them at those cues: never place them somewhere they only reach later, and never cast a character before the line that first names them.
 - Example characters appear only in scenes covering their own lines, in a location and time of day that fit those lines, never in a location that belongs to another character's thread.
 - A scene in a story place (where the narration's own story happens) keeps that place in the state the narration gives it at those cues: do not open, light, or resolve it before the narration does.
-- Use a location marked [story place] only for cues where the narration's story happens there: its people, its events, its objects. Set abstract claims and metaphors (a beam walked across a void, a dial turning, a reflected head) in [symbolic place]s, even when they sit between story lines.
+- Use a location marked [story place] only for cues where the narration's story happens there: its people, its events, its objects. Set abstract claims and metaphors (a beam walked across a void, a dial turning, a reflected head) in [symbolic place]s or [emblem space]s, even when they sit between story lines.
+- An [emblem space] hosts only a principle shown as one or two solid symbols on its plain ground (or a character placed there like a figure on an emblem plate). When one cue's image is an emblem inside a longer scene, let that clip step out to its emblem space.
 - Never write exact counts above three in an idea ("ten rays", "twelve thorns").
 - Use the given IDs for location and characters. Plain JSON only.`;
 
@@ -703,6 +715,8 @@ Unify merged beats & align with narration:
 - Each clip names its "cast": show exactly those people and nobody else. When the cast is nobody, show no person at all, only hands or a distant figure if the image itself names them: never add a hand reaching in or a stranger walking through on your own. When the clip has a cast, a hand in its beats is that person's hand, at their side of the frame, never a second, unowned hand. When the cast says someone is in this place but off screen, frame on the place's things and keep their seat or spot out of frame: never show it empty.
 - Leave out whoever is not in the shot without mentioning them: never write "no figure stands", "nobody", "an empty ledge" or "the empty driver's seat". The video model reads the person or the seat and may draw it; describe only what is there.
 - Grounded surrealism is welcome when the beat calls for it—describe impossible physics with calm, concrete physical precision (how shadows fall, how water ripples, how reflections move). Never use unfilmable buzzwords (vibrational energy, astral aura, planes of consciousness, mystical frequencies).
+- ${LIGHT_RULE}
+- A setting marked [emblem space] is a plain ground, not a room: stage one clear arrangement of the clip's one or two symbols, or its person placed like a figure on an emblem plate, framed flat-on or symmetrically, with slow deliberate motion (a balance settling, a ring turning, a vessel filling). Things may hang in the air there and take any scale, each named with its material and colour. Add no walls, floor plan or other objects.
 - No readable text, letters, diagrams, captions, or legible pages. Books or notebooks may appear closed or from afar without readable writing.
 
 Style, motion, and silence hygiene:

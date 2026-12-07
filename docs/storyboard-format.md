@@ -183,6 +183,21 @@ story | same as L1 | ...` in the treatment text). Its reference task then takes 
 description, not <Picture 1>.` The first visit is listed before it, and drawn even when no clip
 uses it. Such a bundle is version 2, and the runner draws the second place in a later wave.
 
+## Emblem spaces
+
+Besides story places and symbolic places, a treatment can have emblem spaces (`L9 | Night sky over
+still water | emblem | ...`): plain grounds with no architecture, such as a night sky over black
+still water, a gold ground like an illuminated page or a mist plain at dawn. They host the lines
+that state a principle outright, as one or two solid symbols set out as on an emblem plate, or a
+character placed there like a figure on one. An emblem space's picture is drawn once, empty: `An
+empty emblem ground, ... A flat-on view of the whole ground with nothing placed on it`. A frame
+there says `<Picture N> shows ..., a plain emblem ground: keep its ground, light and colors, and
+arrange this frame's symbols against it.` In a clip, its subject is `the plain ground shown in
+<Picture N>`, and the retention line keeps the ground, its light and colours while the symbols on
+it and the framing follow the shot. Emblem spaces get no layout or views. Like a symbolic place,
+an emblem space is outside the story's time: showing a story person there does not move them in the
+story, and each one hosts at most about one image in eight.
+
 ## Camera views
 
 A story place can have a layout (where its fixed things are) and two or three fixed camera views,

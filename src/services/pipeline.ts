@@ -35,6 +35,7 @@ import {
   normalizeCharacterKind,
   normalizeCharacterPronoun,
   normalizeLocationKind,
+  isMysticalKind,
   normalizeViewKey,
   normalizeViews,
   clipSettingViews,
@@ -253,7 +254,7 @@ export async function withPlaceLayouts(params: {
 }
 
 /**
- * The locations with a kind each, story or symbolic. When the look gave every location one, they are kept;
+ * The locations with a kind each, story, symbolic or emblem. When the look gave every location one, they are kept;
  * otherwise one small call sorts the ones without. If that call fails, they stay without a kind.
  */
 async function withLocationKinds(params: {
@@ -293,7 +294,7 @@ async function withLocationKinds(params: {
   const unsorted = sorted.filter((l) => !l.kind).map((l) => l.id);
   onLog(
     'info',
-    `places: story ${ids('story')}; symbolic ${ids('symbolic')}${unsorted.length > 0 ? `; no kind given for ${unsorted.join(', ')}` : ''}`
+    `places: story ${ids('story')}; symbolic ${ids('symbolic')}; emblem ${ids('emblem')}${unsorted.length > 0 ? `; no kind given for ${unsorted.join(', ')}` : ''}`
   );
   return sorted;
 }
@@ -560,7 +561,7 @@ async function redoImages(params: {
   const lines = redo.map(
     (r) => `[${r.cue}] ${cueText.get(r.cue) ?? ''}\n     image: ${imagesByCue[r.cue]}\n     problem: it ${r.reasons.join(' and ')}`
   );
-  const user = `${directionBlock}\n\n${castBlock}\n\nIMAGES TO PLAN AGAIN: each image below has a problem. A person who is not one of the characters has no reference picture, so every shot draws a different stranger: show one of the characters by ID instead (a recurring character may stand in a symbolic location as the figure of a metaphor, looking exactly as in daily life), or an image with no person. An image in no location has no reference picture either: set it in one of the locations by ID; keep it in none only as a close detail of something that belongs to the film's own places or story. Keep each line's meaning and the narration's exact details.\n\n${lines.join('\n\n')}\n\nGive a new image for every line listed, and only for those.`;
+  const user = `${directionBlock}\n\n${castBlock}\n\nIMAGES TO PLAN AGAIN: each image below has a problem. A person who is not one of the characters has no reference picture, so every shot draws a different stranger: show one of the characters by ID instead (a recurring character may stand in a symbolic location as the figure of a metaphor, looking exactly as in daily life), or an image with no person. An image in no location has no reference picture either: set it in one of the locations by ID (a pure symbol belongs in an emblem space); keep it in none only as a close detail of something that belongs to the film's own places or story. Keep each line's meaning and the narration's exact details.\n\n${lines.join('\n\n')}\n\nGive a new image for every line listed, and only for those.`;
   let res: ImagesResponse;
   try {
     res = await askJson<ImagesResponse>(SYSTEM_IMAGES, user, 'images', {
@@ -614,17 +615,17 @@ async function spreadCrowdedPlaces(params: {
   for (const place of places.values()) counts.set(place.locationId, (counts.get(place.locationId) ?? 0) + 1);
   const cap = crowded[0].cap;
   const roomy = snapshot.locations
-    .filter((l) => l.kind === 'symbolic' && !crowdedIds.has(l.id) && (counts.get(l.id) ?? 0) < cap)
+    .filter((l) => isMysticalKind(l.kind) && !crowdedIds.has(l.id) && (counts.get(l.id) ?? 0) < cap)
     .sort((a, b) => (counts.get(a.id) ?? 0) - (counts.get(b.id) ?? 0))
-    .map((l) => `- ${l.id} (${l.name}): ${counts.get(l.id) ?? 0} images, room for ${cap - (counts.get(l.id) ?? 0)} more`);
+    .map((l) => `- ${l.id} (${l.name})${l.kind === 'emblem' ? ' [emblem space]' : ''}: ${counts.get(l.id) ?? 0} images, room for ${cap - (counts.get(l.id) ?? 0)} more`);
   const cueText = new Map(storyCues.map((c) => [c.number, c.text]));
   const fixable = new Set(crowded.flatMap((p) => p.move));
   const lines = [...fixable]
     .sort((a, b) => a - b)
     .map((cue) => `[${cue}] ${cueText.get(cue) ?? ''}\n     image: ${imagesByCue[cue]}`);
-  const user = `${directionBlock}\n\n${castBlock}\n\nCROWDED PLACES: these symbolic locations host too many images, so the film keeps returning to the same rooms:\n${crowded
+  const user = `${directionBlock}\n\n${castBlock}\n\nCROWDED PLACES: these symbolic locations or emblem spaces host too many images, so the film keeps returning to the same rooms:\n${crowded
     .map((p) => `- ${p.id} (${p.name}): ${p.count} of ${p.total} images, at most ${p.cap}`)
-    .join('\n')}\n\nLESS USED SYMBOLIC LOCATIONS:\n${roomy.join('\n') || '- none'}\n\nGive each line below a new image set in another location: one of the less used symbolic locations that suits the line, without going past its room, or the story place where the story has its person at that line. Never use a crowded location. Keep each line's meaning and the narration's exact details, and show people only as characters by ID.\n\n${lines.join('\n\n')}\n\nGive a new image for every line listed, and only for those.`;
+    .join('\n')}\n\nLESS USED SYMBOLIC LOCATIONS AND EMBLEM SPACES:\n${roomy.join('\n') || '- none'}\n\nGive each line below a new image set in another location: one of the less used symbolic locations or emblem spaces that suits the line (an emblem space for a line that states a principle outright), without going past its room, or the story place where the story has its person at that line. Never use a crowded location. Keep each line's meaning and the narration's exact details, and show people only as characters by ID.\n\n${lines.join('\n\n')}\n\nGive a new image for every line listed, and only for those.`;
   let res: ImagesResponse;
   try {
     res = await askJson<ImagesResponse>(SYSTEM_IMAGES, user, 'images', {

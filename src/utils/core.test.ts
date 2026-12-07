@@ -15,6 +15,13 @@ import {
   STYLE_PRESETS,
   ANIME_LORA_TEXT,
   PREVIOUS_CHANNEL_BRIEFS,
+  LIGHT_RULE,
+  METAPHOR_BOLDNESS_OPTIONS,
+  VISUAL_WORLD_OPTIONS,
+  SYSTEM_IMAGES,
+  SYSTEM_LOOK,
+  SYSTEM_PLACE_KINDS,
+  SYSTEM_SCENES,
   shotsSystemPrompt,
 } from '../constants';
 import type { AskJsonFn, ClipRecord, RunRecord, Treatment } from '../types';
@@ -106,6 +113,8 @@ import {
   resolveImagePlaces,
   imagesToRedo,
   withSameAs,
+  normalizeLocationKind,
+  isMysticalKind,
   storyWhereabouts,
   storyPlaceOf,
   tagPoseWords,
@@ -2282,7 +2291,7 @@ test('Copied place descriptions, backdrops that give way, settling ripples and a
   const images: Record<number, string> = {};
   for (let cue = 1; cue <= 16; cue++) images[cue] = cue % 2 === 0 ? `In L5, a bead slides along the stairs.` : 'In L1, rain beads on the glass.';
   const t = idTreatment(images, []);
-  assert.deepEqual(placeShareWarnings(t), ['L5 (Stairway Above the Deep) hosts 8 of 16 images: move some of its metaphor lines to other symbolic places.']);
+  assert.deepEqual(placeShareWarnings(t), ['L5 (Stairway Above the Deep) hosts 8 of 16 images: move some of its metaphor lines to other symbolic places or emblem spaces.']);
   assert.deepEqual(placeShareWarnings(idTreatment(images, [], false)), []);
   // The pipeline moves the excess itself: it keeps about one in eight (2 of 16), moving the latest lone returns.
   assert.deepEqual(crowdedPlaces(t).map((p) => [p.id, p.count, p.cap, p.move]), [['L5', 8, 2, [6, 8, 10, 12, 14, 16]]]);
@@ -2292,7 +2301,7 @@ test('Copied place descriptions, backdrops that give way, settling ripples and a
   assert.deepEqual(crowdedPlaces(idTreatment(run, [])).map((p) => p.move), [[1, 4, 8, 12]]);
   // Each chunk of images is told how full each symbolic place already is.
   const tally = symbolicPlaceTally(t, 9, 16);
-  assert.match(tally, /^SYMBOLIC PLACES SO FAR \(images each has hosted; at most 2 each over the whole film of 16 lines/);
+  assert.match(tally, /^SYMBOLIC PLACES SO FAR \(symbolic places and emblem spaces, with the images each has hosted; at most 2 each over the whole film of 16 lines/);
   assert.match(tally, /\n- L5 \(Stairway Above the Deep\): 4 \(full: use another place\)/);
   assert.match(tally, /\n- L3 \(Desert of Twin Pillars\): 0\n/);
 });
@@ -2856,10 +2865,10 @@ test('The treatment moves images out of a crowded symbolic place before the scen
   const logs: string[] = [];
   const res = await runWriteTreatment({ run, clips: [], askJson, onLog: (level, m) => logs.push(`${level}: ${m}`), modelSettings: DEFAULT_MODEL_SETTINGS });
 
-  assert.match(calls.find((c) => c.label.startsWith('Line images (chunk'))!.user, /SYMBOLIC PLACES SO FAR \(images each has hosted; at most 3 each over the whole film of 24 lines/);
+  assert.match(calls.find((c) => c.label.startsWith('Line images (chunk'))!.user, /SYMBOLIC PLACES SO FAR \(symbolic places and emblem spaces, with the images each has hosted; at most 3 each over the whole film of 24 lines/);
   const spread = calls.find((c) => c.label === 'Line images (spreading crowded places)')!;
   assert.match(spread.user, /CROWDED PLACES: [^\n]*\n- L2 \(Hall of the Pendulum\): 12 of 24 images, at most 3/);
-  assert.match(spread.user, /LESS USED SYMBOLIC LOCATIONS:\n- L3 \(Desert of Twin Pillars\): 0 images, room for 3 more\n- L4 \(Lake Stair\): 0 images, room for 3 more/);
+  assert.match(spread.user, /LESS USED SYMBOLIC LOCATIONS AND EMBLEM SPACES:\n- L3 \(Desert of Twin Pillars\): 0 images, room for 3 more\n- L4 \(Lake Stair\): 0 images, room for 3 more/);
   const inL2 = Object.values(res.treatment.images).filter((image) => image.startsWith('In L2'));
   assert.deepEqual(inL2, ['In L2, the pendulum sweeps (2).', 'In L2, the pendulum sweeps (3).', 'In L2, the pendulum sweeps (4).']);
   assert.ok(logs.includes('info: images: moved 9 of 9 out of crowded places (L2 12; at most 3 each)'), logs.join('\n'));
@@ -2867,4 +2876,77 @@ test('The treatment moves images out of a crowded symbolic place before the scen
   // Moved before the scenes were planned from the images.
   const order = calls.map((c) => c.label);
   assert.ok(order.indexOf('Line images (spreading crowded places)') < order.findIndex((l) => l.startsWith('Scenes')));
+});
+
+test('Emblem spaces: a plain ground drawn once and empty, outside the story, and staged like an emblem plate', () => {
+  assert.equal(normalizeLocationKind('emblem'), 'emblem');
+  assert.equal(normalizeLocationKind('Emblem space'), 'emblem');
+  assert.deepEqual(['story', 'symbolic', 'emblem', undefined].map((k) => isMysticalKind(k as never)), [false, true, true, false]);
+
+  const scenes: Treatment['scenes'] = [{ number: 1, first_cue: 1, last_cue: 3, location: 'L1', characters: ['C1'], idea: 'Lena in her car.' }];
+  const t = idTreatment({ 1: 'In L1, C1 grips the wheel.', 2: 'In L6, C1 holds up a brass balance as its pans settle level.', 3: 'C1 sighs.' }, scenes);
+  t.locations.push({ id: 'L6', name: 'Night Water', kind: 'emblem', description: 'Black still water under a deep blue night sky, lit by a low moon from the left.' });
+
+  // The treatment text keeps the kind.
+  const text = serializeTreatment(t);
+  assert.match(text, /LOCATIONS {2}\(id \| name \| kind: story, symbolic or emblem \|/);
+  assert.match(text, /\nL6 \| Night Water \| emblem \| Black still water/);
+  assert.equal(parseTreatmentText(text, 1, 10, '', false).treatment!.locations.find((l) => l.id === 'L6')!.kind, 'emblem');
+
+  // Like a symbolic place, it is outside the story's time: Lena on the emblem ground stays in her car.
+  assert.equal(storyPlaceOf(t, 'C1', 3), 'L1');
+  assert.equal(resolveImagePlaces(t).get(3)?.locationId, 'L1');
+
+  // It counts toward the crowding limit, and the tally marks it.
+  const images: Record<number, string> = {};
+  for (let cue = 1; cue <= 16; cue++) images[cue] = cue % 2 === 0 ? 'In L6, a serpent ring turns on the water.' : 'In L1, rain beads on the glass.';
+  const crowded = idTreatment(images, []);
+  crowded.locations.push(t.locations[5]);
+  assert.deepEqual(crowdedPlaces(crowded).map((p) => [p.id, p.count, p.cap]), [['L6', 8, 2]]);
+  assert.match(symbolicPlaceTally(crowded, 9, 16), /\n- L6 \(Night Water\) \[emblem space\]: 4 \(full: use another place\)/);
+
+  // Its picture is the empty ground, seen flat-on.
+  const sheet = locationSheetPrompt(t.locations[5], DEFAULT_STYLE_SETTINGS.look);
+  assert.match(sheet, /^An empty emblem ground, [^:]*Night Water[^:]*: Black still water under a deep blue night sky/);
+  assert.match(sheet, /A flat-on view of the whole ground with nothing placed on it: no buildings, no objects, no people, no text\./);
+  assert.match(sheet, /no person, figure, face or object anywhere in the picture\.$/);
+  assert.doesNotMatch(sheet, /\bcharacters?\b/);
+
+  // The shot writer is told how to stage it.
+  const msg = buildSceneUserMessage({ treatment: t, scene: scenes[0], sceneClips: [sceneClip(2, 2, 2)] });
+  assert.match(msg, /clip 2 \|[^\n]*setting: Night Water \[emblem space\]/);
+  assert.match(msg, /An \[emblem space\] is a plain ground, not a room: no walls, floor plan or architecture\./);
+  assert.doesNotMatch(buildSceneUserMessage({ treatment: t, scene: scenes[0], sceneClips: [sceneClip(1, 1, 1)] }), /An \[emblem space\] is/);
+
+  // The bundle: its frame arranges symbols on the ground, and the clip keeps the ground but not the framing.
+  const run = { id: 'r', name: 'e', srtFileName: 'e.srt', treatment: t, cutSettings: { ...DEFAULT_CUT_SETTINGS, frameGrid: 'minimax_h3' as const } } as unknown as RunRecord;
+  const { storyboard } = buildStoryboard(run, [sceneClip(2, 2, 2, 'The woman in the trench coat holds up a brass balance over black water as its pans settle level.')], DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS);
+  assert.ok(stageOf(storyboard, 'references').tasks.some((r) => r.key === 'loc_L6' && /^An empty emblem ground/.test(String(r.params.prompt))));
+  const frame = stageOf(storyboard, 'frames').tasks[0];
+  assert.match(String(frame.params.prompt), /<Picture \d> shows [^\n]*Night Water[^\n]*, a plain emblem ground: keep its ground, light and colors, and arrange this frame's symbols against it\./);
+  const clip = String(stageOf(storyboard, 'video').tasks[0].params.prompt);
+  assert.match(clip, /<Subject \d> is the plain ground shown in <Picture \d>: Night Water\./);
+  assert.match(clip, /partially_preserved - the ground, its light and colours carry over; the symbols on it and the framing follow the shot\./);
+});
+
+test('The planning prompts know emblem spaces, and light always has a source', () => {
+  for (const [name, prompt] of Object.entries({ SYSTEM_LOOK, SYSTEM_PLACE_KINDS, SYSTEM_IMAGES, SYSTEM_SCENES })) {
+    assert.match(prompt, /emblem/, name);
+  }
+  assert.match(SYSTEM_LOOK, /"kind": "story, symbolic or emblem/);
+  assert.match(SYSTEM_PLACE_KINDS, /into three kinds/);
+  const shots = shotsSystemPrompt(false);
+  assert.match(shots, /A setting marked \[emblem space\] is a plain ground, not a room/);
+  for (const [name, prompt] of Object.entries({ SYSTEM_IMAGES, shots })) {
+    assert.ok(prompt.includes(LIGHT_RULE), name);
+    assert.doesNotMatch(prompt, /\$\{/, `${name} has no unfilled placeholder`);
+  }
+  const bold = METAPHOR_BOLDNESS_OPTIONS.find((o) => o.id === 'grounded-and-symbolic')!.guidance;
+  assert.ok(bold.endsWith(LIGHT_RULE));
+  assert.match(bold, /symbolic places or emblem spaces/);
+  assert.doesNotMatch(bold, /beams or abstract swirls/);
+  assert.match(VISUAL_WORLD_OPTIONS.find((o) => o.id === 'mundane-mystical')!.guidance, /emblem spaces hold the plainest symbols/);
+  // A vision of light from the source text is still allowed at its turning point.
+  assert.match(LIGHT_RULE, /When the source text describes a vision of light .* show it at that turning point/);
+  for (const text of [LIGHT_RULE, bold]) assert.equal(stripBuzzwords(text), text);
 });

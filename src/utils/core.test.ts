@@ -16,6 +16,7 @@ import {
   ANIME_LORA_TEXT,
   PREVIOUS_CHANNEL_BRIEFS,
   LIGHT_RULE,
+  LOCATION_KINDS,
   METAPHOR_BOLDNESS_OPTIONS,
   VISUAL_WORLD_OPTIONS,
   SYSTEM_IMAGES,
@@ -46,6 +47,7 @@ import {
   targetWords,
 } from './checker';
 import { buildClipRecordsFromCut, planCut } from './cut';
+import { RESPONSE_SCHEMAS } from '../services/responseSchemas';
 import {
   buildBrandingOnlyQueueJson,
   buildManifestCsv,
@@ -115,6 +117,8 @@ import {
   withSameAs,
   normalizeLocationKind,
   isMysticalKind,
+  placeHops,
+  placeHopWarnings,
   storyWhereabouts,
   storyPlaceOf,
   tagPoseWords,
@@ -2868,6 +2872,11 @@ test('The treatment moves images out of a crowded symbolic place before the scen
   assert.match(calls.find((c) => c.label.startsWith('Line images (chunk'))!.user, /SYMBOLIC PLACES SO FAR \(symbolic places and emblem spaces, with the images each has hosted; at most 3 each over the whole film of 24 lines/);
   const spread = calls.find((c) => c.label === 'Line images (spreading crowded places)')!;
   assert.match(spread.user, /CROWDED PLACES: [^\n]*\n- L2 \(Hall of the Pendulum\): 12 of 24 images, at most 3/);
+  // Each moved line sees where the lines around it are, so it can join a passage instead of hopping.
+  assert.match(spread.user, /\[1\] Line 1\.\n {5}image: [^\n]*\n {5}around it: line 2 in L2 \(crowded\)\n/);
+  assert.match(spread.user, /\[5\] Line 5\.\n {5}image: [^\n]*\n {5}around it: line 4 in L2 \(crowded\); line 6 also moving\n/);
+  assert.match(spread.user, /\[12\] Line 12\.\n {5}image: [^\n]*\n {5}around it: line 11 also moving; line 13 in L1\n/);
+  assert.match(spread.user, /Move passages, not single lines: [^\n]*Never send each line to a different place\./);
   assert.match(spread.user, /LESS USED SYMBOLIC LOCATIONS AND EMBLEM SPACES:\n- L3 \(Desert of Twin Pillars\): 0 images, room for 3 more\n- L4 \(Lake Stair\): 0 images, room for 3 more/);
   const inL2 = Object.values(res.treatment.images).filter((image) => image.startsWith('In L2'));
   assert.deepEqual(inL2, ['In L2, the pendulum sweeps (2).', 'In L2, the pendulum sweeps (3).', 'In L2, the pendulum sweeps (4).']);
@@ -2949,4 +2958,86 @@ test('The planning prompts know emblem spaces, and light always has a source', (
   // A vision of light from the source text is still allowed at its turning point.
   assert.match(LIGHT_RULE, /When the source text describes a vision of light .* show it at that turning point/);
   for (const text of [LIGHT_RULE, bold]) assert.equal(stripBuzzwords(text), text);
+});
+
+test('The response schemas let Gemini answer every kind of place and every field the prompts ask for', () => {
+  const props = (schema: unknown, ...path: string[]) => {
+    let node = schema as { properties?: Record<string, unknown>; items?: unknown };
+    for (const key of path) node = (key === '[]' ? node.items : node.properties?.[key]) as typeof node;
+    return node as { properties: Record<string, { enum?: string[] }> };
+  };
+  const keysIn = (text: string) => [...new Set([...text.matchAll(/"(\w+)":/g)].map((m) => m[1]))];
+  const lookLocations = props(RESPONSE_SCHEMAS.look, 'locations', '[]').properties;
+  assert.deepEqual(LOCATION_KINDS, ['story', 'symbolic', 'emblem']);
+  assert.deepEqual(lookLocations.kind.enum, LOCATION_KINDS);
+  assert.deepEqual(props(RESPONSE_SCHEMAS.places, 'locations', '[]').properties.kind.enum, LOCATION_KINDS);
+  for (const kind of LOCATION_KINDS) assert.equal(normalizeLocationKind(kind), kind);
+
+  // Every field the look's example asks for (sameAs included) is in its schema; a field left out never arrives.
+  const between = (text: string, from: string, to: string) => text.slice(text.indexOf(from), text.indexOf(to, text.indexOf(from)));
+  for (const key of keysIn(between(SYSTEM_LOOK, '"locations": [', '\n  ]'))) {
+    if (key !== 'locations') assert.ok(key in lookLocations, `look location field ${key}`);
+  }
+  const lookCharacters = props(RESPONSE_SCHEMAS.look, 'characters', '[]').properties;
+  for (const key of keysIn(between(SYSTEM_LOOK, '"characters": [', '\n  ]'))) {
+    if (key !== 'characters') assert.ok(key in lookCharacters, `look character field ${key}`);
+  }
+  const shotFields = props(RESPONSE_SCHEMAS.shots, 'shots', '[]').properties;
+  for (const key of keysIn(between(shotsSystemPrompt(true), '{"shots": [', '\n'))) {
+    if (key !== 'shots') assert.ok(key in shotFields, `shot field ${key}`);
+  }
+  assert.deepEqual(keysIn(between(SYSTEM_PLACE_KINDS, '{"locations": [', '\n')).filter((k) => k !== 'locations'), Object.keys(props(RESPONSE_SCHEMAS.places, 'locations', '[]').properties));
+});
+
+test('An example character showing the steps of a practice line after line is varied, even in a story place', () => {
+  const t = idTreatment({}, []);
+  t.characters.push({ id: 'C6', name: 'Seeker', kind: 'example', lines: '1-6', pronoun: 'she', tag: 'the student in the green sweater', appearance: 'x' } as Treatment['characters'][number]);
+  t.images = {
+    1: 'In L2, C6 sits at the desk with hands resting on wood.',
+    2: 'In L2, C6 closes her eyes and breathes in.',
+    3: 'In L2, C6 lowers her shoulders.',
+    4: 'In L2, C6 lifts her head to the light.',
+    5: 'In L1, C1 grips the wheel.',
+    6: 'In L1, C1 sets the phone face down.',
+    7: 'In L1, C1 closes her eyes.',
+    8: 'In L1, C1 lifts her chin.',
+  };
+  // Lena's own story beats in her car go on; the example woman's steps are one picture four times.
+  assert.deepEqual(repeatedImageRuns(t).map((r) => [r.first, r.last, r.characterIds.join('+')]), [[1, 4, 'C6']]);
+  // With Lena beside her it is the story going on.
+  for (const cue of [1, 2, 3, 4]) t.images[cue] = t.images[cue].replace('C6', 'C1 and C6');
+  assert.deepEqual(repeatedImageRuns(t), []);
+});
+
+test('Lines that change place on every line are found, and the image prompts keep a passage in one place', () => {
+  const images: Record<number, string> = {
+    1: 'In L4, the pendulum sweeps.',
+    2: 'In L4, its shadow crosses the floor rings.',
+    3: 'In L3, two obelisks stand in the sand.',
+    4: 'In L5, the stair rises from the water.',
+    5: 'In L1, C1 grips the wheel.',
+    6: 'In L4, the cable hums at the vault.',
+    7: 'A brass weight settles on a scale.',
+    8: 'In L3, sand blows between the pillars.',
+    9: 'In L3, the obelisks cast long shadows.',
+  };
+  const t = idTreatment(images, []);
+  assert.deepEqual(placeHops(t).map((h) => [h.first, h.last, h.places.join(',')]), [[2, 8, 'L4,L3,L5,L1,L4,,L3']]);
+  assert.deepEqual(placeHopWarnings(t), ['Lines 2 to 8 change place on every line (L4, L3, L5, L1, L4, no place, L3): keep two to four lines of one idea in one place.']);
+  assert.deepEqual(placeHops(t, 8), []);
+  assert.match(symbolicPlaceTally({ ...t, images: { ...images, ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [i + 10, 'In L1, rain.'])) } }, 5, 19), /so prefer the less used, and stay in one for a passage of two to four lines rather than moving on every line\):/);
+  assert.match(SYSTEM_IMAGES, /- Stay in a place for a passage: when consecutive lines develop one idea, set two to four of them in the same location/);
+  assert.match(SYSTEM_IMAGES, /Spread passages, not single lines, over the places\./);
+});
+
+test('A listener, disciples or students in an image are strangers, and titles, screen text and diagrams are kept off screen', () => {
+  const t = idTreatment({}, []);
+  const images: Record<number, string> = {
+    1: "In L4, C2 leans close to whisper into a young listener's ear.",
+    2: 'In L4, C2 initiates his disciples beside the pillars.',
+    3: 'In L4, a student copies the dial.',
+    4: 'In L4, C2 raises his staff.',
+  };
+  assert.deepEqual(imagesToRedo(images, t.locations, t.characters, 'mundane-mystical').map((r) => r.cue), [1, 2, 3]);
+  assert.match(SYSTEM_IMAGES, /no letters, captions, a title on a book's cover, lines of text on a screen, diagrams, or pages being read/);
 });

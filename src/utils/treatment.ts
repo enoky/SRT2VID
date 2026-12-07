@@ -267,6 +267,51 @@ export function crowdedPlaces(treatment: PlacedImages, maxShare = 1 / 8): Crowde
   return out;
 }
 
+/** A stretch of lines whose images change place on every line. */
+export interface PlaceHop {
+  first: number;
+  last: number;
+  /** The place of each line in the stretch, in order; '' for an image set in no place. */
+  places: string[];
+}
+
+/**
+ * Stretches of at least `minLines` image lines where every line is set somewhere other than the line before: the
+ * clips change world every few seconds and read as a slideshow, and a scene cannot hold one place.
+ */
+export function placeHops(treatment: PlacedImages, minLines = 5): PlaceHop[] {
+  const places = resolveImagePlaces(treatment);
+  const cues = Object.keys(treatment.images || {})
+    .map(Number)
+    .filter((cue) => Number.isFinite(cue) && (treatment.images[cue] || '').trim())
+    .sort((a, b) => a - b);
+  const out: PlaceHop[] = [];
+  let run: number[] = [];
+  const close = () => {
+    if (run.length >= minLines) {
+      out.push({ first: run[0], last: run[run.length - 1], places: run.map((cue) => places.get(cue)?.locationId ?? '') });
+    }
+  };
+  for (const cue of cues) {
+    const prev = run[run.length - 1];
+    const moves = prev !== undefined && cue - prev === 1 && places.get(cue)?.locationId !== places.get(prev)?.locationId;
+    if (!moves) {
+      close();
+      run = [];
+    }
+    run.push(cue);
+  }
+  close();
+  return out;
+}
+
+export function placeHopWarnings(treatment: PlacedImages, minLines = 5): string[] {
+  return placeHops(treatment, minLines).map(
+    (h) =>
+      `Lines ${h.first} to ${h.last} change place on every line (${h.places.map((p) => p || 'no place').join(', ')}): keep two to four lines of one idea in one place.`
+  );
+}
+
 export function placeShareWarnings(treatment: Treatment, maxShare = 1 / 8): string[] {
   return crowdedPlaces(treatment, maxShare).map(
     (p) => `${p.id} (${p.name}) hosts ${p.count} of ${p.total} images: move some of its metaphor lines to other symbolic places or emblem spaces.`
@@ -291,7 +336,7 @@ export function symbolicPlaceTally(treatment: PlacedImages, beforeCue: number, t
     const n = counts.get(l.id)!;
     return `- ${l.id} (${l.name})${l.kind === 'emblem' ? ' [emblem space]' : ''}: ${n}${n >= cap ? ' (full: use another place)' : ''}`;
   });
-  return `SYMBOLIC PLACES SO FAR (symbolic places and emblem spaces, with the images each has hosted; at most ${cap} each over the whole film of ${totalLines} lines, so prefer the less used):\n${rows.join('\n')}`;
+  return `SYMBOLIC PLACES SO FAR (symbolic places and emblem spaces, with the images each has hosted; at most ${cap} each over the whole film of ${totalLines} lines, so prefer the less used, and stay in one for a passage of two to four lines rather than moving on every line):\n${rows.join('\n')}`;
 }
 
 export function normalizeCharacterPronoun(pronoun: string | undefined): CharacterPronoun | undefined {
@@ -1414,7 +1459,7 @@ export function buildWhereaboutsBlock(treatment: PlacedImages, beforeCue: number
 
 // A person an image shows without a character ID: a stranger with no reference picture, drawn differently each time.
 const RE_UNCAST_PERSON =
-  /\b(?:figures?|persons?|people|man|men|woman|women|someone|somebody|strangers?|travell?ers?|wanderers?|pilgrims?|seekers?|observers?|onlookers?|passers?-?by|crowds?|clients?|patients?|therapists?|colleagues?|gardeners?|workers?|skateboarders?|anatomists?|monks?|priests?|scholars?|child|children|boy|girl|silhouettes?)\b/i;
+  /\b(?:figures?|persons?|people|man|men|woman|women|someone|somebody|strangers?|travell?ers?|wanderers?|pilgrims?|seekers?|observers?|onlookers?|passers?-?by|crowds?|clients?|patients?|therapists?|colleagues?|gardeners?|workers?|skateboarders?|anatomists?|monks?|priests?|scholars?|students?|disciples?|apprentices?|acolytes?|novices?|teachers?|listeners?|audiences?|youths?|child|children|boy|girl|silhouettes?)\b/i;
 const RE_LONE_HAND = /\b(?:a|an|one|two|someone's|their)\s+(?:\w+\s+)?hands?\b|^hands?\b/i;
 
 export interface ImageToRedo {
@@ -1610,6 +1655,7 @@ function repeatedObjectRuns(
 export function repeatedImageRuns(treatment: Treatment, count = 3, gap = 2, objectGap = 3): RepeatedImageRun[] {
   const places = resolveImagePlaces(treatment);
   const storyPlaces = new Set(treatment.locations.filter((l) => l.kind === 'story').map((l) => l.id));
+  const recurring = new Set(treatment.characters.filter((c) => c.kind !== 'example').map((c) => c.id));
   const imageCues = Object.keys(treatment.images || {})
     .map(Number)
     .filter((cue) => Number.isFinite(cue) && (treatment.images[cue] || '').trim())
@@ -1623,8 +1669,10 @@ export function repeatedImageRuns(treatment: Treatment, count = 3, gap = 2, obje
     if (people.length === 0 && scene && showsUnnamedFigure(raw)) {
       people = figureCast(treatment, scene, cue, cue, locationId).map((c) => c.id);
     }
-    // In a story place the same people line after line is the story going on, each line its own event.
-    if (people.length === 0 || (locationId && storyPlaces.has(locationId))) continue;
+    // In a story place the same people line after line is the story going on, each line its own event. An example
+    // character alone there is only showing a passage (the steps of a practice), so their run still counts.
+    const storyGoesOn = people.some((id) => recurring.has(id));
+    if (people.length === 0 || (locationId && storyPlaces.has(locationId) && storyGoesOn)) continue;
     const key = `${[...people].sort().join('+')}@${locationId ?? '?'}`;
     const entry = byKey.get(key) ?? { cues: [], characterIds: people, locationId };
     entry.cues.push(cue);

@@ -41,6 +41,7 @@ import {
   clipSettingViews,
   placeBreaks,
   placeShareWarnings,
+  placeHopWarnings,
   poseTagWarnings,
   standInWarnings,
   reconcileSceneCast,
@@ -522,7 +523,7 @@ export async function runWriteTreatment(params: {
     direction,
   };
   const treatment = await varyRepeatedImages({ treatment: planned, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal });
-  for (const warning of [...standInWarnings(treatment), ...placeShareWarnings(treatment)]) onLog('warn', warning);
+  for (const warning of [...standInWarnings(treatment), ...placeShareWarnings(treatment), ...placeHopWarnings(treatment)]) onLog('warn', warning);
 
   // Re-cut after treatment ONLY if no story clip has a prompt yet
   const recut = maybeRecutForTreatment(run, clips, treatment, onLog);
@@ -620,12 +621,22 @@ async function spreadCrowdedPlaces(params: {
     .map((l) => `- ${l.id} (${l.name})${l.kind === 'emblem' ? ' [emblem space]' : ''}: ${counts.get(l.id) ?? 0} images, room for ${cap - (counts.get(l.id) ?? 0)} more`);
   const cueText = new Map(storyCues.map((c) => [c.number, c.text]));
   const fixable = new Set(crowded.flatMap((p) => p.move));
+  // Where the lines around each one are set, so a moved line can join the passage next to it instead of hopping.
+  const placeNote = (cue: number) => {
+    if (!imagesByCue[cue]) return undefined;
+    const id = places.get(cue)?.locationId;
+    const where = id ? `in ${id}${crowdedIds.has(id) ? ' (crowded)' : ''}` : 'in no place';
+    return `line ${cue} ${fixable.has(cue) ? 'also moving' : where}`;
+  };
   const lines = [...fixable]
     .sort((a, b) => a - b)
-    .map((cue) => `[${cue}] ${cueText.get(cue) ?? ''}\n     image: ${imagesByCue[cue]}`);
+    .map((cue) => {
+      const around = [placeNote(cue - 1), placeNote(cue + 1)].filter(Boolean).join('; ');
+      return `[${cue}] ${cueText.get(cue) ?? ''}\n     image: ${imagesByCue[cue]}${around ? `\n     around it: ${around}` : ''}`;
+    });
   const user = `${directionBlock}\n\n${castBlock}\n\nCROWDED PLACES: these symbolic locations or emblem spaces host too many images, so the film keeps returning to the same rooms:\n${crowded
     .map((p) => `- ${p.id} (${p.name}): ${p.count} of ${p.total} images, at most ${p.cap}`)
-    .join('\n')}\n\nLESS USED SYMBOLIC LOCATIONS AND EMBLEM SPACES:\n${roomy.join('\n') || '- none'}\n\nGive each line below a new image set in another location: one of the less used symbolic locations or emblem spaces that suits the line (an emblem space for a line that states a principle outright), without going past its room, or the story place where the story has its person at that line. Never use a crowded location. Keep each line's meaning and the narration's exact details, and show people only as characters by ID.\n\n${lines.join('\n\n')}\n\nGive a new image for every line listed, and only for those.`;
+    .join('\n')}\n\nLESS USED SYMBOLIC LOCATIONS AND EMBLEM SPACES:\n${roomy.join('\n') || '- none'}\n\nGive each line below a new image set in another location: one of the less used symbolic locations or emblem spaces that suits the line (an emblem space for a line that states a principle outright), without going past its room, or the story place where the story has its person at that line. Never use a crowded location. Move passages, not single lines: when the line before or after is set in one of the less used places and the line fits there, use that place, so the film stays in one place for two to four lines; lines listed one after another that carry one idea go to one new place together. Never send each line to a different place. Keep each line's meaning and the narration's exact details, and show people only as characters by ID.\n\n${lines.join('\n\n')}\n\nGive a new image for every line listed, and only for those.`;
   let res: ImagesResponse;
   try {
     res = await askJson<ImagesResponse>(SYSTEM_IMAGES, user, 'images', {

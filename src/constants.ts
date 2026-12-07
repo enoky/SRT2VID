@@ -6,6 +6,7 @@ import type {
   ExportSettings,
   FrameGridId,
   FrameGridSpec,
+  LocationKind,
   MetaphorBoldness,
   ModelPresetInfo,
   ModelSettings,
@@ -15,6 +16,10 @@ import type {
 } from './types';
 
 export const SETTINGS_SCHEMA_VERSION = 7;
+
+/** Every kind of place, as Gemini may answer it. A record, so a kind added to LocationKind must be listed here too. */
+const LOCATION_KIND_SET: Record<LocationKind, true> = { story: true, symbolic: true, emblem: true };
+export const LOCATION_KINDS = Object.keys(LOCATION_KIND_SET) as LocationKind[];
 
 export const FPS = 24;
 
@@ -631,7 +636,7 @@ Rules:
     - Never use unfilmable buzzwords or generic AI tropes: no glowing energy fields, floating neon geometry, astral auras, chakras, or vague cosmic voids.
     - ${LIGHT_RULE}
 - Anti-cliché variety: do NOT fall back on candles, lanterns, dust motes, hourglasses, hooded cloaks, or someone staring blankly out a window on repeated lines. Vary scale (macro texture, human hands, architectural wide, weather/water, reflection, sky) from line to line.
-- Never make readable writing, letters, captions, or pages being read the subject.
+- Never make readable writing the subject: no letters, captions, a title on a book's cover, lines of text on a screen, diagrams, or pages being read. Show a book closed or from afar, and a phone by its glow or from behind.
 - Show what a line means, never a pun on its words or numbers: the two steps of a practice are not two stone steps, three breaths are not three reeds.
 - Never call hands, arms or bodies "articulated", "jointed" or "hinged", even when the style is made of jointed puppets: the video model draws a mechanical hand. Write "a hand", "a silhouette hand", "C1's hands".
 - Name places and people by their IDs, never in words alone: when an image is set in one of the locations, write its ID ("in L3, ...", not "in the boardroom"), and write the ID of every character it shows ("C1 grips the wheel", not "Lena grips the wheel" or "the woman grips the wheel"). An image set in none of the locations (a macro of an object, an abstract echo) names none. Respect example character line ranges.
@@ -646,6 +651,7 @@ Rules:
 - When the narration keeps returning to one image for several lines (a pendulum, a scale), vary how it appears: its shadow, a small everyday echo of it (a charm swinging, a kitchen scale), a different scale or place, a hand on it. Do not repeat one composition.
 - A stand-in who lives only in the essay's metaphors (a student, a seeker, a sage, never the story's own person) appears in at most about one image in six, and always doing something visible (climbing, pouring, turning a dial), never just standing or sitting while something happens around them. Most metaphor lines show an object, a place, weather or hands instead.
 - Spread the metaphors over the symbolic locations and emblem spaces: none hosts more than about one image in eight over the whole film. SYMBOLIC PLACES SO FAR, when given, counts each one's images before these lines: prefer the less used, and never use one marked full.
+- Stay in a place for a passage: when consecutive lines develop one idea, set two to four of them in the same location, each showing a different thing there or the same thing at another scale (the pendulum's sphere, then its shadow crossing the floor rings, then its cable at the vault), and move to another place when the idea changes. Never move to a new place on every line: clips that change world every few seconds read as a slideshow. Spread passages, not single lines, over the places.
 - Spread a recurring object too, wherever it is: a pendulum, a plumb bob and a metronome read as the same image, so show that thing in at most three of any ten lines and give the lines between other pictures.
 - When the narration recalls a moment with other people in it (speaking to the board, a teacher with his student), the image shows them too, not an empty room.
 - Never give more than two lines in a row the same people in the same place: the third becomes a different picture (their hands alone, the object they hold, the place without them, a symbolic echo).

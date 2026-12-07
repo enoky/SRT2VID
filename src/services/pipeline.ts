@@ -24,6 +24,9 @@ import {
   checkContextFor,
   buildCreativeDirectionBlock,
   imagesToRedo,
+  crowdedPlaces,
+  resolveImagePlaces,
+  symbolicPlaceTally,
   withSameAs,
   buildWhereaboutsBlock,
   buildSceneUserMessage,
@@ -421,7 +424,8 @@ export async function runWriteTreatment(params: {
       const firstNum = chunk[0].number;
       const lastNum = chunk[chunk.length - 1].number;
       const linesBlock = chunk.map((c) => `[${c.number}] ${c.text}`).join('\n');
-      const imagesUser = `${directionBlock}\n\n${castBlock}\n\n${storySoFar(chunkIdx)}THE LINES (${firstNum} to ${lastNum}):\n${linesBlock}\n\nGive every line from ${firstNum} to ${lastNum} its image now.`;
+      const tally = symbolicPlaceTally(placed(), firstNum, storyCues.length);
+      const imagesUser = `${directionBlock}\n\n${castBlock}\n\n${storySoFar(chunkIdx)}${tally ? `${tally}\n\n` : ''}THE LINES (${firstNum} to ${lastNum}):\n${linesBlock}\n\nGive every line from ${firstNum} to ${lastNum} its image now.`;
 
       const imgRes = await askJson<ImagesResponse>(SYSTEM_IMAGES, imagesUser, 'images', {
         maxOutputTokens: 24000,
@@ -448,6 +452,8 @@ export async function runWriteTreatment(params: {
   // Strangers with no reference picture, and too many images in no place, are planned again once.
   if (!imagesResult.aborted && !imagesResult.stoppedByCap) {
     await redoImages({ imagesByCue, storyCues, locations, characters, direction, directionBlock, castBlock, modelSettings, askJson, onLog, signal });
+    // Then no symbolic place keeps more than about one image in eight.
+    await spreadCrowdedPlaces({ placed, imagesByCue, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal });
   }
 
   let completedChunks = 0;
@@ -581,6 +587,71 @@ async function redoImages(params: {
   const strangers = redo.filter((r) => r.reasons.some((x) => x.includes('person'))).length;
   const placeless = redo.filter((r) => r.reasons.some((x) => x.includes('no location'))).length;
   onLog('info', `images: planned ${changed} of ${redo.length} again (${strangers} with a stranger, ${placeless} in no place)`);
+}
+
+/**
+ * Moves, in one call and in place, the images past about one in eight of each crowded symbolic place to other
+ * places: the less used symbolic places, or where the story has its person. If the call fails, they stay.
+ */
+async function spreadCrowdedPlaces(params: {
+  placed: () => PlacedImages;
+  imagesByCue: Record<number, string>;
+  storyCues: SrtCue[];
+  directionBlock: string;
+  castBlock: string;
+  modelSettings: ModelSettings;
+  askJson: AskJsonFn;
+  onLog: (level: 'info' | 'warn' | 'error', message: string) => void;
+  signal?: AbortSignal;
+}): Promise<void> {
+  const { placed, imagesByCue, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal } = params;
+  const snapshot = placed();
+  const crowded = crowdedPlaces(snapshot);
+  if (crowded.length === 0) return;
+  const crowdedIds = new Set(crowded.map((p) => p.id));
+  const places = resolveImagePlaces(snapshot);
+  const counts = new Map<string, number>();
+  for (const place of places.values()) counts.set(place.locationId, (counts.get(place.locationId) ?? 0) + 1);
+  const cap = crowded[0].cap;
+  const roomy = snapshot.locations
+    .filter((l) => l.kind === 'symbolic' && !crowdedIds.has(l.id) && (counts.get(l.id) ?? 0) < cap)
+    .sort((a, b) => (counts.get(a.id) ?? 0) - (counts.get(b.id) ?? 0))
+    .map((l) => `- ${l.id} (${l.name}): ${counts.get(l.id) ?? 0} images, room for ${cap - (counts.get(l.id) ?? 0)} more`);
+  const cueText = new Map(storyCues.map((c) => [c.number, c.text]));
+  const fixable = new Set(crowded.flatMap((p) => p.move));
+  const lines = [...fixable]
+    .sort((a, b) => a - b)
+    .map((cue) => `[${cue}] ${cueText.get(cue) ?? ''}\n     image: ${imagesByCue[cue]}`);
+  const user = `${directionBlock}\n\n${castBlock}\n\nCROWDED PLACES: these symbolic locations host too many images, so the film keeps returning to the same rooms:\n${crowded
+    .map((p) => `- ${p.id} (${p.name}): ${p.count} of ${p.total} images, at most ${p.cap}`)
+    .join('\n')}\n\nLESS USED SYMBOLIC LOCATIONS:\n${roomy.join('\n') || '- none'}\n\nGive each line below a new image set in another location: one of the less used symbolic locations that suits the line, without going past its room, or the story place where the story has its person at that line. Never use a crowded location. Keep each line's meaning and the narration's exact details, and show people only as characters by ID.\n\n${lines.join('\n\n')}\n\nGive a new image for every line listed, and only for those.`;
+  let res: ImagesResponse;
+  try {
+    res = await askJson<ImagesResponse>(SYSTEM_IMAGES, user, 'images', {
+      maxOutputTokens: 12000,
+      temperature: 0.6,
+      thinking: modelSettings.treatmentThinking,
+      label: 'Line images (spreading crowded places)',
+      signal,
+    });
+  } catch (err: unknown) {
+    if (err instanceof SpendingCapError || isAbortError(err) || signal?.aborted) throw err;
+    onLog('warn', `Could not move images out of the crowded places, so they stay as planned: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+  let changed = 0;
+  for (const entry of res.images || []) {
+    const cueNum = typeof entry.cue === 'number' ? Math.trunc(entry.cue) : parseInt(String(entry.cue), 10);
+    const imgText = (entry.image || '').replace(/\s+/g, ' ').trim();
+    if (fixable.has(cueNum) && imgText) {
+      imagesByCue[cueNum] = imgText;
+      changed++;
+    }
+  }
+  onLog(
+    'info',
+    `images: moved ${changed} of ${fixable.size} out of crowded places (${crowded.map((p) => `${p.id} ${p.count}`).join(', ')}; at most ${cap} each)`
+  );
 }
 
 /**

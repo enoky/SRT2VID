@@ -225,24 +225,73 @@ export function standInWarnings(treatment: Treatment, maxShare = 1 / 6): string[
  * Symbolic places that host too many of the images (more than about one in eight): the video keeps going back
  * to the same bridge, and its metaphors start to look alike. Needs location kinds.
  */
-export function placeShareWarnings(treatment: Treatment, maxShare = 1 / 8): string[] {
+export interface CrowdedPlace {
+  id: string;
+  name: string;
+  count: number;
+  total: number;
+  /** The most images it should host: about one in eight. */
+  cap: number;
+  /** The cues to plan elsewhere so it keeps only `cap`: lone returns first, then the ends of its runs, latest first. */
+  move: number[];
+}
+
+/**
+ * Symbolic places that host more than about one image in eight: their clips keep returning to one room. For
+ * each, the images to move: a lone return to the place goes before an image inside a run there, since a run is
+ * a scene staged in it; among equals, the later image goes first.
+ */
+export function crowdedPlaces(treatment: PlacedImages, maxShare = 1 / 8): CrowdedPlace[] {
   const symbolic = treatment.locations.filter((l) => l.kind === 'symbolic');
   if (symbolic.length === 0) return [];
   const places = resolveImagePlaces(treatment);
   const cues = Object.keys(treatment.images || {})
     .map(Number)
-    .filter((cue) => (treatment.images[cue] || '').trim());
+    .filter((cue) => (treatment.images[cue] || '').trim())
+    .sort((a, b) => a - b);
   if (cues.length < 16) return [];
-  const warnings: string[] = [];
+  const cap = Math.floor(cues.length * maxShare);
+  const out: CrowdedPlace[] = [];
   for (const l of symbolic) {
-    const count = cues.filter((cue) => places.get(cue)?.locationId === l.id).length;
-    if (count > cues.length * maxShare) {
-      warnings.push(
-        `${l.id} (${l.name}) hosts ${count} of ${cues.length} images: move some of its metaphor lines to other symbolic places or to objects with no place.`
-      );
-    }
+    const at = (i: number) => (i >= 0 && i < cues.length ? places.get(cues[i])?.locationId : undefined);
+    const own = cues.map((cue, i) => ({ cue, i })).filter(({ cue }) => places.get(cue)?.locationId === l.id);
+    if (own.length <= cues.length * maxShare) continue;
+    const neighbours = (i: number) => Number(at(i - 1) === l.id) + Number(at(i + 1) === l.id);
+    const move = [...own]
+      .sort((a, b) => neighbours(a.i) - neighbours(b.i) || b.cue - a.cue)
+      .slice(0, own.length - cap)
+      .map((o) => o.cue)
+      .sort((a, b) => a - b);
+    out.push({ id: l.id, name: l.name, count: own.length, total: cues.length, cap, move });
   }
-  return warnings;
+  return out;
+}
+
+export function placeShareWarnings(treatment: Treatment, maxShare = 1 / 8): string[] {
+  return crowdedPlaces(treatment, maxShare).map(
+    (p) => `${p.id} (${p.name}) hosts ${p.count} of ${p.total} images: move some of its metaphor lines to other symbolic places.`
+  );
+}
+
+/**
+ * How many images each symbolic place has hosted before a line, for the next chunk of images to plan: planned
+ * one chunk at a time, each chunk sees only the last few images, so without a tally three rooms take half the film.
+ */
+export function symbolicPlaceTally(treatment: PlacedImages, beforeCue: number, totalLines: number, maxShare = 1 / 8): string {
+  const symbolic = treatment.locations.filter((l) => l.kind === 'symbolic');
+  if (symbolic.length === 0 || totalLines < 16) return '';
+  const places = resolveImagePlaces(treatment);
+  const counts = new Map(symbolic.map((l) => [l.id, 0]));
+  for (const cue of Object.keys(treatment.images || {}).map(Number)) {
+    const id = cue < beforeCue ? places.get(cue)?.locationId : undefined;
+    if (id && counts.has(id)) counts.set(id, counts.get(id)! + 1);
+  }
+  const cap = Math.max(1, Math.floor(totalLines * maxShare));
+  const rows = symbolic.map((l) => {
+    const n = counts.get(l.id)!;
+    return `- ${l.id} (${l.name}): ${n}${n >= cap ? ' (full: use another place)' : ''}`;
+  });
+  return `SYMBOLIC PLACES SO FAR (images each has hosted; at most ${cap} each over the whole film of ${totalLines} lines, so prefer the less used):\n${rows.join('\n')}`;
 }
 
 export function normalizeCharacterPronoun(pronoun: string | undefined): CharacterPronoun | undefined {

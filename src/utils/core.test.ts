@@ -89,6 +89,8 @@ import {
   clipSettingId,
   isOpenSetting,
   placeShareWarnings,
+  crowdedPlaces,
+  symbolicPlaceTally,
   standInWarnings,
   defensiveJsonParse,
   expandIdsInImage,
@@ -2280,8 +2282,19 @@ test('Copied place descriptions, backdrops that give way, settling ripples and a
   const images: Record<number, string> = {};
   for (let cue = 1; cue <= 16; cue++) images[cue] = cue % 2 === 0 ? `In L5, a bead slides along the stairs.` : 'In L1, rain beads on the glass.';
   const t = idTreatment(images, []);
-  assert.deepEqual(placeShareWarnings(t), ['L5 (Stairway Above the Deep) hosts 8 of 16 images: move some of its metaphor lines to other symbolic places or to objects with no place.']);
+  assert.deepEqual(placeShareWarnings(t), ['L5 (Stairway Above the Deep) hosts 8 of 16 images: move some of its metaphor lines to other symbolic places.']);
   assert.deepEqual(placeShareWarnings(idTreatment(images, [], false)), []);
+  // The pipeline moves the excess itself: it keeps about one in eight (2 of 16), moving the latest lone returns.
+  assert.deepEqual(crowdedPlaces(t).map((p) => [p.id, p.count, p.cap, p.move]), [['L5', 8, 2, [6, 8, 10, 12, 14, 16]]]);
+  // A lone return goes before an image inside a run, which is a scene staged there.
+  const run: Record<number, string> = {};
+  for (let cue = 1; cue <= 16; cue++) run[cue] = [1, 2, 3, 4, 8, 12].includes(cue) ? 'In L5, a bead slides along the stairs.' : 'In L1, rain beads on the glass.';
+  assert.deepEqual(crowdedPlaces(idTreatment(run, [])).map((p) => p.move), [[1, 4, 8, 12]]);
+  // Each chunk of images is told how full each symbolic place already is.
+  const tally = symbolicPlaceTally(t, 9, 16);
+  assert.match(tally, /^SYMBOLIC PLACES SO FAR \(images each has hosted; at most 2 each over the whole film of 16 lines/);
+  assert.match(tally, /\n- L5 \(Stairway Above the Deep\): 4 \(full: use another place\)/);
+  assert.match(tally, /\n- L3 \(Desert of Twin Pillars\): 0\n/);
 });
 
 test('An image of people without an ID stays where the story has them, and an owner of a thing is not cast', () => {
@@ -2805,4 +2818,53 @@ test('A clip with only its start frame (no cast, no place) gets the structured p
   assert.match(prompt, /\ndetailed_description:\n\[Shot 1\] Rainwater surges down the curb/);
   assert.match(prompt, /\noverall_soundscape: Quiet natural ambience of the setting, no speech, no dialogue\.\nnon_diegetic_music: N\/A$/);
   assert.doesNotMatch(prompt, /retention_analysis|<Subject/);
+});
+
+test('The treatment moves images out of a crowded symbolic place before the scenes, and tells each chunk the tally', async () => {
+  const cues = Array.from({ length: 24 }, (_, i) => ({ number: i + 1, start: i * 3, end: i * 3 + 2.8, text: `Line ${i + 1}.` }));
+  const run = {
+    id: 'run-spread', name: 'Spread', cues, brandingApplied: false, introCueEnd: 0, outroCueStart: 0,
+    style: DEFAULT_STYLE_SETTINGS, cutSettings: DEFAULT_CUT_SETTINGS, branding: DEFAULT_BRANDING,
+  } as unknown as RunRecord;
+  const calls: Array<{ label: string; user: string }> = [];
+  const askJson: AskJsonFn = async <T,>(_sys: string, user: string, schema: string, opts: { label: string }) => {
+    calls.push({ label: opts.label, user });
+    if (schema === 'look') {
+      return {
+        look: { style: 'Shadow puppets.' },
+        characters: [{ id: 'C1', name: 'Lena', kind: 'recurring', tag: 'the woman in the rust blazer' }],
+        locations: [
+          { id: 'L1', name: 'Parked Car', kind: 'story', description: 'Car cabin.' },
+          { id: 'L2', name: 'Hall of the Pendulum', kind: 'symbolic', description: 'A great pendulum.' },
+          { id: 'L3', name: 'Desert of Twin Pillars', kind: 'symbolic', description: 'Two obelisks.' },
+          { id: 'L4', name: 'Lake Stair', kind: 'symbolic', description: 'A stair out of a lake.' },
+          { id: 'L5', name: 'Walled Rose Garden', kind: 'symbolic', description: 'Roses and a fountain.' },
+          { id: 'L6', name: 'Alchemist Workshop', kind: 'symbolic', description: 'Flasks and a furnace.' },
+        ],
+      } as T;
+    }
+    if (opts.label === 'Line images (spreading crowded places)') {
+      const asked = [...user.matchAll(/^\[(\d+)\] /gm)].map((m) => Number(m[1]));
+      return { images: asked.map((cue, i) => ({ cue, image: `In L${3 + (i % 4)}, a shadow turns (${cue}).` })) } as T;
+    }
+    if (opts.label.startsWith('Line images (chunk')) {
+      return { images: cues.map((c) => ({ cue: c.number, image: c.number <= 12 ? `In L2, the pendulum sweeps (${c.number}).` : `In L1, C1 grips the wheel (${c.number}).` })) } as T;
+    }
+    if (schema === 'images') return { images: [] } as T;
+    return { scenes: [{ first_cue: 1, last_cue: 24, location: 'L2', characters: ['C1'], idea: 'x' }] } as T;
+  };
+  const logs: string[] = [];
+  const res = await runWriteTreatment({ run, clips: [], askJson, onLog: (level, m) => logs.push(`${level}: ${m}`), modelSettings: DEFAULT_MODEL_SETTINGS });
+
+  assert.match(calls.find((c) => c.label.startsWith('Line images (chunk'))!.user, /SYMBOLIC PLACES SO FAR \(images each has hosted; at most 3 each over the whole film of 24 lines/);
+  const spread = calls.find((c) => c.label === 'Line images (spreading crowded places)')!;
+  assert.match(spread.user, /CROWDED PLACES: [^\n]*\n- L2 \(Hall of the Pendulum\): 12 of 24 images, at most 3/);
+  assert.match(spread.user, /LESS USED SYMBOLIC LOCATIONS:\n- L3 \(Desert of Twin Pillars\): 0 images, room for 3 more\n- L4 \(Lake Stair\): 0 images, room for 3 more/);
+  const inL2 = Object.values(res.treatment.images).filter((image) => image.startsWith('In L2'));
+  assert.deepEqual(inL2, ['In L2, the pendulum sweeps (2).', 'In L2, the pendulum sweeps (3).', 'In L2, the pendulum sweeps (4).']);
+  assert.ok(logs.includes('info: images: moved 9 of 9 out of crowded places (L2 12; at most 3 each)'), logs.join('\n'));
+  assert.ok(!logs.some((l) => /hosts \d+ of \d+ images/.test(l)), 'no crowding left to warn about');
+  // Moved before the scenes were planned from the images.
+  const order = calls.map((c) => c.label);
+  assert.ok(order.indexOf('Line images (spreading crowded places)') < order.findIndex((l) => l.startsWith('Scenes')));
 });

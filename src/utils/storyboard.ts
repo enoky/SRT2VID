@@ -416,12 +416,76 @@ function endWithPeriod(text: string): string {
   return !t || /[.!?]$/.test(t) ? t : `${t}.`;
 }
 
+const RE_PEOPLE_WORDS =
+  /\b(characters?|people|persons?|figures?|faces?|skin(?: tones?)?|proportions|anatomy|limbs|eyes|expressions|fashion|clothing|clothes|\w*wear|coats?|jackets?|dress(?:es)?|actors?|portraits?|bodies|body|costumes?|men|women|man|woman|adults?|children)\b/i;
+const RE_BACKDROP_WORDS =
+  /\b(backgrounds?|backdrops?|scenery|landscapes?|scenes?|settings?|environments?|out of focus|atmospheric depth|depth of field)\b/i;
+
+/**
+ * A style line with the clauses that match `drop` taken out, so a picture that should hold no people (an empty
+ * place) or no backdrop (a character sheet) is not handed them by its style. The style's name before a colon
+ * stays; "X characters with clean ink outlines" keeps "clean ink outlines"; a list in brackets loses only its
+ * matching items; "..., but never dim" stays with its clause.
+ */
+export function styleWithout(style: string, drop: RegExp): string {
+  let text = (style || '').trim();
+  if (!text) return '';
+  // Bracketed lists: keep the items that do not match.
+  text = text.replace(/\(([^()]*)\)/g, (_m, inner: string) => {
+    const items = inner.split(/,\s*|\s+and\s+/).map((i) => i.trim()).filter((i) => i && !drop.test(i));
+    if (items.length === 0) return '';
+    const listed = items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}` : items[0];
+    return `(${listed})`;
+  });
+  // The style's name ("Fantasy-realism anime:") is kept apart from its first clause.
+  const named = text.match(/^([^:;,]{1,100}:)\s*(.*)$/s);
+  const name = named ? named[1] : '';
+  const body = named ? named[2] : text;
+  const parts: string[] = [];
+  for (const clause of body.split(/\s*;\s*/)) {
+    // A lone adjective ("lush, detailed backgrounds", "and subtle, thoughtful faces") stays with the words after it.
+    const raw = clause.split(/,(?!\s*but\b)\s*/);
+    const merged: string[] = [];
+    for (let i = 0; i < raw.length; i++) {
+      if (/^(?:(?:and|or)\s+)?\S+$/.test(raw[i].trim()) && i + 1 < raw.length) raw[i + 1] = `${raw[i].trim()}, ${raw[i + 1]}`;
+      else merged.push(raw[i]);
+    }
+    const pieces = merged
+      .map((piece) => {
+        const p = piece.trim();
+        if (!drop.test(p)) return p;
+        // "cel-shaded characters with clean ink outlines" -> "clean ink outlines"
+        const withPart = p.match(/\b(?:characters?|figures?|people|persons?)\s+with\s+(.+)$/);
+        return withPart && !drop.test(withPart[1]) ? withPart[1] : '';
+      })
+      .filter(Boolean);
+    if (pieces.length > 0) parts.push(pieces.join(', '));
+  }
+  const kept = parts.join('; ').replace(/\s+\(\s*\)/g, '').replace(/\s{2,}/g, ' ').trim();
+  return [name, kept].filter(Boolean).join(' ');
+}
+
+/** The style for a picture with no people in it: its clauses about characters, faces and skin left out. */
+export function emptyPlaceStyle(style: string): string {
+  return styleWithout(style, RE_PEOPLE_WORDS);
+}
+
+/** The style for a character sheet on a plain background: its clauses about backgrounds and scenes left out. */
+export function characterSheetStyle(style: string): string {
+  return styleWithout(style, RE_BACKDROP_WORDS);
+}
+
+/** Words that put a person in a still with no cast: a hand, a distant figure. */
+const RE_STILL_PERSON =
+  /\b(hands?|fingers?|palms?|arms?|figures?|person|people|man|woman|men|women|silhouettes?|someone|crowds?|faces?|feet|footsteps?|shoulders?|child|children|boy|girl|he|she|his|her)\b/i;
+
 export function characterSheetPrompt(character: TreatmentCharacter, visualStyle: string): string {
   return [
     `A character reference sheet of one person: ${endWithPeriod(character.appearance)}`,
     endWithPeriod(character.tag.charAt(0).toUpperCase() + character.tag.slice(1)),
     'Full figure from head to toe, standing in a relaxed neutral pose and facing the camera, centered on a plain light grey background, even soft front light, no other people, no props, no text.',
-    visualStyle ? `Visual style: ${endWithPeriod(visualStyle)}` : '',
+    characterSheetStyle(visualStyle) ? `Visual style: ${endWithPeriod(characterSheetStyle(visualStyle))}` : '',
+    'Plain light grey background only: no scenery, sky, trees or room behind the figure.',
   ]
     .filter(Boolean)
     .join(' ');
@@ -432,7 +496,8 @@ export function locationSheetPrompt(location: TreatmentLocation, visualStyle: st
     `An empty view of ${locationPhrase(location)}: ${endWithPeriod(location.description)}`,
     location.layout?.trim() ? `Layout: ${endWithPeriod(location.layout)}` : '',
     'A wide eye-level view that shows the whole space, no people, no text.',
-    visualStyle ? `Visual style: ${endWithPeriod(visualStyle)}` : '',
+    emptyPlaceStyle(visualStyle) ? `Visual style: ${endWithPeriod(emptyPlaceStyle(visualStyle))}` : '',
+    'The place is empty: no person, figure or face anywhere in the picture.',
   ]
     .filter(Boolean)
     .join(' ');
@@ -475,7 +540,8 @@ export function viewSheetPrompt(
     "The camera has moved and turned: do not keep <Picture 1>'s camera position, angle or framing. Things that were ahead of the old camera may now be beside or behind the new one, some of the place is out of view, and the things near the new camera are large in the frame.",
     `Keep the place itself: every fixed thing in the same spot${location.layout?.trim() ? ` (${location.layout.trim().replace(/[.\s]+$/, '')})` : ''}, with the same design, materials and colors as in <Picture 1>.`,
     'Every seat empty, no people, no text.',
-    visualStyle ? `Visual style: ${endWithPeriod(visualStyle)}` : '',
+    emptyPlaceStyle(visualStyle) ? `Visual style: ${endWithPeriod(emptyPlaceStyle(visualStyle))}` : '',
+    'The place is empty: no person, figure or face anywhere in the picture.',
   ]
     .filter(Boolean)
     .join(' ');
@@ -533,12 +599,20 @@ export function buildFramePrompt(still: string, subjects: Subject[], visualStyle
     );
   }
   const place = subjects.find((s) => s.location)?.location;
+  // A frame with no cast gets the style without its people, and no people unless the still itself names one
+  // (a hand, a distant figure): a style about characters otherwise fills an empty shot with strangers.
+  const hasCast = subjects.some((s) => s.character);
+  const peopleInStill = hasCast || RE_STILL_PERSON.test(still);
+  const style = hasCast ? visualStyle : emptyPlaceStyle(visualStyle);
   return [
     ...pictures,
     `${pictures.length > 0 ? 'A new picture made from these' : 'A picture'}: a single still frame, the opening moment of a film shot. ${endWithPeriod(still)}`,
     place?.layout?.trim() ? `Layout of the place: ${endWithPeriod(place.layout)}` : '',
-    'Every object sits where it belongs in the space and the camera angle is physically possible; people are posed naturally, mid-action.',
-    visualStyle ? `Visual style: ${endWithPeriod(visualStyle)}` : '',
+    peopleInStill
+      ? 'Every object sits where it belongs in the space and the camera angle is physically possible; people are posed naturally, mid-action.'
+      : 'Every object sits where it belongs in the space and the camera angle is physically possible.',
+    style ? `Visual style: ${endWithPeriod(style)}` : '',
+    peopleInStill ? '' : 'No people anywhere in the picture.',
     'No text, no captions, no borders.',
   ]
     .filter(Boolean)

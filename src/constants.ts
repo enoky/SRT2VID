@@ -583,10 +583,10 @@ When the narration has no story thread of its own, every location is symbolic. A
 {"locations": [{"id": "L1", "kind": "story"}]}
 with one entry for every location given. Plain JSON only.`;
 
-export const SYSTEM_PLACE_LAYOUTS = `You fix the geography of the story places of a narrated video essay, so that every shot of a place keeps one layout: the steering wheel is always in front of the driver, the door always at her side, the window always behind the desk.
+export const SYSTEM_PLACE_LAYOUTS = `You fix the geography of the story places of a narrated video essay, so that every shot of a place keeps one layout: the steering wheel is always in front of the driver's seat, the door always at the driver's side, the window always behind the desk.
 
 For each story place given, answer:
-- "layout": one or two sentences placing its fixed things relative to each other and to a person in it, with left and right as seen from that person's seat or usual spot (the driver's seat on the left with the steering wheel directly in front of it below the dashboard; the windshield ahead with the rear-view mirror at its top centre; the driver's door at her left; the passenger seat at her right across the centre console). Name only what the place really has, built the way a real place of that kind is built, and keep to its description.
+- "layout": one or two sentences placing its fixed things relative to each other and to a person in it, with left and right as seen from that seat or usual spot (the driver's seat on the left with the steering wheel directly in front of it below the dashboard; the windshield ahead with the rear-view mirror at its top centre; the driver's door at the driver's left; the passenger seat at the driver's right across the centre console). The layout is drawn as an empty place, so it never mentions a person, not even as she, he, her or him: place things relative to a seat or spot ("at the driver's left", not "at her left"). Name only what the place really has, built the way a real place of that kind is built, and keep to its description.
 - "views": two or three fixed camera positions that between them cover the shots the story needs there. Each has:
   "key": one short lowercase word (passenger, windshield, doorway),
   "name": a few words the shot writer picks it by (from the passenger seat),

@@ -69,6 +69,10 @@ import {
   openingStill,
   writesFirstFrames,
   splitAudioSentence,
+  emptyPlaceStyle,
+  characterSheetStyle,
+  characterSheetPrompt,
+  buildFramePrompt,
 } from './storyboard';
 import {
   buildSceneUserMessage,
@@ -886,6 +890,42 @@ test('createAskJson retries 503 UNAVAILABLE with shared cooldown and recovers cl
   assert.deepEqual(data, { ok: true });
   assert.equal(calls, 2);
   assert.ok(logs.some((m) => /503 high demand.*pausing 5 s/i.test(m)));
+});
+
+test('Empty places and character sheets get the style without people or backdrops', () => {
+  const look = DEFAULT_STYLE_SETTINGS.look;
+  const place = emptyPlaceStyle(look);
+  assert.doesNotMatch(place, /\b(characters?|skin|people|faces?)\b/i);
+  assert.match(place, /^fantasy-realism anime: clean thin ink lines and crisp cel shading/);
+  assert.match(place, /\(deep greens, clear sky blues and golden light\)/);
+  assert.match(place, /each scene keeps its own light, but never dim or grey$/);
+  const sheet = characterSheetStyle(look);
+  assert.doesNotMatch(sheet, /\b(backgrounds?|out of focus|scene)\b/i);
+  assert.match(sheet, /realistic adult characters with natural proportions/);
+  assert.doesNotMatch(sheet, /;\s*(lush|but)\b/);
+  // "cel-shaded characters with clean ink outlines" keeps its outlines in an empty place.
+  assert.match(emptyPlaceStyle(STYLE_PRESETS.find((p) => p.id === 'cel-anime')!.look), /: clean ink outlines and flat two-tone shadows, hand-painted/);
+  for (const preset of STYLE_PRESETS) {
+    assert.doesNotMatch(emptyPlaceStyle(preset.look), /\b(characters?|people|faces?|skin|actors?|figures?|limbs|eyes)\b/i, preset.id);
+    assert.doesNotMatch(characterSheetStyle(preset.look), /\b(backgrounds?|backdrops?|scenery)\b/i, preset.id);
+  }
+
+  const location = { id: 'L1', name: 'Parked Car', kind: 'story', description: 'a dark cloth car interior', layout: '' } as unknown as Parameters<typeof locationSheetPrompt>[0];
+  const locationPrompt = locationSheetPrompt(location, look);
+  assert.doesNotMatch(locationPrompt, /\bcharacters?\b|skin tones/);
+  assert.match(locationPrompt, /The place is empty: no person, figure or face anywhere in the picture\.$/);
+  const character = { id: 'C1', name: 'Lena', tag: 'the woman in the rust blazer', appearance: 'woman in her thirties', kind: 'recurring' } as unknown as Parameters<typeof characterSheetPrompt>[0];
+  const sheetPrompt = characterSheetPrompt(character, look);
+  assert.doesNotMatch(sheetPrompt, /hand-painted backgrounds|out of focus/);
+  assert.match(sheetPrompt, /Plain light grey background only/);
+
+  // A frame with no cast: no people unless the still names one.
+  const empty = buildFramePrompt('A storm drain at a wet curb, runoff swirling into it.', [], look);
+  assert.match(empty, /No people anywhere in the picture\./);
+  assert.doesNotMatch(empty, /\bcharacters?\b|people are posed/);
+  const hand = buildFramePrompt('A hand turns a brass dial on a wooden desk.', [], look);
+  assert.match(hand, /people are posed naturally/);
+  assert.doesNotMatch(hand, /No people anywhere/);
 });
 
 test('Everyday Hermetics & LTX 2.5 defaults and non-destructive settings migration', () => {

@@ -5,12 +5,14 @@ export type ThinkingChoice = 'default' | 'low' | 'medium' | 'high';
 export type StyleLinePosition = 'start' | 'end';
 
 export type VisualWorldMode =
+  | 'mundane-mystical'
   | 'everyday-hermetics'
   | 'modern-everyday'
   | 'timeless-mythic'
   | 'nature-macro';
 
 export type MetaphorBoldness =
+  | 'grounded-and-symbolic'
   | 'grounded-surreal'
   | 'strictly-grounded'
   | 'bold-surreal';

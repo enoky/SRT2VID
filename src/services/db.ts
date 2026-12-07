@@ -10,6 +10,9 @@ import {
   PREVIOUS_DEFAULT_STYLE_PRESET_ID,
   ANIME_LORA_TEXT,
   STYLE_PRESETS,
+  PREVIOUS_CHANNEL_BRIEF,
+  PREVIOUS_DEFAULT_VISUAL_WORLD,
+  PREVIOUS_DEFAULT_METAPHOR_BOLDNESS,
 } from '../constants';
 import type { AppSettings, ClipRecord, RunRecord } from '../types';
 
@@ -123,9 +126,26 @@ export function migrateLoadedSettings(saved?: Partial<AppSettings>): AppSettings
     !!previousPreset &&
     (savedStyle.look ?? previousPreset.look) === previousPreset.look &&
     (savedStyle.line ?? previousPreset.line) === previousPreset.line;
-  const mergedStyle: AppSettings['style'] = onUntouchedOldStyle
-    ? { ...DEFAULT_APP_SETTINGS.style }
-    : { ...DEFAULT_APP_SETTINGS.style, ...savedStyle };
+  const mergedStyle: AppSettings['style'] = { ...DEFAULT_APP_SETTINGS.style, ...savedStyle };
+  if (onUntouchedOldStyle) {
+    mergedStyle.presetId = DEFAULT_APP_SETTINGS.style.presetId;
+    mergedStyle.look = DEFAULT_APP_SETTINGS.style.look;
+    mergedStyle.line = DEFAULT_APP_SETTINGS.style.line;
+  }
+  // Schema 7 made the mundane-and-mystical direction the default: settings still on both old defaults
+  // (Everyday Hermetics with grounded surrealism) follow it once, and so does the untouched old channel brief.
+  if (savedSchemaVersion < 7) {
+    if (
+      mergedStyle.visualWorld === PREVIOUS_DEFAULT_VISUAL_WORLD &&
+      mergedStyle.metaphorBoldness === PREVIOUS_DEFAULT_METAPHOR_BOLDNESS
+    ) {
+      mergedStyle.visualWorld = DEFAULT_APP_SETTINGS.style.visualWorld;
+      mergedStyle.metaphorBoldness = DEFAULT_APP_SETTINGS.style.metaphorBoldness;
+    }
+    if ((mergedStyle.channelBrief || '').trim() === PREVIOUS_CHANNEL_BRIEF) {
+      mergedStyle.channelBrief = DEFAULT_APP_SETTINGS.style.channelBrief;
+    }
+  }
   if (onUntouchedOldStyle && mergedExport.lorasText.trim() === ANIME_LORA_TEXT) {
     mergedExport.lorasText = DEFAULT_APP_SETTINGS.export.lorasText;
   }

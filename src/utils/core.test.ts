@@ -14,6 +14,7 @@ import {
   SAMPLE_SRT_20,
   STYLE_PRESETS,
   ANIME_LORA_TEXT,
+  PREVIOUS_CHANNEL_BRIEF,
   shotsSystemPrompt,
 } from '../constants';
 import type { AskJsonFn, ClipRecord, RunRecord, Treatment } from '../types';
@@ -100,6 +101,7 @@ import {
   tagPoseWords,
   shotsAlreadyShown,
   withFirstNamedCues,
+  buildCreativeDirectionBlock,
 } from './treatment';
 import { migrateLoadedSettings } from '../services/db';
 import { isUnsupportedThinkingError, nextThinkingLevel, thinkingLevelFor } from './thinking';
@@ -898,10 +900,14 @@ test('Everyday Hermetics & LTX 2.5 defaults and non-destructive settings migrati
     assert.doesNotMatch(`${preset.label} ${preset.look} ${preset.line}`, /\b(cinematic|stunning|breathtaking|masterpiece|hyperrealistic|photorealistic|4k|8k)\b/i, preset.id);
   }
   assert.equal(DEFAULT_STYLE_SETTINGS.sound, false);
-  assert.equal(DEFAULT_STYLE_SETTINGS.visualWorld, 'everyday-hermetics');
-  assert.equal(DEFAULT_STYLE_SETTINGS.metaphorBoldness, 'grounded-surreal');
+  assert.equal(DEFAULT_STYLE_SETTINGS.visualWorld, 'mundane-mystical');
+  assert.equal(DEFAULT_STYLE_SETTINGS.metaphorBoldness, 'grounded-and-symbolic');
+  const direction = buildCreativeDirectionBlock(DEFAULT_STYLE_SETTINGS);
+  assert.match(direction, /Story places belong to the everyday world, symbolic places to the mystical one/);
+  assert.match(direction, /about one in three/);
+  assert.doesNotMatch(direction, /\b(cinematic|stunning|breathtaking|masterpiece|hyperrealistic|photorealistic|4k|8k)\b/i);
   assert.equal(DEFAULT_STYLE_SETTINGS.hookBoost, true);
-  assert.match(DEFAULT_STYLE_SETTINGS.channelBrief, /Everyday Hermetics/i);
+  assert.match(DEFAULT_STYLE_SETTINGS.channelBrief, /^Practical wisdom from the old esoteric books/);
 
   // Legacy v1 settings with untouched ltx2_22B_distilled_1_1 upgrade cleanly to LTX 2.5
   const migrated = migrateLoadedSettings({
@@ -915,7 +921,7 @@ test('Everyday Hermetics & LTX 2.5 defaults and non-destructive settings migrati
   });
   assert.equal(migrated.export.modelType, 'ltx2_25_22B_distilled');
   assert.equal(migrated.export.lorasText, 'custom.safetensors | 1 | TRIG');
-  assert.equal(migrated.style.visualWorld, 'everyday-hermetics');
+  assert.equal(migrated.style.visualWorld, 'mundane-mystical');
 
   // Already on schema v2: explicit choice of ltx2_22B_distilled_1_1 is respected
   const respected = migrateLoadedSettings({
@@ -935,7 +941,7 @@ test('Everyday Hermetics & LTX 2.5 defaults and non-destructive settings migrati
   const exportWith = (referenceModelType: string) => ({ ...DEFAULT_EXPORT_SETTINGS, storyboard: storyboard(referenceModelType) });
   const moved = migrateLoadedSettings({ settingsSchemaVersion: 2, export: exportWith('minimax_h3_image') });
   assert.equal(moved.export.storyboard?.referenceModelType, 'minimax_h3_image_pruned');
-  assert.equal(moved.settingsSchemaVersion, 6);
+  assert.equal(moved.settingsSchemaVersion, 7);
   const kept = migrateLoadedSettings({ settingsSchemaVersion: 2, export: exportWith('flux2_klein_9b') });
   assert.equal(kept.export.storyboard?.referenceModelType, 'flux2_klein_9b');
   const chosen = migrateLoadedSettings({ settingsSchemaVersion: 3, export: exportWith('minimax_h3_image') });
@@ -951,11 +957,25 @@ test('Everyday Hermetics & LTX 2.5 defaults and non-destructive settings migrati
   assert.equal(restyled.style.presetId, 'fantasy-realism');
   assert.equal(restyled.style.look, DEFAULT_STYLE_SETTINGS.look);
   assert.equal(restyled.export.lorasText, '');
+  assert.equal(restyled.style.channelBrief, 'Mine');
   assert.equal(styled(oldStyle, 'custom.safetensors | 1 | TRIG', 5).export.lorasText, 'custom.safetensors | 1 | TRIG');
   const editedLook = styled({ ...oldStyle, look: 'my own look' }, oldPreset.lorasText!, 5);
   assert.equal(editedLook.style.presetId, 'cel-anime-lora');
   assert.equal(editedLook.export.lorasText, oldPreset.lorasText);
   assert.equal(styled(oldStyle, oldPreset.lorasText!, 6).style.presetId, 'cel-anime-lora');
+
+  // Schema 7: the old Everyday Hermetics direction (both settings untouched) and the untouched old brief move once;
+  // a changed pair, an edited brief, or a choice made on schema 7 stays.
+  const oldDirection = { ...DEFAULT_STYLE_SETTINGS, visualWorld: 'everyday-hermetics', metaphorBoldness: 'grounded-surreal', channelBrief: PREVIOUS_CHANNEL_BRIEF } as typeof DEFAULT_STYLE_SETTINGS;
+  const redirected = styled(oldDirection, '', 6).style;
+  assert.equal(redirected.visualWorld, 'mundane-mystical');
+  assert.equal(redirected.metaphorBoldness, 'grounded-and-symbolic');
+  assert.equal(redirected.channelBrief, DEFAULT_STYLE_SETTINGS.channelBrief);
+  const halfChanged = styled({ ...oldDirection, metaphorBoldness: 'bold-surreal', channelBrief: 'Mine' }, '', 6).style;
+  assert.equal(halfChanged.visualWorld, 'everyday-hermetics');
+  assert.equal(halfChanged.metaphorBoldness, 'bold-surreal');
+  assert.equal(halfChanged.channelBrief, 'Mine');
+  assert.equal(styled(oldDirection, '', 7).style.visualWorld, 'everyday-hermetics');
 
   // Schema 4: the old hydrogen default moves to gemini-3.8-flash once; a model picked since stays, 3.8 Flash included.
   const modelWith = (model: string, settingsSchemaVersion: number) =>

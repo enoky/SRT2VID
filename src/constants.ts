@@ -14,7 +14,7 @@ import type {
   VisualWorldMode,
 } from './types';
 
-export const SETTINGS_SCHEMA_VERSION = 6;
+export const SETTINGS_SCHEMA_VERSION = 7;
 
 export const FPS = 24;
 
@@ -173,6 +173,12 @@ export interface VisualWorldOption {
 
 export const VISUAL_WORLD_OPTIONS: readonly VisualWorldOption[] = [
   {
+    id: 'mundane-mystical',
+    label: 'Mundane and mystical: daily life, and the world of the old books',
+    guidance:
+      'Two worlds in one film, drawn in the same style. The everyday world: present-day ordinary life where the teaching is lived (a kitchen table at first light, a bus window in the rain, an office stairwell, a hospital corridor, an allotment garden, a desk with a closed notebook, a walk home under streetlamps). The mystical world: the imagery of the old books themselves, made solid and specific (an alchemist\'s room that is half workshop and half chapel, a glass flask over a small furnace, a king and queen meeting in a walled garden, a black sun over a marsh, a stone ring of a serpent biting its tail, nested brass rings of the planetary spheres turning in a night sky, a stone stair rising out of a still lake into cloud, a pearl lying in dark water, a charioteer driving one white and one black horse, a temple courtyard in old Alexandria). Story places belong to the everyday world, symbolic places to the mystical one. Let one shared thing rhyme across the cut between them (a cup and an alchemist\'s flask, a stairwell and the stone stair, a ring on a finger and the serpent ring). Both worlds are bright and warm, never gloomy, and free of occult clichés: no hooded robes, skulls, candle clusters, pentagrams or tarot cards as props.',
+  },
+  {
     id: 'everyday-hermetics',
     label: 'Everyday Hermetics blend (modern life + timeless symbolism)',
     guidance:
@@ -206,6 +212,12 @@ export interface MetaphorBoldnessOption {
 
 export const METAPHOR_BOLDNESS_OPTIONS: readonly MetaphorBoldnessOption[] = [
   {
+    id: 'grounded-and-symbolic',
+    label: 'Grounded shots, with bold symbolic shots at the turns',
+    guidance:
+      'Alternate two kinds of shot. Grounded shots, most of the film (about two in three): physically plausible, ordinary actions that show the teaching being lived or the trouble it answers, with nothing impossible in a story place. Symbolic shots (about one in three), at the lines that name a principle, an inner state, a saying from the source text, or a turning point: openly fantastical images from the tradition, staged in symbolic places at full scale and with confidence (a stone stair rising out of a still lake into cloud, a glass flask holding a small turning storm, a king rising from a marsh at dawn, a garden growing out of an open hand), every surface and motion described as plainly as a real object. Return to the everyday world after each symbolic passage, so the lesson lands back in daily life. The story\'s people may cross into the symbolic world, looking exactly as they do in daily life. Never vague glowing energy, auras, beams or abstract swirls of light.',
+  },
+  {
     id: 'grounded-surreal',
     label: 'Physical metaphors + grounded surreal moments',
     guidance:
@@ -225,12 +237,20 @@ export const METAPHOR_BOLDNESS_OPTIONS: readonly MetaphorBoldnessOption[] = [
   },
 ] as const;
 
-export const DEFAULT_CHANNEL_BRIEF =
+/** The default channel brief until schema 7: untouched settings on it move to the new one once. */
+export const PREVIOUS_CHANNEL_BRIEF =
   'Everyday Hermetics: contemplative YouTube essays exploring Hermetic wisdom and practical spirituality. Make every shot visually intriguing, emotionally resonant with the narration, and fresh—blending quiet modern daily life with timeless symbolism, crisp silhouettes, directional light, and tactile motion.';
 
+export const DEFAULT_CHANNEL_BRIEF =
+  'Practical wisdom from the old esoteric books (the Hermetica, alchemy, Kabbalah, Plato and the Neoplatonists, Gnostic and mystery texts) for a broad mature audience: each video turns one teaching into something a viewer can do today. Show the teaching lived in ordinary modern life, let the world of the books break through at the turning points, then come back. Warm, clear and hopeful, never gloomy; fresh, specific images rather than occult clichés.';
+
+/** The creative direction defaults until schema 7: settings still on both move to the new defaults once. */
+export const PREVIOUS_DEFAULT_VISUAL_WORLD: VisualWorldMode = 'everyday-hermetics';
+export const PREVIOUS_DEFAULT_METAPHOR_BOLDNESS: MetaphorBoldness = 'grounded-surreal';
+
 export const DEFAULT_CREATIVE_DIRECTION: CreativeDirectionSettings = {
-  visualWorld: 'everyday-hermetics',
-  metaphorBoldness: 'grounded-surreal',
+  visualWorld: 'mundane-mystical',
+  metaphorBoldness: 'grounded-and-symbolic',
   hookBoost: true,
   channelBrief: DEFAULT_CHANNEL_BRIEF,
 };
@@ -532,7 +552,7 @@ Read the whole narration and any creative direction provided, then design a dist
 }
 
 Rules:
-- Honor the CREATIVE DIRECTION and fixed style if provided. When the visual world blends modern daily life and timeless symbolism, build a balanced roster of contemporary everyday settings (rain-lit apartment kitchen, commuter train window at dusk, sunlit studio desk, quiet city crosswalk, rooftop garden) alongside timeless symbolic spaces (stone courtyard with reflecting pool, botanical glasshouse, brass observatory, misty coastal stairs, arched colonnade). Avoid defaulting to generic historical-museum clichés unless the narration is strictly historical.
+- Honor the CREATIVE DIRECTION and fixed style if provided. When the visual world blends modern daily life and timeless symbolism, build a balanced roster of contemporary everyday settings (rain-lit apartment kitchen, commuter train window at dusk, sunlit studio desk, quiet city crosswalk, rooftop garden) alongside timeless symbolic spaces (stone courtyard with reflecting pool, botanical glasshouse, brass observatory, misty coastal stairs, arched colonnade). Avoid defaulting to generic historical-museum clichés unless the narration is strictly historical. When it sets daily life against the world of the old books, make the story places present-day and ordinary, and draw the symbolic places from the tradition's own emblems, myths and visions, chosen for this narration's teaching (the alchemist's workshop, the walled garden of the king and queen, the stair out of the lake), not a generic temple.
 - When the fixed style is cel anime or hand-drawn animation, design characters with unmistakable silhouettes, clean wardrobe colour blocks, and uncluttered details that animate smoothly in LTX 2.5.
 - Give the video rich visual range: for a long narration, six to twelve characters and ten to twenty varied locations spanning indoor/outdoor, warm/cool light, intimate/expansive scale.
 - Two kinds of character. "recurring": figures the film follows through multiple themes (an everyday seeker, a quiet artisan, an observer). "example": a person mentioned to illustrate one passage (a hurried commuter, a glassblower, a sleeper); give their "lines" as cue ranges like "494-500" or "120-123, 610-612". Example characters appear only in those lines.
@@ -589,6 +609,7 @@ Rules:
   * Never literalize an idiom or show the opposite of the line's meaning.
   * For abstract spiritual or philosophical lines, obey the CREATIVE DIRECTION's metaphor boldness:
     - With grounded surrealism allowed, craft memorable physical metaphors and quiet impossible-physics moments: a morning teacup reflecting a slow-turning night sky, rainwater beads drifting upward on glass, black ink blooming into fine branches in clear water, a commuter's shadow stretching into stone arches on wet pavement, sunlight splitting through a glass carafe into moving prism bands across a wooden table, a pocket mirror catching dusk clouds at noon, brass weights finding stillness on a balance beam.
+    - With grounded shots and bold symbolic shots, keep story lines plain and physically real, and give lines that name a principle, an inner state or a saying a bold, solid image from the tradition in a symbolic place (a stair rising out of a lake, a flask holding a small storm, a king rising from a marsh); after it, come back to daily life.
     - Never use unfilmable buzzwords or generic AI tropes: no glowing energy fields, floating neon geometry, astral auras, chakras, or vague cosmic voids.
 - Anti-cliché variety: do NOT fall back on candles, lanterns, dust motes, hourglasses, hooded cloaks, or someone staring blankly out a window on repeated lines. Vary scale (macro texture, human hands, architectural wide, weather/water, reflection, sky) from line to line.
 - Never make readable writing, letters, captions, or pages being read the subject.

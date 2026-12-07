@@ -805,7 +805,7 @@ export function SetupTab({
                 Creative Direction (LTX 2.5 B-Roll)
               </h3>
               <p className="text-xs sm:text-sm text-[#6B655E] dark:text-[#A69F93] mt-0.5">
-                Steer the visual world, symbolic boldness, and YouTube opening hooks for Everyday Hermetics or any narration.
+                Steer the visual world, symbolic boldness, and YouTube opening hooks. The defaults mix grounded daily life with bold symbolic shots from the old books.
               </p>
             </div>
 
@@ -905,7 +905,7 @@ export function SetupTab({
                     }
                     className="text-xs font-medium text-[#8C6720] dark:text-[#DFC180] underline underline-offset-2 hover:opacity-80 whitespace-nowrap shrink-0"
                   >
-                    Restore Everyday Hermetics default
+                    Restore the default brief
                   </button>
                 )}
               </div>

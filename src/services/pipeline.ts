@@ -38,6 +38,7 @@ import {
   isMysticalKind,
   normalizeViewKey,
   normalizeViews,
+  fixedThingsOnly,
   clipSettingViews,
   placeBreaks,
   placeShareWarnings,
@@ -218,7 +219,7 @@ export async function withPlaceLayouts(params: {
   if (places.length === 0) return;
   const byIdAll = new Map(locations.map((l) => [l.id.toUpperCase(), l]));
   const list = places
-    .map((l) => `${l.id}: ${l.name}: ${l.description}${l.sameAs ? ` (the same place as ${l.sameAs}: give it the same layout)` : ''}`)
+    .map((l) => `${l.id}: ${l.name}: ${l.description}${l.sameAs ? ` (the same place as ${l.sameAs}: give it the same layout, which holds no weather or light)` : ''}`)
     .join('\n');
   const cast = characters.map((c) => `${c.id}: ${c.name} (${c.tag})`).join('\n');
   const user = `STORY PLACES\n${list}\n\nCAST\n${cast || 'none'}\n\nTHE NARRATION:\n${numberedNarration}\n\nGive every story place its layout and views now.`;
@@ -240,8 +241,8 @@ export async function withPlaceLayouts(params: {
   const done: string[] = [];
   for (const place of places) {
     const answer = byId.get(place.id.toUpperCase());
-    const layout = String(answer?.layout || '').trim();
-    const views = normalizeViews(answer?.views);
+    const layout = fixedThingsOnly(String(answer?.layout || ''));
+    const views = normalizeViews(answer?.views).map((v) => ({ ...v, camera: fixedThingsOnly(v.camera) }));
     if (layout) place.layout = layout;
     if (views.length > 0) place.views = views;
     if (layout || views.length > 0) done.push(`${place.id} (${views.map((v) => v.key).join(', ') || 'no views'})`);
@@ -522,7 +523,18 @@ export async function runWriteTreatment(params: {
     sound: run.style.sound,
     direction,
   };
-  const treatment = await varyRepeatedImages({ treatment: planned, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal });
+  const varied = await varyRepeatedImages({ treatment: planned, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal });
+  // The passes after the first check (spreading, varying) write new images: check them all once more.
+  const finalImages = { ...varied.images };
+  await redoImages({
+    imagesByCue: finalImages, storyCues, locations: varied.locations, characters: varied.characters, direction, directionBlock, castBlock,
+    modelSettings, askJson, onLog, signal, stage: 'final',
+  });
+  const treatment: Treatment = { ...varied, images: finalImages };
+  for (const left of imagesToRedo(finalImages, treatment.locations, treatment.characters, direction.visualWorld)) {
+    if (left.reasons.every((r) => r.includes('no location'))) continue;
+    onLog('warn', `Line ${left.cue} still ${left.reasons.join(' and ')}: ${finalImages[left.cue]}`);
+  }
   for (const warning of [...standInWarnings(treatment), ...placeShareWarnings(treatment), ...placeHopWarnings(treatment)]) onLog('warn', warning);
 
   // Re-cut after treatment ONLY if no story clip has a prompt yet
@@ -553,23 +565,30 @@ async function redoImages(params: {
   askJson: AskJsonFn;
   onLog: (level: 'info' | 'warn' | 'error', message: string) => void;
   signal?: AbortSignal;
+  /** 'final': the check once every pass has written its images, after the scenes. */
+  stage?: 'first' | 'final';
 }): Promise<void> {
   const { imagesByCue, storyCues, locations, characters, direction, directionBlock, castBlock, modelSettings, askJson, onLog, signal } = params;
-  const redo = imagesToRedo(imagesByCue, locations, characters, direction.visualWorld);
+  const final = params.stage === 'final';
+  // The final check leaves images in no place alone: the first check placed them, and a cutaway the variety pass
+  // wrote with no place (her hands alone) is meant to be one.
+  const redo = imagesToRedo(imagesByCue, locations, characters, direction.visualWorld)
+    .map((r) => (final ? { ...r, reasons: r.reasons.filter((x) => !x.includes('no location')) } : r))
+    .filter((r) => r.reasons.length > 0);
   if (redo.length === 0) return;
   const cueText = new Map(storyCues.map((c) => [c.number, c.text]));
   const fixable = new Set(redo.map((r) => r.cue));
   const lines = redo.map(
     (r) => `[${r.cue}] ${cueText.get(r.cue) ?? ''}\n     image: ${imagesByCue[r.cue]}\n     problem: it ${r.reasons.join(' and ')}`
   );
-  const user = `${directionBlock}\n\n${castBlock}\n\nIMAGES TO PLAN AGAIN: each image below has a problem. A person who is not one of the characters has no reference picture, so every shot draws a different stranger: show one of the characters by ID instead (a recurring character may stand in a symbolic location as the figure of a metaphor, looking exactly as in daily life), or an image with no person. An image in no location has no reference picture either: set it in one of the locations by ID (a pure symbol belongs in an emblem space); keep it in none only as a close detail of something that belongs to the film's own places or story. Keep each line's meaning and the narration's exact details.\n\n${lines.join('\n\n')}\n\nGive a new image for every line listed, and only for those.`;
+  const user = `${directionBlock}\n\n${castBlock}\n\nIMAGES TO PLAN AGAIN: each image below has a problem. A person who is not one of the characters has no reference picture, so every shot draws a different stranger: show one of the characters by ID instead (a recurring character may stand in a symbolic location as the figure of a metaphor, looking exactly as in daily life), or an image with no person. An image in no location has no reference picture either: set it in one of the locations by ID (a pure symbol belongs in an emblem space); keep it in none only as a close detail of something that belongs to the film's own places or story. Nobody speaks, whispers, shouts or sings, since the voiceover is the only voice: show what the words do instead (a hand on a shoulder, a listener's face, a smile with the window down). The video model cannot keep an exact count above three: write a row, a ring or a scatter, or show three or fewer. An emblem space keeps its plain ground as described: place its symbols on it, never a shore, waves, sand, reeds or weather. Keep each line's meaning and the narration's exact details.\n\n${lines.join('\n\n')}\n\nGive a new image for every line listed, and only for those.`;
   let res: ImagesResponse;
   try {
     res = await askJson<ImagesResponse>(SYSTEM_IMAGES, user, 'images', {
       maxOutputTokens: 12000,
       temperature: 0.6,
       thinking: modelSettings.treatmentThinking,
-      label: 'Line images (recasting strangers, placing images)',
+      label: final ? 'Line images (final check)' : 'Line images (recasting strangers, placing images)',
       signal,
     });
   } catch (err: unknown) {
@@ -588,7 +607,11 @@ async function redoImages(params: {
   }
   const strangers = redo.filter((r) => r.reasons.some((x) => x.includes('person'))).length;
   const placeless = redo.filter((r) => r.reasons.some((x) => x.includes('no location'))).length;
-  onLog('info', `images: planned ${changed} of ${redo.length} again (${strangers} with a stranger, ${placeless} in no place)`);
+  const other = redo.length - redo.filter((r) => r.reasons.some((x) => x.includes('person') || x.includes('no location'))).length;
+  onLog(
+    'info',
+    `images: ${final ? 'final check: ' : ''}planned ${changed} of ${redo.length} again (${strangers} with a stranger, ${placeless} in no place${other > 0 ? `, ${other} with speech, a count or a changed emblem ground` : ''})`
+  );
 }
 
 /**
@@ -686,7 +709,7 @@ async function varyRepeatedImages(params: {
   const runs = repeatedImageRuns(treatment);
   if (runs.length === 0) return treatment;
   const cueText = new Map(storyCues.map((c) => [c.number, c.text]));
-  const fixable = new Set(runs.flatMap((r) => r.cues.slice(r.keep ?? 1)));
+  const fixable = new Set(runs.flatMap((r) => r.vary ?? r.cues.slice(r.keep ?? 1)));
   const groups = runs.map((r) => {
     const lines: string[] = [];
     for (let cue = r.first; cue <= r.last; cue++) {
@@ -696,7 +719,10 @@ async function varyRepeatedImages(params: {
       lines.push(`[${cue}] ${cueText.get(cue) ?? ''}\n     ${mark}: ${image}`);
     }
     const who = r.characterIds.length > 0 ? r.characterIds.join(', ') : `the ${r.subject ?? 'same thing'}, nobody in it`;
-    return `Lines ${r.first} to ${r.last} (${who}${r.locationId ? ` in ${r.locationId}` : ''}):\n${lines.join('\n')}`;
+    const story = r.story
+      ? `, the story's own place: each line is its own story event, so give each line marked (new) a cutaway that still shows that event, or the moment around it: the person's hands, the thing the line names (the phone face down on the seat), or that place's own things, window or weather`
+      : '';
+    return `Lines ${r.first} to ${r.last} (${who}${r.locationId ? ` in ${r.locationId}` : ''}${story}):\n${lines.join('\n')}`;
   });
   const varyUser = `${directionBlock}\n\n${castBlock}\n\nREPEATED IMAGES: in each stretch below, the same people, or the same thing with nobody in it, keep appearing in the same place (or the same thing keeps coming back from place to place), so their clips would look the same. Replace every image marked (new) with one that looks clearly different from the others in its stretch: another scale (the hands alone, the object they hold, the place without them, a wide of the whole room, the thing's shadow or a close detail of it), that line's own claim, or an everyday echo of it. Keep each new image in that line's place and keep the people where the story has them; keep the narration's exact details. An unnamed figure counts as that stretch's person.\n\n${groups.join('\n\n')}\n\nGive a new image for every line marked (new), and only for those.`;
 

@@ -21,7 +21,7 @@ import type {
   TreatmentLook,
   TreatmentScene,
 } from '../types';
-import { actionBudget, targetWords, type CheckContext } from './checker';
+import { actionBudget, exactCountIn, targetWords, type CheckContext } from './checker';
 
 export function resolveCreativeDirection(
   source?: Partial<CreativeDirectionSettings> | Partial<StyleSettings> | null
@@ -1461,6 +1461,20 @@ export function buildWhereaboutsBlock(treatment: PlacedImages, beforeCue: number
 const RE_UNCAST_PERSON =
   /\b(?:figures?|persons?|people|man|men|woman|women|someone|somebody|strangers?|travell?ers?|wanderers?|pilgrims?|seekers?|observers?|onlookers?|passers?-?by|crowds?|clients?|patients?|therapists?|colleagues?|gardeners?|workers?|skateboarders?|anatomists?|monks?|priests?|scholars?|students?|disciples?|apprentices?|acolytes?|novices?|teachers?|listeners?|audiences?|youths?|child|children|boy|girl|silhouettes?)\b/i;
 const RE_LONE_HAND = /\b(?:a|an|one|two|someone's|their)\s+(?:\w+\s+)?hands?\b|^hands?\b/i;
+// People talking: the voiceover is the only voice, and the video model draws moving lips. A singing bowl is a bowl.
+const RE_SPEECH =
+  /\b(?:speak(?:s|ing)?|whisper(?:s|ing|ed)?|shout(?:s|ing|ed)?|yell(?:s|ing|ed)?|sing(?:s|ing)?(?! bowls?\b)|sang|chant(?:s|ing|ed)?|recit(?:e|es|ing|ed)|talk(?:s|ing|ed)?|lips? (?:move|moving|form\w*))\b/i;
+// A shore, a marsh or weather brought onto an emblem's plain ground, which its reference picture does not have.
+const RE_LANDSCAPE =
+  /\b(?:seas?|ocean|shore\w*|beach\w*|waves?|tides?|surf|marsh\w*|swamp\w*|reeds?|sand|dunes?|pebbles?|rain\w*|storm\w*|winds?|windy|gusts?|lightning|snow\w*)\b/gi;
+
+/** The words of an image that turn an emblem space's plain ground into a landscape or weather it does not have. */
+function emblemLandscapeIn(image: string, location: TreatmentLocation | undefined): string[] {
+  if (location?.kind !== 'emblem') return [];
+  const ground = `${location.name} ${location.description}`.toLowerCase();
+  const stem = (word: string) => word.toLowerCase().replace(/(?:es|s)$/, '');
+  return [...new Set((image.match(RE_LANDSCAPE) || []).filter((w) => !ground.includes(stem(w))).map((w) => w.toLowerCase()))];
+}
 
 export interface ImageToRedo {
   cue: number;
@@ -1479,6 +1493,7 @@ export function imagesToRedo(
   visualWorld?: string
 ): ImageToRedo[] {
   const locIds = new Set(locations.map((l) => l.id.toUpperCase()));
+  const locationById = new Map(locations.map((l) => [l.id.toUpperCase(), l]));
   const charIds = new Set(characters.map((c) => c.id.toUpperCase()));
   const cues = Object.keys(images)
     .map(Number)
@@ -1495,6 +1510,15 @@ export function imagesToRedo(
     const hasCast = idsIn(text, /\bC\d+\b/gi, charIds).length > 0;
     if (RE_UNCAST_PERSON.test(text) || (!hasCast && RE_LONE_HAND.test(text))) {
       reasons.push('shows a person who is not one of the characters');
+    }
+    const speech = text.match(RE_SPEECH);
+    if (speech) reasons.push(`has someone speaking ("${speech[0]}"), though people act in silence`);
+    const count = exactCountIn(text);
+    if (count) reasons.push(`names an exact count above three ("${count}")`);
+    const place = locationById.get((images[cue].match(/\bL\d+\b/i)?.[0] || '').toUpperCase());
+    const landscape = emblemLandscapeIn(images[cue], place);
+    if (landscape.length > 0) {
+      reasons.push(`turns the plain emblem ground into a landscape or weather it does not have (${landscape.map((w) => `"${w}"`).join(', ')})`);
     }
     if (tooManyPlaceless && placeless.includes(cue)) reasons.push('is set in no location');
     if (reasons.length > 0) out.push({ cue, reasons });
@@ -1543,6 +1567,10 @@ export interface RepeatedImageRun {
   subject?: string;
   /** How many of the stretch's first images stay as planned; the rest get new ones. 1 when missing. */
   keep?: number;
+  /** The lines that get new images, when not simply those after `keep`: every second line of a story run. */
+  vary?: number[];
+  /** The story's own people in its own place, each line its own event: the new images are cutaways that keep it. */
+  story?: boolean;
 }
 
 // Things that read as one motif on screen, whatever the image calls them: a plumb bob is the pendulum again.
@@ -1652,7 +1680,7 @@ function repeatedObjectRuns(
  * are left alone: there each line is the story's next event. Images without people count too, when they keep
  * showing the same thing in the same place (repeatedObjectRuns, within objectGap lines).
  */
-export function repeatedImageRuns(treatment: Treatment, count = 3, gap = 2, objectGap = 3): RepeatedImageRun[] {
+export function repeatedImageRuns(treatment: Treatment, count = 3, gap = 2, objectGap = 3, storyCount = 5): RepeatedImageRun[] {
   const places = resolveImagePlaces(treatment);
   const storyPlaces = new Set(treatment.locations.filter((l) => l.kind === 'story').map((l) => l.id));
   const recurring = new Set(treatment.characters.filter((c) => c.kind !== 'example').map((c) => c.id));
@@ -1660,7 +1688,7 @@ export function repeatedImageRuns(treatment: Treatment, count = 3, gap = 2, obje
     .map(Number)
     .filter((cue) => Number.isFinite(cue) && (treatment.images[cue] || '').trim())
     .sort((a, b) => a - b);
-  const byKey = new Map<string, { cues: number[]; characterIds: string[]; locationId?: string }>();
+  const byKey = new Map<string, { cues: number[]; characterIds: string[]; locationId?: string; story: boolean }>();
   for (const cue of imageCues) {
     const raw = treatment.images[cue];
     const scene = (treatment.scenes || []).find((s) => cue >= s.first_cue && cue <= s.last_cue);
@@ -1669,20 +1697,24 @@ export function repeatedImageRuns(treatment: Treatment, count = 3, gap = 2, obje
     if (people.length === 0 && scene && showsUnnamedFigure(raw)) {
       people = figureCast(treatment, scene, cue, cue, locationId).map((c) => c.id);
     }
-    // In a story place the same people line after line is the story going on, each line its own event. An example
-    // character alone there is only showing a passage (the steps of a practice), so their run still counts.
-    const storyGoesOn = people.some((id) => recurring.has(id));
-    if (people.length === 0 || (locationId && storyPlaces.has(locationId) && storyGoesOn)) continue;
+    if (people.length === 0) continue;
+    // In a story place the same people line after line is the story going on, each line its own event: only a long
+    // stretch of it counts, and it gets cutaways rather than new pictures. An example character alone there is only
+    // showing a passage (the steps of a practice), so their run counts like any other.
+    const story = Boolean(locationId && storyPlaces.has(locationId) && people.some((id) => recurring.has(id)));
     const key = `${[...people].sort().join('+')}@${locationId ?? '?'}`;
-    const entry = byKey.get(key) ?? { cues: [], characterIds: people, locationId };
+    const entry = byKey.get(key) ?? { cues: [], characterIds: people, locationId, story };
     entry.cues.push(cue);
     byKey.set(key, entry);
   }
   const runs: RepeatedImageRun[] = [];
-  for (const { cues, characterIds, locationId } of byKey.values()) {
+  for (const { cues, characterIds, locationId, story } of byKey.values()) {
     let cluster: number[] = [];
     const close = () => {
-      if (cluster.length >= count) {
+      if (story && cluster.length >= storyCount) {
+        const vary = cluster.filter((_, i) => i % 2 === 1);
+        runs.push({ first: cluster[0], last: cluster[cluster.length - 1], cues: cluster, characterIds, locationId, vary, story });
+      } else if (!story && cluster.length >= count) {
         runs.push({ first: cluster[0], last: cluster[cluster.length - 1], cues: cluster, characterIds, locationId });
       }
     };
@@ -1833,6 +1865,19 @@ export function clipSettingViews(clip: Pick<ClipRecord, 'firstCue' | 'lastCue' |
   const setting = treatment.locations.find((l) => l.id === id);
   if (!setting || isOpenSetting(beats, setting)) return [];
   return setting.views || [];
+}
+
+// Weather, light and wet on a fixed thing ("the rain-streaked windshield"): a state that changes from shot to shot.
+const RE_STATE_WORDS =
+  /\b(?:(?:rain|sun|mist|fog|frost|snow|dew|condensation|steam|moon|lamp|fire|candle)-(?:streaked|washed|beaded|soaked|lit|drenched|fogged|spattered|slicked|kissed|dappled|flooded|splashed|misted|puddled|glazed)|sunlit|moonlit|lamplit|candlelit|firelit|rain-?wet|wet|foggy|fogged|misted|steamed-up|sun-?bleached)\s+(?=[a-z])/gi;
+
+/**
+ * A layout or view camera line with its weather and light words taken off its fixed things ("the rain-streaked
+ * windshield" becomes "the windshield"): the layout goes into every frame of the place, at every hour and in every
+ * weather, and another visit to the place takes the same layout.
+ */
+export function fixedThingsOnly(text: string): string {
+  return text.replace(RE_STATE_WORDS, '').replace(/\s{2,}/g, ' ').trim();
 }
 
 export function isOpenSetting(beats: ClipBeat[], setting?: TreatmentLocation): boolean {
@@ -2107,7 +2152,7 @@ export function buildSceneUserMessage(params: {
   }
   if ([loc, ...otherSettings].some((l) => l?.kind === 'emblem')) {
     locationLines.push(
-      "An [emblem space] is a plain ground, not a room: no walls, floor plan or architecture. Stage its clip as one clear arrangement of one or two solid symbols (a sun and a moon face to face, a serpent ring, a balance, a vessel), or a character placed like a figure on an emblem plate, against that ground, framed flat-on or symmetrically, with slow deliberate motion (the balance settling, the ring turning, the vessel filling). Things may hang in the air there and take any scale, each named with its material and colour. Nothing else wanders into frame."
+      "An [emblem space] is a plain ground, not a room: no walls, floor plan or architecture. Stage its clip as one clear arrangement of one or two solid symbols (a sun and a moon face to face, a serpent ring, a balance, a vessel), or a character placed like a figure on an emblem plate, against that ground, framed flat-on or symmetrically, with slow deliberate motion (the balance settling, the ring turning, the vessel filling). Things may hang in the air there and take any scale, each named with its material and colour. Nothing else wanders into frame, and the ground stays as its entry describes it: no shore, waves, sand, reeds or weather it does not have."
     );
   }
   sections.push(locationLines.join('\n'));

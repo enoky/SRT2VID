@@ -221,6 +221,12 @@ const RE_EXACT_COUNT =
 /** Phrases that just count a duration or an age, not things on screen: "four seconds", "five years old". */
 const RE_COUNT_NOT_OBJECTS = /\b(?:seconds|minutes|hours|days|weeks|months|years|decades|centuries|times|steps? apart)\b/i;
 
+/** The first exact count above three of things on screen ("twelve carved stone markers"), if any. */
+export function exactCountIn(text: string): string | undefined {
+  const match = text.match(RE_EXACT_COUNT);
+  return match && !RE_COUNT_NOT_OBJECTS.test(match[0]) ? match[0] : undefined;
+}
+
 export function issues(prompt: string, seconds: number): ClipIssue[] {
   const result: ClipIssue[] = [];
   const trimmed = (prompt || '').trim();
@@ -386,12 +392,12 @@ export function issues(prompt: string, seconds: number): ClipIssue[] {
     });
   }
 
-  const countMatch = trimmed.match(RE_EXACT_COUNT);
-  if (countMatch && !RE_COUNT_NOT_OBJECTS.test(countMatch[0])) {
+  const countMatch = exactCountIn(trimmed);
+  if (countMatch) {
     result.push({
       rule: 'exact_count',
       severity: 'error',
-      message: `Video models don't keep exact counts ("${countMatch[0]}"); write "a flock", "a row", "a scatter", or show three or fewer.`,
+      message: `Video models don't keep exact counts ("${countMatch}"); write "a flock", "a row", "a scatter", or show three or fewer.`,
     });
   }
 

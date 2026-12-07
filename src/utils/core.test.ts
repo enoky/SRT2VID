@@ -22,6 +22,7 @@ import {
   SYSTEM_IMAGES,
   SYSTEM_LOOK,
   SYSTEM_PLACE_KINDS,
+  SYSTEM_PLACE_LAYOUTS,
   SYSTEM_SCENES,
   shotsSystemPrompt,
 } from '../constants';
@@ -119,6 +120,7 @@ import {
   isMysticalKind,
   placeHops,
   placeHopWarnings,
+  fixedThingsOnly,
   storyWhereabouts,
   storyPlaceOf,
   tagPoseWords,
@@ -128,7 +130,7 @@ import {
 } from './treatment';
 import { migrateLoadedSettings } from '../services/db';
 import { isUnsupportedThinkingError, nextThinkingLevel, thinkingLevelFor } from './thinking';
-import { balancedChunks, runWritePrompts, runWriteTreatment } from '../services/pipeline';
+import { balancedChunks, runWritePrompts, runWriteTreatment, withPlaceLayouts } from '../services/pipeline';
 import {
   calculateCostUsd,
   createAskJson,
@@ -3040,4 +3042,129 @@ test('A listener, disciples or students in an image are strangers, and titles, s
   };
   assert.deepEqual(imagesToRedo(images, t.locations, t.characters, 'mundane-mystical').map((r) => r.cue), [1, 2, 3]);
   assert.match(SYSTEM_IMAGES, /no letters, captions, a title on a book's cover, lines of text on a screen, diagrams, or pages being read/);
+});
+
+test('The stranger check also catches speech, exact counts, and a shore or weather brought onto an emblem ground', () => {
+  const t = idTreatment({}, []);
+  t.locations.push(
+    { id: 'L6', name: 'Dawn Mist Plain', kind: 'emblem', description: 'A flat pale limestone plain in dense white dawn mist.' },
+    { id: 'L7', name: 'Night Water', kind: 'emblem', description: 'Black still water under a night sky.' }
+  );
+  const images: Record<number, string> = {
+    1: 'In L4, C2 gestures toward the floor while speaking softly.',
+    2: 'In L4, a singing bowl hums on the stone ledge.',
+    3: 'In L5, twelve carved stone markers ring the stair.',
+    4: 'In L6, sea waves wash over wet grey pebbles.',
+    5: 'In L6, a brass balance settles in the mist.',
+    6: 'In L7, fine ripples cross the water.',
+    7: 'In L7, a storm cloud gathers over the water.',
+    8: 'In L4, C2 raises his staff.',
+  };
+  const redo = new Map(imagesToRedo(images, t.locations, t.characters, 'mundane-mystical').map((r) => [r.cue, r.reasons]));
+  assert.deepEqual([...redo.keys()], [1, 3, 4, 7]);
+  assert.deepEqual(redo.get(1), ['has someone speaking ("speaking"), though people act in silence']);
+  assert.deepEqual(redo.get(3), ['names an exact count above three ("twelve carved stone markers")']);
+  assert.deepEqual(redo.get(4), ['turns the plain emblem ground into a landscape or weather it does not have ("sea", "waves", "pebbles")']);
+  assert.deepEqual(redo.get(7), ['turns the plain emblem ground into a landscape or weather it does not have ("storm")']);
+  // The same words in a symbolic place are its own business.
+  assert.deepEqual(imagesToRedo({ 1: 'In L5, waves break against the stair.' }, t.locations, t.characters, 'mundane-mystical'), []);
+});
+
+test('A long stretch of the story person in her own place gets a cutaway on every second line', () => {
+  const t = idTreatment({}, []);
+  t.images = {
+    1: 'In L1, C1 breathes deeply with her hands in her lap.',
+    2: 'In L1, C1 closes her eyes.',
+    3: 'In L1, C1 lets her shoulders drop.',
+    4: 'In L1, C1 raises her chin.',
+    5: 'In L1, C1 sits completely still.',
+    6: 'In L3, two obelisks stand in the sand.',
+  };
+  assert.deepEqual(repeatedImageRuns(t), [{ first: 1, last: 5, cues: [1, 2, 3, 4, 5], characterIds: ['C1'], locationId: 'L1', vary: [2, 4], story: true }]);
+  // Four lines of her own story are left as they are.
+  delete t.images[5];
+  assert.deepEqual(repeatedImageRuns(t), []);
+});
+
+test('Layouts name fixed things only, so another visit to a place does not inherit the rain', async () => {
+  assert.equal(fixedThingsOnly('the rain-streaked windshield rises ahead, above a sunlit dashboard'), 'the windshield rises ahead, above a dashboard');
+  assert.equal(fixedThingsOnly('Wet asphalt spreads toward the rain-puddled curb.'), 'asphalt spreads toward the curb.');
+  assert.equal(fixedThingsOnly('a frosted glass door beside the steel rail'), 'a frosted glass door beside the steel rail');
+  assert.match(SYSTEM_PLACE_LAYOUTS, /never weather, light or the state of things \(rain on the windshield, sunset light, an open window, a wet floor\)/);
+
+  const locations: Treatment['locations'] = [
+    { id: 'L1', name: 'Parked Car (Rain)', kind: 'story', description: 'grey sedan, rain-streaked windshield' },
+    { id: 'L2', name: 'Car at Sunset', kind: 'story', description: 'the same sedan, open window, sunset light', sameAs: 'L1' },
+  ];
+  let asked = '';
+  const askJson: AskJsonFn = async <T,>(_sys: string, user: string) => {
+    asked = user;
+    const layout = "The driver's seat is on the left; the rain-streaked windshield rises ahead with the charm at its top.";
+    const views = [{ key: 'windshield', name: 'through the windshield', camera: 'Just outside the rain-streaked windshield, looking in at the driver\'s seat.' }];
+    return { places: [{ id: 'L1', layout, views }, { id: 'L2', layout, views }] } as T;
+  };
+  await withPlaceLayouts({ locations, characters: [], numberedNarration: '1: x', askJson, onLog: () => {} });
+  assert.match(asked, /L2: Car at Sunset: [^\n]*\(the same place as L1: give it the same layout, which holds no weather or light\)/);
+  for (const l of locations) {
+    assert.equal(l.layout, "The driver's seat is on the left; the windshield rises ahead with the charm at its top.", l.id);
+    assert.equal(l.views![0].camera, "Just outside the windshield, looking in at the driver's seat.", l.id);
+  }
+});
+
+test('A last check after every pass plans again the strangers and speech the later passes wrote, and logs what is left', async () => {
+  const cues = Array.from({ length: 6 }, (_, i) => ({ number: i + 1, start: i * 3, end: i * 3 + 2.8, text: `Line ${i + 1}.` }));
+  const run = {
+    id: 'run-final', name: 'Final', cues, brandingApplied: false, introCueEnd: 0, outroCueStart: 0,
+    style: DEFAULT_STYLE_SETTINGS, cutSettings: DEFAULT_CUT_SETTINGS, branding: DEFAULT_BRANDING,
+  } as unknown as RunRecord;
+  const calls: Array<{ label: string; user: string }> = [];
+  const askJson: AskJsonFn = async <T,>(_sys: string, user: string, schema: string, opts: { label: string }) => {
+    calls.push({ label: opts.label, user });
+    if (schema === 'look') {
+      return {
+        look: { style: 'Shadow puppets.' },
+        characters: [{ id: 'C1', name: 'Lena', kind: 'recurring', tag: 'the woman in the navy coat' }],
+        locations: [
+          { id: 'L1', name: 'Parked Car', kind: 'story', description: 'Car cabin.' },
+          { id: 'L2', name: 'Hall of the Pendulum', kind: 'symbolic', description: 'A great pendulum.' },
+          { id: 'L3', name: 'Dawn Mist Plain', kind: 'emblem', description: 'A flat limestone plain in dense white dawn mist.' },
+        ],
+      } as T;
+    }
+    if (opts.label === 'Line images (varying repeats)') {
+      return { images: [{ cue: 2, image: 'In L2, C1 watches as two dark silhouettes cross behind her.' }, { cue: 3, image: 'In L2, C1 speaks softly to the pendulum.' }] } as T;
+    }
+    if (opts.label === 'Line images (final check)') {
+      return { images: [{ cue: 2, image: 'In L2, the pendulum shadow crosses the floor.' }, { cue: 3, image: 'In L2, C1 whispers to the dark.' }] } as T;
+    }
+    if (opts.label.startsWith('Line images (chunk')) {
+      const image = (cue: number) => (cue <= 4 ? `In L2, C1 waits (${cue}).` : cue === 5 ? 'In L3, a brass balance settles in the mist.' : 'In L1, C1 grips the wheel.');
+      return { images: cues.map((c) => ({ cue: c.number, image: image(c.number) })) } as T;
+    }
+    if (schema === 'images') return { images: [] } as T;
+    return { scenes: [{ first_cue: 1, last_cue: 6, location: 'L2', characters: ['C1'], idea: 'x' }] } as T;
+  };
+  const logs: string[] = [];
+  const res = await runWriteTreatment({ run, clips: [], askJson, onLog: (level, m) => logs.push(`${level}: ${m}`), modelSettings: DEFAULT_MODEL_SETTINGS });
+
+  const order = calls.map((c) => c.label);
+  assert.ok(!order.includes('Line images (recasting strangers, placing images)'), 'the first plan had nothing to check');
+  assert.ok(order.indexOf('Line images (final check)') > order.indexOf('Line images (varying repeats)'));
+  const final = calls.find((c) => c.label === 'Line images (final check)')!.user;
+  assert.match(final, /\[2\] Line 2\.\n {5}image: In L2, C1 watches as two dark silhouettes cross behind her\.\n {5}problem: it shows a person who is not one of the characters/);
+  assert.match(final, /\[3\] Line 3\.\n {5}image: In L2, C1 speaks softly to the pendulum\.\n {5}problem: it has someone speaking \("speaks"\)/);
+  assert.match(final, /Nobody speaks, whispers, shouts or sings/);
+  assert.equal(res.treatment.images[2], 'In L2, the pendulum shadow crosses the floor.');
+  assert.ok(logs.includes('info: images: final check: planned 2 of 2 again (1 with a stranger, 0 in no place, 1 with speech, a count or a changed emblem ground)'), logs.join('\n'));
+  assert.ok(logs.includes('warn: Line 3 still has someone speaking ("whispers"), though people act in silence: In L2, C1 whispers to the dark.'), logs.join('\n'));
+});
+
+test('The image and shot prompts keep people silent and emblem grounds plain', () => {
+  assert.match(SYSTEM_IMAGES, /- People act in silence: nobody speaks, whispers, shouts, sings or chants, since the voiceover is the only voice\./);
+  assert.match(SYSTEM_IMAGES, /Keep its ground exactly as described: place things on it, but never turn it into a shore, a sea, a marsh or sand/);
+  assert.match(shotsSystemPrompt(false), /keep the ground as its entry describes it: no shore, waves, sand, reeds or weather it does not have\./);
+  const scenes: Treatment['scenes'] = [{ number: 1, first_cue: 1, last_cue: 1, location: 'L6', characters: [], idea: 'An emblem.' }];
+  const t = idTreatment({ 1: 'In L6, a brass balance settles.' }, scenes);
+  t.locations.push({ id: 'L6', name: 'Dawn Mist Plain', kind: 'emblem', description: 'A limestone plain in mist.' });
+  assert.match(buildSceneUserMessage({ treatment: t, scene: scenes[0], sceneClips: [sceneClip(1, 1, 1)] }), /the ground stays as its entry describes it: no shore, waves, sand, reeds or weather it does not have\./);
 });

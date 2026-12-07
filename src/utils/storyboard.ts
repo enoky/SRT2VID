@@ -486,9 +486,8 @@ export function characterSheetStyle(style: string): string {
   return styleWithout(style, RE_BACKDROP_WORDS);
 }
 
-/** Words that put a person in a still with no cast: a hand, a distant figure. */
-const RE_STILL_PERSON =
-  /\b(hands?|fingers?|palms?|arms?|figures?|person|people|man|woman|men|women|silhouettes?|someone|crowds?|faces?|feet|footsteps?|shoulders?|child|children|boy|girl|he|she|his|her)\b/i;
+/** Hands a still with no cast may show ("a hand turns the dial"), not a clock's. */
+const RE_STILL_HANDS = /(?<!\b(?:clock'?s?|watch'?s?|hour|minute|second)\s)\b(?:hands?|fingers?|fingertips?|palms?)\b/i;
 
 /**
  * The locations the references stage draws, in treatment order but with every first visit before the later
@@ -659,20 +658,22 @@ export function buildFramePrompt(still: string, subjects: Subject[], visualStyle
     );
   }
   const place = subjects.find((s) => s.location)?.location;
-  // A frame with no cast gets the style without its people, and no people unless the still itself names one
-  // (a hand, a distant figure): a style about characters otherwise fills an empty shot with strangers.
+  // A frame with no cast gets the style without its people, and no people at all, only the hands the still itself
+  // names: a style about characters, or a still that mentions faces or a figure, otherwise fills it with strangers.
   const hasCast = subjects.some((s) => s.character);
-  const peopleInStill = hasCast || RE_STILL_PERSON.test(still);
+  const hands = !hasCast && RE_STILL_HANDS.test(still);
   const style = hasCast ? visualStyle : emptyPlaceStyle(visualStyle);
   return [
     ...pictures,
     `${pictures.length > 0 ? 'A new picture made from these' : 'A picture'}: a single still frame, the opening moment of a film shot. ${endWithPeriod(still)}`,
     place?.layout?.trim() ? `Layout of the place: ${endWithPeriod(place.layout)}` : '',
-    peopleInStill
+    hasCast
       ? 'Every object sits where it belongs in the space and the camera angle is physically possible; people are posed naturally, mid-action.'
-      : 'Every object sits where it belongs in the space and the camera angle is physically possible.',
+      : hands
+        ? 'Every object sits where it belongs in the space and the camera angle is physically possible; the hands are posed naturally, mid-action.'
+        : 'Every object sits where it belongs in the space and the camera angle is physically possible.',
     style ? `Visual style: ${endWithPeriod(style)}` : '',
-    peopleInStill ? '' : 'No people anywhere in the picture.',
+    hasCast ? '' : hands ? 'No people anywhere in the picture apart from those hands: no face, figure or body.' : 'No people anywhere in the picture.',
     'No text, no captions, no borders.',
   ]
     .filter(Boolean)

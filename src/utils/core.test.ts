@@ -25,6 +25,7 @@ import {
   SYSTEM_PLACE_KINDS,
   SYSTEM_PLACE_LAYOUTS,
   SYSTEM_SCENES,
+  SYSTEM_SHOTS,
   shotsSystemPrompt,
 } from '../constants';
 import type { AskJsonFn, ClipRecord, RunRecord, Treatment } from '../types';
@@ -45,6 +46,7 @@ import {
   storyFactIssues,
   absentFigureIssues,
   frameIssues,
+  strangerIssues,
   stripBuzzwords,
   targetWords,
 } from './checker';
@@ -116,6 +118,9 @@ import {
   repeatedImageRuns,
   resolveImagePlaces,
   imagesToRedo,
+  withNamedMotifLines,
+  cleanLocationName,
+  withoutPassingStates,
   withSameAs,
   normalizeLocationKind,
   isMysticalKind,
@@ -950,8 +955,15 @@ test('Empty places and character sheets get the style without people or backdrop
   assert.match(empty, /No people anywhere in the picture\./);
   assert.doesNotMatch(empty, /\bcharacters?\b|people are posed/);
   const hand = buildFramePrompt('A hand turns a brass dial on a wooden desk.', [], look);
-  assert.match(hand, /people are posed naturally/);
-  assert.doesNotMatch(hand, /No people anywhere/);
+  assert.match(hand, /the hands are posed naturally/);
+  assert.match(hand, /No people anywhere in the picture apart from those hands: no face, figure or body\./);
+  assert.doesNotMatch(hand, /people are posed/);
+  // A still that mentions faces or a silhouette shot still gets no people, and a clock's hands are not a person's.
+  for (const still of ['A wall of carved stone faces in the dusk.', 'A silhouette shot of the bridge against the sunset.', "The clock's hands stand at nine."]) {
+    const p = buildFramePrompt(still, [], look);
+    assert.match(p, /No people anywhere in the picture\.$|No people anywhere in the picture\. No text/);
+    assert.doesNotMatch(p, /posed naturally|apart from those hands/);
+  }
 });
 
 test('Everyday Hermetics & LTX 2.5 defaults and non-destructive settings migration', () => {
@@ -2174,8 +2186,12 @@ test('Images without people that keep showing the same thing in one place are re
     []
   );
   const runs = repeatedImageRuns(t);
-  assert.deepEqual(runs.map((r) => [r.cues, r.subject, r.locationId, r.characterIds]), [[[1, 4, 7], 'pendulum', 'L4', []]]);
+  // L4 is the pendulum hall, so the bridge there shows the pendulum too: four within ten lines is the motif again.
+  assert.deepEqual(runs.map((r) => [r.cues, r.subject, r.locationId, r.characterIds]), [[[1, 4, 7, 9], 'pendulum', undefined, []]]);
   // The charm in the car is the story going on, line after line.
+  // In a place not named for it, three pendulum images in a row are a run of that place.
+  const plain = { ...t, locations: t.locations.map((l) => (l.id === 'L4' ? { ...l, name: 'Vaulted Hall' } : l)) };
+  assert.deepEqual(repeatedImageRuns(plain).map((r) => [r.cues, r.subject, r.locationId]), [[[1, 4, 7], 'pendulum', 'L4']]);
 });
 
 test('Clips a few apart with the same composition are flagged', () => {
@@ -2387,7 +2403,7 @@ test('The shot message keeps absent people\'s actions out, story facts true, loo
     appearanceFromReferences: true,
     recentOpenings: ['A wide establishing frame …'],
   });
-  assert.match(msg, /clip 3 \|[^\n]*story so far here \(keep true unless this clip's beats change it\): cold coffee; motionless coffee cup/);
+  assert.match(msg, /clip 3 \|[^\n]*story so far here \(keep true unless this clip's beats change it; show one only when this clip's beats name it\): cold coffee; motionless coffee cup/);
   assert.match(msg, /1\) In the Hall of the Colossal Pendulum, the robed master with staff sets down his staff\. \[not here: its people and their action stay out; nobody in this clip does it/);
   assert.doesNotMatch(msg, /Light: strong backlighting/);
   assert.match(msg, /Light and texture: carried by the reference pictures/);
@@ -3069,7 +3085,7 @@ test('A listener, disciples or students in an image are strangers, and titles, s
     4: 'In L4, C2 raises his staff.',
   };
   assert.deepEqual(imagesToRedo(images, t.locations, t.characters, 'mundane-mystical').map((r) => r.cue), [1, 2, 3]);
-  assert.match(SYSTEM_IMAGES, /no letters, numerals, captions, a title on a book's cover, lines of text on a screen, an app's interface, diagrams, or pages being read/);
+  assert.match(SYSTEM_IMAGES, /no letters, numerals, captions, a title on a book's cover, lines of text on a screen, an app's interface, diagrams, an open book, an unrolled scroll, or pages being read/);
 });
 
 test('The stranger check also catches speech, exact counts, and a shore or weather brought onto an emblem ground', () => {
@@ -3348,3 +3364,156 @@ test('The look asks for enough places with fixed descriptions and no lanterns, a
   assert.doesNotMatch(SYSTEM_IMAGES, /an alchemist's flask/);
   for (const prompt of [SYSTEM_LOOK, SYSTEM_MORE_PLACES]) assert.doesNotMatch(prompt, /\$\{/);
 });
+
+test('Lines the cut joins share a place: the planner is told, a clip splits at any place change, and a line planned again hears where its clip-mates are', async () => {
+  // A place change splits a clip whoever the images show: the car, then the pendulum alone, then the car again.
+  const t = idTreatment(
+    { 1: 'In L1, C1 grips the wheel.', 2: 'In L4, the pendulum sweeps.', 3: 'In L4, the bob swoops low.', 4: 'In L1, rain beads on the glass.' },
+    [{ number: 1, first_cue: 1, last_cue: 4, location: 'L1', characters: ['C1'], idea: 'x' }]
+  );
+  assert.deepEqual(placeBreaks(t), [2, 4]);
+
+  const cues = Array.from({ length: 6 }, (_, i) => ({ number: i + 1, start: i * 3, end: i * 3 + 2.8, text: `Line ${i + 1}.` }));
+  const run = {
+    id: 'run-shared', name: 'Shared', cues, brandingApplied: false, introCueEnd: 0, outroCueStart: 0,
+    style: DEFAULT_STYLE_SETTINGS, cutSettings: DEFAULT_CUT_SETTINGS, branding: DEFAULT_BRANDING,
+  } as unknown as RunRecord;
+  const groups = planCut(cues, DEFAULT_CUT_SETTINGS, DEFAULT_BRANDING).clips.filter((c) => !c.brandSlot && c.lastCue > c.firstCue);
+  assert.ok(groups.length > 0 && groups[0].firstCue === 1, 'the short lines are joined');
+  const calls: Array<{ label: string; user: string }> = [];
+  const askJson: AskJsonFn = async <T,>(_sys: string, user: string, schema: string, opts: { label: string }) => {
+    calls.push({ label: opts.label, user });
+    if (schema === 'look') {
+      return {
+        look: { style: 'Shadow puppets.' },
+        characters: [{ id: 'C1', name: 'Lena', kind: 'recurring', tag: 'the woman in the coat' }],
+        locations: [
+          { id: 'L1', name: 'Emblem: Parked Car Interior', kind: 'story', description: 'Car cabin, a charm hanging motionless from the mirror.' },
+          { id: 'L2', name: 'Hall of the Pendulum', kind: 'symbolic', description: 'A great bob swinging from a rib vault.' },
+        ],
+      } as T;
+    }
+    if (opts.label.startsWith('Line images (chunk')) {
+      return { images: cues.map((c) => ({ cue: c.number, image: c.number === groups[0].lastCue ? 'In L1, a figure taps on the glass.' : `In L1, C1 waits (${c.number}).` })) } as T;
+    }
+    if (schema === 'images') return { images: [] } as T;
+    return { scenes: [{ first_cue: 1, last_cue: 6, location: 'L1', characters: ['C1'], idea: 'x' }] } as T;
+  };
+  const res = await runWriteTreatment({ run, clips: [], askJson, onLog: () => {}, modelSettings: DEFAULT_MODEL_SETTINGS });
+  const chunk = calls.find((c) => c.label.startsWith('Line images (chunk'))!.user;
+  const listed = groups.map((g) => `${g.firstCue}-${g.lastCue}`).join(', ');
+  assert.ok(
+    chunk.includes(`LINES THAT SHARE ONE CLIP (the cut joins each group into one take, and one take shows one place: set each group's lines in the same place): ${listed}\n\nTHE LINES (1 to 6)`),
+    chunk
+  );
+  // The stranger is planned again, told which line shares its clip and where that line is set.
+  const recast = calls.find((c) => c.label === 'Line images (recasting strangers, placing images)')!.user;
+  const g = groups[0];
+  assert.match(recast, new RegExp(`\\[${g.lastCue}\\][^\\n]*\\n     image: [^\\n]*\\n     problem: [^\\n]*\\n     clip: shares one clip with line ${g.firstCue} \\(in L1\\): one take shows one place, so set it where they are`));
+  // A kind written into a place's name comes off, and a passing state leaves its description.
+  assert.deepEqual(res.treatment.locations.map((l) => [l.name, l.description]), [
+    ['Parked Car Interior', 'Car cabin, a charm hanging from the mirror.'],
+    ['Hall of the Pendulum', 'A great bob hanging from a rib vault.'],
+  ]);
+});
+
+test('Metaphor lines go to the story\'s person, practice lines to daily life, and an example never stands on an emblem ground', () => {
+  const t = idTreatment({}, []);
+  const extra = (c: Partial<Treatment['characters'][number]>) => ({ pronoun: 'they', tag: 't', appearance: 'a', ...c }) as Treatment['characters'][number];
+  t.characters.push(
+    extra({ id: 'C3', name: 'The Seeker', kind: 'recurring' }),
+    extra({ id: 'C4', name: 'Commuter', kind: 'example', lines: '5-9' }),
+    extra({ id: 'C5', name: 'The Student', kind: 'recurring' })
+  );
+  t.locations.push({ id: 'L6', name: 'Dawn Mist Plain', kind: 'emblem', description: 'A mist plain.' });
+  const images: Record<number, string> = {
+    1: 'In L1, C1 grips the wheel.',
+    2: 'In L3, C3 climbs the floating stair.',
+    3: 'In L4, C2 raises his staff beside C5.',
+    5: 'In L6, C4 stands on the mist plain.',
+    6: 'In L5, water ripples below the stairs.',
+    7: 'In L3, an open book rests on a lectern.',
+    8: 'In L1, C1 takes a slow breath.',
+  };
+  const narration: Record<number, string> = {
+    1: 'Lena sits in her car.',
+    2: 'The way up is the way in.',
+    3: 'Hermes taught his student that all is mind.',
+    5: 'Picture the commuter on the train.',
+    6: 'Now take three slow breaths.',
+    7: 'The old books say so.',
+    8: '"Take a breath," she tells herself.',
+  };
+  const redo = new Map(imagesToRedo(images, t.locations, t.characters, 'mundane-mystical', narration).map((r) => [r.cue, r.reasons]));
+  assert.deepEqual([...redo.keys()], [2, 5, 6, 7]);
+  // The seeker is never named and never in daily life; Hermes and his student are named by the narration.
+  assert.deepEqual(redo.get(2), ['shows C3, a figure the narration never names, though the story has its own person (C1): show C1 crossing into this place instead, or no person']);
+  assert.deepEqual(redo.get(5), ['puts C4, an example person from daily life, on the plain ground of L6, an emblem space: show them in their own everyday place']);
+  assert.deepEqual(redo.get(6), ['walks the viewer through the practice, but is set in L5, a symbolic place: show it lived in present-day daily life']);
+  assert.match(redo.get(7)![0], /^shows readable writing \("open book"\)/);
+  // Without the narration at hand, nobody is judged a stand-in.
+  assert.ok(!imagesToRedo(images, t.locations, t.characters, 'mundane-mystical').some((r) => r.cue === 2));
+  // The look and image rules say the same.
+  assert.match(SYSTEM_LOOK, /When the narration has a story person, create no other figure for the metaphor lines/);
+  assert.match(SYSTEM_IMAGES, /A practice the viewer is asked to do never happens in a symbolic place or an emblem space\./);
+  assert.match(SYSTEM_IMAGES, /never on an emblem space's plain ground/);
+  assert.match(SYSTEM_IMAGES, /LINES THAT SHARE ONE CLIP, when given/);
+  assert.match(SYSTEM_IMAGES, /Use the furniture and fixtures a place's entry names/);
+  assert.match(SYSTEM_PLACE_KINDS, /the kitchen table where a practice is tried/);
+  assert.match(SYSTEM_MORE_PLACES, /source/);
+});
+
+test('A swing comes back only on lines whose narration names it, and a place named for it or a swinging sphere is the pendulum', () => {
+  const t = idTreatment(
+    {
+      1: 'In L4, the pendulum sweeps.',
+      3: 'In L5, a silver sphere sways through the indigo air.',
+      5: 'In L3, sand drifts past a plumb bob.',
+      7: 'In L4, light pools on the floor.',
+      8: 'In L1, C1 grips the wheel.',
+    },
+    []
+  );
+  // L4 is the pendulum hall: its floor shows the pendulum too.
+  const run = repeatedImageRuns(t).find((r) => r.subject === 'pendulum')!;
+  assert.deepEqual([run.cues, run.keep, run.locationId], [[1, 3, 5, 7], 2, undefined]);
+  const named = withNamedMotifLines([run], { 1: 'It begins.', 3: 'Everything swings, out and in.', 5: 'Notice the rhythm.', 7: 'And it returns.' });
+  assert.deepEqual(named.map((r) => [r.vary, r.named]), [[[5, 7], true]]);
+  // Every line names it: nothing to change.
+  assert.deepEqual(withNamedMotifLines([run], { 1: 'a', 3: 'the pendulum', 5: 'the swing', 7: 'a plumb line' }), []);
+  // A run of people or of one place is left as it was.
+  const placeRun = { first: 1, last: 3, cues: [1, 2, 3], characterIds: [], locationId: 'L4', subject: 'pendulum' };
+  assert.deepEqual(withNamedMotifLines([placeRun], {}), [placeRun]);
+});
+
+test('Shots bring in no strangers, frames with no cast show no people, and small props stay put', () => {
+  const chars = [{ id: 'C1', name: 'Lena', tag: 'the strategist in the camel trench', appearance: '', kind: 'recurring' }] as unknown as Treatment['characters'];
+  const flagged = (text: string) => strangerIssues(text, chars).map((i) => i.rule);
+  assert.deepEqual(flagged('In the far distance, a tiny silhouette of a solitary cloaked scholar stands at the edge of the portico.'), ['stranger']);
+  assert.deepEqual(flagged('An unseen presence lets a brass cylinder settle into the pan.'), ['stranger']);
+  assert.deepEqual(flagged('Two figures face each other between the pillars.'), ['stranger']);
+  // A shot type, shadows, a statue, a negation, or the cast's own silhouette are not strangers.
+  for (const ok of [
+    'A wide silhouette shot looks across a plain of pale stone.',
+    'Twin dark silhouettes lengthen across the golden floor as two lamps shift.',
+    'A carved stone figure of a lion guards the gate.',
+    'Reflections drift across the water without a single person in sight.',
+    'The strategist in the camel trench sits still; her quiet silhouette against the glass.',
+  ]) assert.deepEqual(flagged(ok), [], ok);
+  // Without a cast at all, prompts place whoever they need.
+  assert.deepEqual(strangerIssues('A woman crosses the plaza.', []), []);
+  // The first frame is checked too.
+  assert.ok(frameIssues('A hooded figure waits by the fountain in the courtyard.', 5, { characters: chars }).some((i) => i.rule === 'frame_stranger'));
+  assert.match(SYSTEM_SHOTS, /never become a subject or start moving unless this clip's beats name them/);
+  assert.match(SYSTEM_SHOTS, /never add a hand reaching in, a distant figure, a silhouette, a stranger walking through or an unseen presence/);
+  assert.match(SYSTEM_SHOTS, /never open with their pages or turning in a draught/);
+});
+
+test('A place\'s name loses a kind written into it, and its description loses passing states', () => {
+  assert.equal(cleanLocationName('Emblem: Nocturnal Waters'), 'Nocturnal Waters');
+  assert.equal(cleanLocationName('Symbolic place - The Stair'), 'The Stair');
+  assert.equal(cleanLocationName('Story Kitchen'), 'Story Kitchen');
+  assert.equal(withoutPassingStates('A brass charm hangs motionless from the mirror.'), 'A brass charm hangs from the mirror.');
+  assert.equal(withoutPassingStates('A bronze bob swinging from the vault above the unmoving pool.'), 'A bronze bob hanging from the vault above the pool.');
+});
+

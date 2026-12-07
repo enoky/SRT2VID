@@ -2,6 +2,7 @@ import { SYSTEM_IMAGES, SYSTEM_LOOK, SYSTEM_MORE_PLACES, SYSTEM_PLACE_KINDS, SYS
 import type {
   AskJsonFn,
   ClipRecord,
+  CutClipPlan,
   CreativeDirectionSettings,
   ModelSettings,
   RunRecord,
@@ -25,6 +26,8 @@ import {
   buildCreativeDirectionBlock,
   imagesToRedo,
   crowdedPlaces,
+  cleanLocationName,
+  withoutPassingStates,
   fullPlacesBlock,
   minMysticalPlaces,
   mysticalPlaceCount,
@@ -51,6 +54,7 @@ import {
   standInWarnings,
   reconcileSceneCast,
   repeatedImageRuns,
+  withNamedMotifLines,
   repairScenes,
   resolveCreativeDirection,
   sceneSettingIds,
@@ -309,6 +313,29 @@ async function withLocationKinds(params: {
   return sorted;
 }
 
+/** The lines the cut joins into one clip, as [first, last]: the run's own cut when its prompts are kept, else the cut the run would get. */
+function sharedClipGroups(run: RunRecord, clips: ClipRecord[]): Array<[number, number]> {
+  const keepsCut = clips.some((c) => c.source !== 'brand' && c.prompt.trim().length > 0);
+  const plan: CutClipPlan[] = keepsCut ? clips : planCut(run.cues, run.cutSettings, run.branding).clips;
+  return plan.filter((c) => !c.brandSlot && c.lastCue > c.firstCue).map((c) => [c.firstCue, c.lastCue]);
+}
+
+/**
+ * For a line being planned again: the other lines of its clip and where they are set, since one take shows one place
+ * ("shares one clip with line 19 (in L10)"). Empty when the line has a clip of its own.
+ */
+function clipMateNote(cue: number, groups: Array<[number, number]>, images: Record<number, string>, moving?: Set<number>): string {
+  const group = groups.find(([a, b]) => cue >= a && cue <= b);
+  if (!group) return '';
+  const mates: string[] = [];
+  for (let c = group[0]; c <= group[1]; c++) {
+    if (c === cue || !images[c]) continue;
+    const id = images[c].match(/\bL\d+\b/i)?.[0];
+    mates.push(`line ${c}${moving?.has(c) ? ' (also planned again)' : id ? ` (in ${id})` : ' (in no place)'}`);
+  }
+  return mates.length > 0 ? `shares one clip with ${mates.join(' and ')}: one take shows one place, so set it where they are` : '';
+}
+
 /** Whether a creative direction gives the essay's metaphors symbolic places of their own: a strictly grounded one carries them with real places. */
 function wantsSymbolicPlaces(direction: CreativeDirectionSettings): boolean {
   return direction.metaphorBoldness !== 'strictly-grounded';
@@ -362,7 +389,7 @@ async function withEnoughPlaces(params: {
     return locations;
   }
   const added: TreatmentLocation[] = (res.locations || [])
-    .map((l) => ({ name: (l.name || '').trim(), description: (l.description || '').trim(), kind: normalizeLocationKind(l.kind) }))
+    .map((l) => ({ name: cleanLocationName(l.name || ''), description: withoutPassingStates((l.description || '').trim()), kind: normalizeLocationKind(l.kind) }))
     .filter((l) => l.name && l.description)
     .slice(0, missing)
     .map((l, i) => ({ id: `L${next + i}`, name: l.name, description: l.description, kind: l.kind === 'emblem' ? 'emblem' : 'symbolic' }));
@@ -443,8 +470,8 @@ export async function runWriteTreatment(params: {
   const draftLocations: TreatmentLocation[] = withSameAs(
     (lookRaw.locations || []).map((l, idx) => ({
       id: (l.id || `L${idx + 1}`).trim(),
-      name: (l.name || `Location ${idx + 1}`).trim(),
-      description: (l.description || '').trim(),
+      name: cleanLocationName(l.name || `Location ${idx + 1}`),
+      description: withoutPassingStates((l.description || '').trim()),
       ...(normalizeLocationKind(l.kind) ? { kind: normalizeLocationKind(l.kind) } : {}),
       ...(typeof l.sameAs === 'string' && l.sameAs.trim() ? { sameAs: l.sameAs.trim() } : {}),
     }))
@@ -510,6 +537,8 @@ export async function runWriteTreatment(params: {
       .join('\n\n') + '\n\n';
   };
 
+  // Short lines the cut joins into one clip: one take shows one place, so the images keep each group in one place.
+  const clipGroups = sharedClipGroups(run, clips);
   let completedImages = 0;
   const imagesResult = await runPool(
     chunks,
@@ -519,7 +548,12 @@ export async function runWriteTreatment(params: {
       const lastNum = chunk[chunk.length - 1].number;
       const linesBlock = chunk.map((c) => `[${c.number}] ${c.text}`).join('\n');
       const tally = symbolicPlaceTally(placed(), firstNum, storyCues.length);
-      const imagesUser = `${directionBlock}\n\n${castBlock}\n\n${storySoFar(chunkIdx)}${tally ? `${tally}\n\n` : ''}THE LINES (${firstNum} to ${lastNum}):\n${linesBlock}\n\nGive every line from ${firstNum} to ${lastNum} its image now.`;
+      const shared = clipGroups.filter(([a, b]) => a >= firstNum && b <= lastNum);
+      const sharedBlock =
+        shared.length > 0
+          ? `LINES THAT SHARE ONE CLIP (the cut joins each group into one take, and one take shows one place: set each group's lines in the same place): ${shared.map(([a, b]) => `${a}-${b}`).join(', ')}\n\n`
+          : '';
+      const imagesUser = `${directionBlock}\n\n${castBlock}\n\n${storySoFar(chunkIdx)}${tally ? `${tally}\n\n` : ''}${sharedBlock}THE LINES (${firstNum} to ${lastNum}):\n${linesBlock}\n\nGive every line from ${firstNum} to ${lastNum} its image now.`;
 
       const imgRes = await askJson<ImagesResponse>(SYSTEM_IMAGES, imagesUser, 'images', {
         maxOutputTokens: 24000,
@@ -545,9 +579,9 @@ export async function runWriteTreatment(params: {
 
   // Strangers with no reference picture, and too many images in no place, are planned again once.
   if (!imagesResult.aborted && !imagesResult.stoppedByCap) {
-    await redoImages({ imagesByCue, storyCues, locations, characters, direction, directionBlock, castBlock, modelSettings, askJson, onLog, signal, placed: placed() });
+    await redoImages({ imagesByCue, storyCues, locations, characters, direction, directionBlock, castBlock, modelSettings, askJson, onLog, signal, placed: placed(), clipGroups });
     // Then no symbolic place keeps more than about one image in eight.
-    await spreadCrowdedPlaces({ placed, imagesByCue, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal });
+    await spreadCrowdedPlaces({ placed, imagesByCue, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal, clipGroups });
   }
 
   let completedChunks = 0;
@@ -620,14 +654,15 @@ export async function runWriteTreatment(params: {
   const placedFinal = (): PlacedImages => ({ ...varied, images: { ...finalImages } });
   // With the scenes known, an image of people that names no place is set where its scene is: a place can fill up again.
   await spreadCrowdedPlaces({
-    placed: placedFinal, imagesByCue: finalImages, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal, stage: 'final',
+    placed: placedFinal, imagesByCue: finalImages, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal, stage: 'final', clipGroups,
   });
   await redoImages({
     imagesByCue: finalImages, storyCues, locations: varied.locations, characters: varied.characters, direction, directionBlock, castBlock,
-    modelSettings, askJson, onLog, signal, stage: 'final', placed: placedFinal(),
+    modelSettings, askJson, onLog, signal, stage: 'final', placed: placedFinal(), clipGroups,
   });
   const treatment: Treatment = { ...varied, images: finalImages };
-  for (const left of imagesToRedo(finalImages, treatment.locations, treatment.characters, direction.visualWorld)) {
+  const narrationByCue = Object.fromEntries(storyCues.map((c) => [c.number, c.text]));
+  for (const left of imagesToRedo(finalImages, treatment.locations, treatment.characters, direction.visualWorld, narrationByCue)) {
     if (left.reasons.every((r) => r.includes('no location'))) continue;
     onLog('warn', `Line ${left.cue} still ${left.reasons.join(' and ')}: ${finalImages[left.cue]}`);
   }
@@ -665,23 +700,27 @@ async function redoImages(params: {
   stage?: 'first' | 'final';
   /** The images as placed so far, to name the symbolic places already at their share. */
   placed?: PlacedImages;
+  /** The lines the cut joins into one clip. */
+  clipGroups?: Array<[number, number]>;
 }): Promise<void> {
   const { imagesByCue, storyCues, locations, characters, direction, directionBlock, castBlock, modelSettings, askJson, onLog, signal } = params;
   const final = params.stage === 'final';
   // The final check leaves images in no place alone: the first check placed them, and a cutaway the variety pass
   // wrote with no place (her hands alone) is meant to be one.
-  const redo = imagesToRedo(imagesByCue, locations, characters, direction.visualWorld)
+  const narrationByCue = Object.fromEntries(storyCues.map((c) => [c.number, c.text]));
+  const redo = imagesToRedo(imagesByCue, locations, characters, direction.visualWorld, narrationByCue)
     .map((r) => (final ? { ...r, reasons: r.reasons.filter((x) => !x.includes('no location')) } : r))
     .filter((r) => r.reasons.length > 0);
   if (redo.length === 0) return;
   const cueText = new Map(storyCues.map((c) => [c.number, c.text]));
   const fixable = new Set(redo.map((r) => r.cue));
-  const lines = redo.map(
-    (r) => `[${r.cue}] ${cueText.get(r.cue) ?? ''}\n     image: ${imagesByCue[r.cue]}\n     problem: it ${r.reasons.join(' and ')}`
-  );
+  const lines = redo.map((r) => {
+    const mates = clipMateNote(r.cue, params.clipGroups ?? [], imagesByCue, fixable);
+    return `[${r.cue}] ${cueText.get(r.cue) ?? ''}\n     image: ${imagesByCue[r.cue]}\n     problem: it ${r.reasons.join(' and ')}${mates ? `\n     clip: ${mates}` : ''}`;
+  });
   const guard = params.placed ? placeShareGuard(params.placed) : undefined;
   const full = guard ? fullPlacesBlock(guard.full(), guard.cap) : '';
-  const user = `${directionBlock}\n\n${castBlock}\n\n${full ? `${full}\n\n` : ''}IMAGES TO PLAN AGAIN: each image below has a problem. A person who is not one of the characters has no reference picture, so every shot draws a different stranger: show one of the characters by ID instead (a recurring character may stand in a symbolic location as the figure of a metaphor, looking exactly as in daily life), or an image with no person. An image in no location has no reference picture either: set it in one of the locations by ID (a pure symbol belongs in an emblem space); keep it in none only as a close detail of something that belongs to the film's own places or story. Nobody speaks, whispers, shouts or sings, since the voiceover is the only voice: show what the words do instead (a hand on a shoulder, a listener's face, a smile with the window down). The video model cannot keep an exact count above three: write a row, a ring or a scatter, or show three or fewer. An emblem space keeps its plain ground as described: place one or two solid symbols on it (light or mist alone on the empty ground is no emblem), never a shore, waves, sand, reeds or weather. Readable writing cannot be drawn: show a dial by its pointer, a screen by its glow, never numerals, lettering or an app's interface. An example character appears only within their own lines, and never alone in a place of the story's own people (the protagonist's car, her office lot): outside their lines show a recurring character or no person, and give an example their own place or a symbolic one. Keep each line's meaning and the narration's exact details.\n\n${lines.join('\n\n')}\n\nGive a new image for every line listed, and only for those.`;
+  const user = `${directionBlock}\n\n${castBlock}\n\n${full ? `${full}\n\n` : ''}IMAGES TO PLAN AGAIN: each image below has a problem. A person who is not one of the characters has no reference picture, so every shot draws a different stranger: show one of the characters by ID instead (a recurring character may stand in a symbolic location as the figure of a metaphor, looking exactly as in daily life), or an image with no person. An image in no location has no reference picture either: set it in one of the locations by ID (a pure symbol belongs in an emblem space); keep it in none only as a close detail of something that belongs to the film's own places or story. Nobody speaks, whispers, shouts or sings, since the voiceover is the only voice: show what the words do instead (a hand on a shoulder, a listener's face, a smile with the window down). The video model cannot keep an exact count above three: write a row, a ring or a scatter, or show three or fewer. An emblem space keeps its plain ground as described: place one or two solid symbols on it (light or mist alone on the empty ground is no emblem), never a shore, waves, sand, reeds or weather. Readable writing cannot be drawn: show a dial by its pointer, a screen by its glow, never numerals, lettering or an app's interface. An example character appears only within their own lines, and never alone in a place of the story's own people (the protagonist's car, her office lot): outside their lines show a recurring character or no person, and give an example their own place or a symbolic one; an example person from daily life never stands on an emblem space's plain ground. A figure the narration never names who lives only in the metaphors reads as a stranger: when the story has its own person, show that person crossing into the place, looking exactly as in daily life. A line that walks the viewer through the practice is lived in present-day daily life: in an everyday story place, by an example person or the story's person where the story has them (without acting out the story's turning point early), or as a close detail of daily life; never in a symbolic place or an emblem space. Keep each line's meaning and the narration's exact details.\n\n${lines.join('\n\n')}\n\nGive a new image for every line listed, and only for those.`;
   let res: ImagesResponse;
   try {
     res = await askJson<ImagesResponse>(SYSTEM_IMAGES, user, 'images', {
@@ -730,6 +769,8 @@ async function spreadCrowdedPlaces(params: {
   signal?: AbortSignal;
   /** 'final': once more after the variety pass, with the scenes known. */
   stage?: 'first' | 'final';
+  /** The lines the cut joins into one clip. */
+  clipGroups?: Array<[number, number]>;
 }): Promise<void> {
   const { placed, imagesByCue, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal } = params;
   const snapshot = placed();
@@ -757,7 +798,8 @@ async function spreadCrowdedPlaces(params: {
     .sort((a, b) => a - b)
     .map((cue) => {
       const around = [placeNote(cue - 1), placeNote(cue + 1)].filter(Boolean).join('; ');
-      return `[${cue}] ${cueText.get(cue) ?? ''}\n     image: ${imagesByCue[cue]}${around ? `\n     around it: ${around}` : ''}`;
+      const mates = clipMateNote(cue, params.clipGroups ?? [], imagesByCue, fixable);
+      return `[${cue}] ${cueText.get(cue) ?? ''}\n     image: ${imagesByCue[cue]}${around ? `\n     around it: ${around}` : ''}${mates ? `\n     clip: ${mates}` : ''}`;
     });
   const user = `${directionBlock}\n\n${castBlock}\n\nCROWDED PLACES: these symbolic locations or emblem spaces host too many images, so the film keeps returning to the same rooms:\n${crowded
     .map((p) => `- ${p.id} (${p.name}): ${p.count} of ${p.total} images, at most ${p.cap}`)
@@ -814,7 +856,7 @@ async function varyRepeatedImages(params: {
   signal?: AbortSignal;
 }): Promise<Treatment> {
   const { treatment, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal } = params;
-  const runs = repeatedImageRuns(treatment);
+  const runs = withNamedMotifLines(repeatedImageRuns(treatment), Object.fromEntries(storyCues.map((c) => [c.number, c.text])));
   if (runs.length === 0) return treatment;
   const cueText = new Map(storyCues.map((c) => [c.number, c.text]));
   const fixable = new Set(runs.flatMap((r) => r.vary ?? r.cues.slice(r.keep ?? 1)));
@@ -829,7 +871,9 @@ async function varyRepeatedImages(params: {
     const who = r.characterIds.length > 0 ? r.characterIds.join(', ') : `the ${r.subject ?? 'same thing'}, nobody in it`;
     const story = r.story
       ? `, the story's own place: each line is its own story event, so give each line marked (new) a cutaway that still shows that event, or the moment around it: the person's hands, the thing the line names (the phone face down on the seat), or that place's own things, window or weather`
-      : '';
+      : r.named
+        ? `, coming back from place to place: the ${r.subject} stays only on the lines whose narration names it, so give each line marked (new) that line's own claim without the ${r.subject} or anything that swings, sways or hangs in its place, set in a place that suits the line and has room`
+        : '';
     return `Lines ${r.first} to ${r.last} (${who}${r.locationId ? ` in ${r.locationId}` : ''}${story}):\n${lines.join('\n')}`;
   });
   const guard = placeShareGuard(treatment);
@@ -902,7 +946,7 @@ export function maybeRecutForTreatment(
   );
   onLog?.(
     'info',
-    `Cut redone so no clip spans two scenes${breaks.length > 0 ? ' or two places of its people' : ''}: ${oldCount} clips became ${newClips.length}`
+    `Cut redone so no clip spans two scenes${breaks.length > 0 ? ' or two places' : ''}: ${oldCount} clips became ${newClips.length}`
   );
   return {
     clips: newClips,

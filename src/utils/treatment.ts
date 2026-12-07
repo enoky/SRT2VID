@@ -410,6 +410,23 @@ export function symbolicPlaceTally(treatment: PlacedImages, beforeCue: number, t
   return `SYMBOLIC PLACES SO FAR (symbolic places and emblem spaces, with the images each has hosted; at most ${cap} each over the whole film of ${totalLines} lines, so prefer the less used, and stay in one for a passage of two to four lines rather than moving on every line):\n${rows.join('\n')}`;
 }
 
+/** A location's name without a kind written in front of it ("Emblem: Nocturnal Waters" -> "Nocturnal Waters"). */
+export function cleanLocationName(name: string): string {
+  return name.replace(/^\s*(?:emblem|symbolic|story)(?:\s+(?:space|place))?\s*[:\-\u2013\u2014]\s*/i, '').trim() || name.trim();
+}
+
+/**
+ * A location description without passing states, which every shot of the place would repeat: a charm that "hangs
+ * motionless" though the story keeps it swinging hangs, and a bob "swinging from" its rib hangs from it.
+ */
+export function withoutPassingStates(description: string): string {
+  return description
+    .replace(/\b(?:swinging|swaying|dangling)\s+(from|on|beneath|under|below)\b/gi, 'hanging $1')
+    .replace(/,?\s*\b(?:motionless|unmoving)\b/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 export function normalizeCharacterPronoun(pronoun: string | undefined): CharacterPronoun | undefined {
   const p = (pronoun || '').trim().toLowerCase();
   return p === 'he' || p === 'she' || p === 'they' ? p : undefined;
@@ -1434,9 +1451,9 @@ export function resolveImagePlaces(treatment: PlacedImages): Map<number, ImagePl
 }
 
 /**
- * Lines whose image shows people in another place than the line before it, which also shows people
- * (C1 standing tall in the boardroom, then C1 hunched in her car): the cut starts a new clip there when it
- * can, since one take can stage only one of the two.
+ * Lines whose image is set in another place than the line before it (C1 standing tall in the boardroom, then C1
+ * hunched in her car; the torches on the mist plain, then the sage in the colonnade): the cut starts a new clip there
+ * when it can, since one take can stage only one of the two and the other image would never reach the screen.
  */
 export function placeBreaks(treatment: PlacedImages): number[] {
   const places = resolveImagePlaces(treatment);
@@ -1449,8 +1466,7 @@ export function placeBreaks(treatment: PlacedImages): number[] {
     const before = places.get(cue - 1);
     const here = places.get(cue);
     if (!before || !here || before.locationId === here.locationId) continue;
-    const shows = (c: number) => charactersNamedIn(treatment.images[c] || '', treatment.characters).length > 0;
-    if (shows(cue - 1) && shows(cue)) breaks.push(cue);
+    breaks.push(cue);
   }
   return breaks;
 }
@@ -1541,7 +1557,10 @@ const RE_LANDSCAPE =
 
 // Readable writing the video model cannot draw: numerals, lettering, a screen's text or an app's interface.
 const RE_WRITING =
-  /\b(?:numerals?|digits|lettering|inscriptions?|inscribed (?:words|letters|text)|captions?|headlines?|subtitles?|spreadsheets?|(?:\w+ )?interfaces?|(?:on-?screen|screen|typed) (?:text|words)|text (?:on|across) (?:the |a )?(?:screen|page|display)|lines of text)\b/i;
+  /\b(?:numerals?|digits|lettering|inscriptions?|inscribed (?:words|letters|text)|captions?|headlines?|subtitles?|spreadsheets?|(?:\w+ )?interfaces?|(?:on-?screen|screen|typed) (?:text|words)|text (?:on|across) (?:the |a )?(?:screen|page|display)|lines of text|open (?:book|volume|tome|manuscript|ledger|journal|notebook|codex|pages)|(?:book|volume|tome|manuscript|ledger|journal|notebook|codex)s? (?:(?:lies|rests|sits|lays|stands|falls|lying|resting|sitting|laid|standing) )?(?:wide )?open|pages? (?:flutter|turn|riffle|flip)\w*|(?:unrolls?|unfurls?|unrolling|unfurling) (?:a|an|the|his|her|their) (?:\w+ )?scroll)\b/i;
+// A line that walks the viewer through the practice: an instruction at the start of a sentence or clause.
+const RE_PRACTICE_LINE =
+  /(?:^|[.!?;:]\s+|,\s+)(?:now\s+|then\s+|and\s+)?(?:take|name|give|rest|try|breathe|stand|notice|close|turn)\s/i;
 
 // What an emblem's empty ground is made of: light, air and sky, and the words that move or colour them. An emblem image
 // of only these and the ground's own words places nothing on the ground.
@@ -1599,7 +1618,9 @@ export function imagesToRedo(
   images: Record<number, string>,
   locations: TreatmentLocation[],
   characters: TreatmentCharacter[],
-  visualWorld?: string
+  visualWorld?: string,
+  /** Each line's narration, when known: a line that walks the viewer through the practice is shown in daily life. */
+  narration?: Record<number, string>
 ): ImageToRedo[] {
   const locIds = new Set(locations.map((l) => l.id.toUpperCase()));
   const locationById = new Map(locations.map((l) => [l.id.toUpperCase(), l]));
@@ -1619,6 +1640,26 @@ export function imagesToRedo(
     cues
       .filter((cue) => placeOf(cue)?.kind === 'story' && castOf(cue).some((c) => c.kind !== 'example'))
       .map((cue) => placeOf(cue)!.id.toUpperCase())
+  );
+  // The story's own people: recurring characters the images show in a story place. A recurring figure the narration
+  // never names and the images never bring into a story place is a stand-in nobody introduces (the seeker in the moss
+  // knit); with a story person to cross into the metaphors instead, the stand-in's images are planned again.
+  const inStoryPlace = (c: TreatmentCharacter) =>
+    cues.some((cue) => placeOf(cue)?.kind === 'story' && castOf(cue).includes(c));
+  const storyPeople = characters.filter((c) => c.kind !== 'example' && inStoryPlace(c));
+  // Named: by their full name (firstNamedCue), or by a word of it anywhere in the narration ("Hermes" for Hermes
+  // Trismegistus, "his student" for the Student). Judged only with the narration at hand.
+  const allSaid = narration ? Object.values(narration).join(' ') : '';
+  const namedInNarration = (c: TreatmentCharacter) =>
+    c.firstNamedCue !== undefined ||
+    (c.name || '')
+      .split(/[^A-Za-z'-]+/)
+      .filter((w) => w.length >= 4 && !/^(?:the|young|elder|older|great)$/i.test(w))
+      .some((w) => new RegExp(`(?<![\\w-])${escapeRegExp(w)}s?(?![\\w-])`, 'i').test(allSaid));
+  const standIns = new Set(
+    narration && storyPeople.length > 0
+      ? characters.filter((c) => c.kind !== 'example' && !namedInNarration(c) && !inStoryPlace(c)).map((c) => c.id)
+      : []
   );
   const tooManyPlaceless = visualWorld !== 'nature-macro' && placeless.length > Math.ceil(cues.length / 8);
   const locationNames = locations.map((l) => l.name.trim()).filter((name) => name.length > 3);
@@ -1652,6 +1693,20 @@ export function imagesToRedo(
       } else if (!isIntroducedBy(c, cue)) {
         reasons.push(`shows ${c.id} before the line that first names them (${c.firstNamedCue})`);
       }
+    }
+    for (const c of cast.filter((x) => standIns.has(x.id))) {
+      reasons.push(
+        `shows ${c.id}, a figure the narration never names, though the story has its own person (${storyPeople.map((p) => p.id).join(', ')}): show ${storyPeople[0].id} crossing into this place instead, or no person`
+      );
+    }
+    if (place?.kind === 'emblem') {
+      for (const c of cast.filter((x) => x.kind === 'example')) {
+        reasons.push(`puts ${c.id}, an example person from daily life, on the plain ground of ${place.id}, an emblem space: show them in their own everyday place`);
+      }
+    }
+    const said = narration?.[cue];
+    if (said && RE_PRACTICE_LINE.test(said.replace(/["“][^"”]*["”]/g, '')) && isMysticalKind(place?.kind)) {
+      reasons.push(`walks the viewer through the practice, but is set in ${place!.id}, ${place!.kind === 'emblem' ? 'an emblem space' : 'a symbolic place'}: show it lived in present-day daily life`);
     }
     if (place && cast.length > 0 && cast.every((c) => c.kind === 'example') && storyPeoplesPlaces.has(place.id.toUpperCase())) {
       reasons.push(`puts ${cast.map((c) => c.id).join(' and ')}, from an example, alone in ${place.id}, a place of the story's own people`);
@@ -1714,6 +1769,8 @@ export interface RepeatedImageRun {
   vary?: number[];
   /** The story's own people in its own place, each line its own event: the new images are cutaways that keep it. */
   story?: boolean;
+  /** A thing that keeps coming back from place to place: it stays only on the lines whose narration names it. */
+  named?: boolean;
 }
 
 // Things that read as one motif on screen, whatever the image calls them: a plumb bob is the pendulum again.
@@ -1723,6 +1780,8 @@ const OBJECT_FAMILIES: Record<string, string> = {
   metronome: 'pendulum',
   bob: 'pendulum',
 };
+// A weight swinging by itself: "a silver sphere sways through the indigo air" is the pendulum by another name.
+const RE_SWINGING_WEIGHT = /\b(?:spheres?|orbs?|weights?|balls?)\b[^.]{0,40}\b(?:swings?|swinging|sways?|swaying)\b|\b(?:swinging|swaying) (?:\w+ )?(?:spheres?|orbs?|weights?|balls?)\b/i;
 
 /**
  * Stretches of images without people that keep showing the same thing in the same place ("the pendulum sweeps"
@@ -1759,6 +1818,11 @@ function repeatedObjectRuns(
       placeWords(raw).filter((w) => (w.length >= 4 || OBJECT_FAMILIES[w]) && !w.endsWith('ly') && !lookWords.has(w) && !/^l\d+$/.test(w))
     );
     const motifs = new Set([...words].map((w) => OBJECT_FAMILIES[w] ?? w));
+    // A place built around the thing (the Hall of the Pendulum) shows it in every image there, whatever the image
+    // calls it (the bob, the cable's shadow), and a sphere swinging on its own is the pendulum again.
+    const home = locationId ? treatment.locations.find((l) => l.id === locationId) : undefined;
+    for (const w of placeWords(`${home?.name ?? ''}`)) if (OBJECT_FAMILIES[w]) motifs.add(OBJECT_FAMILIES[w]);
+    if (RE_SWINGING_WEIGHT.test(raw)) motifs.add('pendulum');
     for (const w of motifs) anywhere.set(w, [...(anywhere.get(w) ?? []), cue]);
     if (!locationId || storyPlaces.has(locationId)) continue;
     const byWord = byPlace.get(locationId) ?? new Map<string, number[]>();
@@ -1872,6 +1936,28 @@ export function repeatedImageRuns(treatment: Treatment, count = 3, gap = 2, obje
   }
   runs.push(...repeatedObjectRuns(treatment, places, imageCues, storyPlaces, count, objectGap));
   return runs.sort((a, b) => a.first - b.first);
+}
+
+/** Whether a line's narration names a run's thing, or another word for it ("the pendulum-swing", "a plumb line"). */
+function narrationNamesSubject(subject: string, text: string): boolean {
+  const words = new Set([subject, ...Object.entries(OBJECT_FAMILIES).filter(([, f]) => f === subject).map(([w]) => w)]);
+  if (subject === 'pendulum') ['swing', 'swinging', 'swung'].forEach((w) => words.add(w));
+  const stems = new Set(placeWords(text));
+  return [...words].some((w) => stems.has(placeWordStem(w)));
+}
+
+/**
+ * A thing that keeps coming back from place to place (the pendulum at 42, 45, 48 and 52) belongs on the lines whose
+ * narration names it: those keep it, with the stretch's first image, and only the others get new images. Without
+ * the narration, a motif stretch keeps its first two images. A stretch with nothing left to change is dropped.
+ */
+export function withNamedMotifLines(runs: RepeatedImageRun[], narration: Record<number, string>): RepeatedImageRun[] {
+  return runs.flatMap((r) => {
+    if (r.locationId || r.keep !== 2 || !r.subject) return [r];
+    const subject = r.subject;
+    const vary = r.cues.filter((c, i) => i > 0 && !narrationNamesSubject(subject, narration[c] ?? ''));
+    return vary.length > 0 ? [{ ...r, vary, named: true }] : [];
+  });
 }
 
 /** The planned images of a clip's lines, in order, with repeated images given once. */
@@ -2446,7 +2532,7 @@ export function buildSceneUserMessage(params: {
     const unnamedFigure =
       sceneCast.length > 0
         ? `nobody, unless the image shows a person or figure: then that is ${sceneCast.map(characterPhrase).join(' or ')}`
-        : 'nobody (no person, only hands or a figure if the image itself names them)';
+        : 'nobody (no person; only hands, if the image itself names them)';
     // In a story place, nobody on screen is not nobody there: Lena is still in her car while a line about a lantern
     // plays on its charm, so the shot frames the car's things, never her empty seat.
     // An image that already shows an unnamed figure ("a lone figure leans back") is that person, not an empty shot.
@@ -2475,7 +2561,10 @@ export function buildSceneUserMessage(params: {
     const actions = actionBudget(clip.actualSeconds);
     const actionsField = ` | actions: at most ${actions}`;
     const facts = setting?.kind === 'story' && !open ? storyFacts(treatment, setting.id, clip.lastCue) : [];
-    const factsField = facts.length > 0 ? ` | story so far here (keep true unless this clip's beats change it): ${facts.join('; ')}` : '';
+    const factsField =
+      facts.length > 0
+        ? ` | story so far here (keep true unless this clip's beats change it; show one only when this clip's beats name it): ${facts.join('; ')}`
+        : '';
 
     const hookTag = isHook ? ' | [OPENING HOOK]' : '';
     const partSuffix =

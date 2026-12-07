@@ -737,6 +737,54 @@ export function absentFigureIssues(prompt: string): ClipIssue[] {
   ];
 }
 
+// Someone a shot brings in on its own: a lone figure, a scholar at the far edge, an unseen presence moving things.
+const RE_STRANGER = new RegExp(
+  [
+    "\\b(?:a|an|the|one|two|three|several|some|another)\\s+(?:[a-z'-]+\\s+){0,3}?(?:figures?|person|man|woman|men|women|strangers?|scholars?|monks?|pilgrims?|travell?ers?|wanderers?|onlookers?|passers?-?by|passer-?by|silhouette of (?:a|an|the) (?:[a-z'-]+\\s+){0,3}?(?:figure|person|man|woman|scholar|monk))\\b",
+    '\\b(?:someone|somebody)\\b',
+    '\\b(?:unseen|invisible|ghostly) (?:presence|hands?|figures?)\\b',
+  ].join('|'),
+  'gi'
+);
+// Words before a match that make it no person: a statue's figure, a figure of eight, a negation.
+const RE_NOT_A_PERSON_BEFORE = /\b(?:no|not|without|never|nor)\s+(?:a\s+|any\s+|a\s+single\s+|one\s+)?$|\b(?:carved|stone|bronze|marble|wooden|clay|painted|sculpted|statue|geometric|golden|gilded|porcelain|chess|cardboard)\s+(?:[a-z'-]+\s+){0,1}$/i;
+
+/** Whether a prompt names one of the cast: by tag, by name, or by ID. */
+function namesCharacter(text: string, characters: TreatmentCharacter[]): boolean {
+  const lower = text.toLowerCase();
+  return characters.some((c) => {
+    const tag = (c.tag || '').trim().toLowerCase();
+    if (tag && lower.includes(tag)) return true;
+    if (c.id && new RegExp(`\\b${escapeRegExp(c.id)}\\b`).test(text)) return true;
+    const name = (c.name || '').trim();
+    return Boolean(name) && new RegExp(`\\b${escapeRegExp(name)}\\b`, 'i').test(text);
+  });
+}
+
+/**
+ * A shot with none of the cast that brings someone in anyway ("a tiny silhouette of a solitary cloaked scholar",
+ * "an unseen presence lets the cylinder settle"): the video model draws a stranger the story never has. A shot of the
+ * cast may call them a figure or a silhouette, so only a shot naming none of them counts.
+ */
+export function strangerIssues(prompt: string, characters: TreatmentCharacter[]): ClipIssue[] {
+  // Without a cast (no treatment) the prompts place whoever they need.
+  if (characters.length === 0 || namesCharacter(prompt, characters)) return [];
+  for (const m of prompt.matchAll(RE_STRANGER)) {
+    const before = prompt.slice(Math.max(0, (m.index ?? 0) - 40), m.index ?? 0);
+    if (RE_NOT_A_PERSON_BEFORE.test(before)) continue;
+    // "a carved stone figure" is a statue.
+    if (/figures?$/i.test(m[0]) && /\b(?:carved|stone|bronze|marble|statue|geometric|wooden|clay)\b/i.test(m[0])) continue;
+    return [
+      {
+        rule: 'stranger',
+        severity: 'error',
+        message: `brings in someone the story does not have ("${m[0].trim()}"); this shot has none of the cast, so show no person at all (only hands, where the image names them).`,
+      },
+    ];
+  }
+  return [];
+}
+
 // A first frame is one instant: a camera move, a "then" or a sound belongs to the motion prompt.
 const RE_FRAME_MOTION =
   /\b(?:push(?:es|ing)? in|pull(?:s|ing)? back|zoom(?:s|ing)?|dolly|dollies|cranes? up|camera (?:moves|glides|drifts|pushes|pulls|pans|tilts|tracks|holds|follows|rises|sweeps)|(?:slowly|gradually) (?:pans|tilts|tracks)|then|begins? to|starts? to|gradually|audio:)/i;
@@ -746,7 +794,11 @@ const FRAME_SKIP = new Set(['missing', 'static', 'too_thin', 'too_long', 'long',
  * Problems of a clip's first frame, a still picture: the prompt's rules that suit a still (no location names,
  * counts, quality words or absent people), plus no motion and a length that places everyone.
  */
-export function frameIssues(frame: string, seconds: number, opts: { fixedStyle?: boolean; locations?: TreatmentLocation[]; look?: TreatmentLook; forReferences?: boolean; facts?: string } = {}): ClipIssue[] {
+export function frameIssues(
+  frame: string,
+  seconds: number,
+  opts: { fixedStyle?: boolean; locations?: TreatmentLocation[]; look?: TreatmentLook; forReferences?: boolean; facts?: string; characters?: TreatmentCharacter[] } = {}
+): ClipIssue[] {
   const text = (frame || '').trim();
   if (!text) {
     return [{ rule: 'frame_missing', severity: 'error', message: 'first frame: missing; write the still picture the clip opens on.' }];
@@ -755,6 +807,7 @@ export function frameIssues(frame: string, seconds: number, opts: { fixedStyle?:
     ...issues(text, seconds).filter((i) => !FRAME_SKIP.has(i.rule)),
     ...locationNameIssues(text, opts.locations || []),
     ...absentFigureIssues(text),
+    ...(opts.characters ? strangerIssues(text, opts.characters) : []),
     ...lightAndViewIssues(text),
     ...(opts.forReferences ? lookWordIssues(text, opts.look) : []),
     ...(opts.facts ? storyFactIssues(text, opts.facts) : []),
@@ -823,6 +876,7 @@ export function checkSceneClips(
       clipIssues.push(...recitedSettingIssues(trimmed, locations));
       clipIssues.push(...lightAndViewIssues(trimmed));
       clipIssues.push(...absentFigureIssues(trimmed));
+      clipIssues.push(...strangerIssues(trimmed, characters));
       if (clip.writtenForReferences) clipIssues.push(...lookWordIssues(trimmed, context.look));
       const ctx = context.clipContext?.(clip);
       if (clip.writtenForFirstFrame) {
@@ -833,6 +887,7 @@ export function checkSceneClips(
             look: context.look,
             forReferences: clip.writtenForReferences,
             facts: ctx ? [ctx.story, ...ctx.facts].join('. ') : undefined,
+            characters,
           })
         );
       }

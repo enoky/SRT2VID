@@ -56,8 +56,9 @@ const RE_META =
 
 // Calibrated for Everyday Hermetics: blocks unfilmable spiritual buzzwords while allowing
 // physically grounded surreal imagery (e.g. geometric shadows, prismatic light, lattice patterns).
+// "Polarity" is not flagged: it is one of the Kybalion's seven principles, which a prompt may name.
 const RE_ABSTRACT =
-  /\b(frequenc\w+|polarit\w+|astral|auras?|ethereal|energ(?:y|ies)|transcend\w*|vibrational|chakras?|planes? of (?:light|existence|being|mind|matter|reality|consciousness)|pure light|infinite light|metaphysical|cosmic (?:energy|energies|vibration\w*|aura|consciousness|void)|mystical (?:energy|glow|light)|spiritual (?:energy|glow|aura))\b/gi;
+  /\b(frequenc\w+|astral|auras?|ethereal|energ(?:y|ies)|transcend\w*|vibrational|chakras?|planes? of (?:light|existence|being|mind|matter|reality|consciousness)|pure light|infinite light|metaphysical|cosmic (?:energy|energies|vibration\w*|aura|consciousness|void)|mystical (?:energy|glow|light)|spiritual (?:energy|glow|aura))\b/gi;
 
 const BUZZWORDS = String.raw`\b(cinematic|stunning|breathtaking|masterpiece|hyperrealistic|photorealistic|ultra[- ]detailed|award[- ]winning|4k|8k)\b`;
 const RE_BUZZWORDS = new RegExp(BUZZWORDS, 'i');

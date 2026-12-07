@@ -1010,6 +1010,10 @@ test('Calibrated checker permits grounded surrealism while blocking unfilmable j
   );
   assert.ok(jargonIssues.some((i) => i.rule === 'abstract' && i.severity === 'error'));
 
+  // "Polarity", a Kybalion principle, is not flagged as jargon.
+  const polarityIssues = issues('A brass balance beam tips between a hot coal and a shard of ice, showing polarity as the scale settles.', 8);
+  assert.ok(!polarityIssues.some((i) => i.rule === 'abstract'), JSON.stringify(polarityIssues));
+
   // LTX 2.5 buzzwords & modular tag headers trigger errors
   const badLtxIssues = issues(
     'Subject: A cinematic 4k masterpiece shot of rainwater running down stone in stunning golden dusk light.',

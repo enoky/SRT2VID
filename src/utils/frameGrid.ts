@@ -51,6 +51,14 @@ export function nearestLegalFrames(f: number, grid: FrameGridSpec = getFrameGrid
   return Math.min(maxFrames, high);
 }
 
+/** The shortest legal count of at least f frames, or the grid maximum when f is longer than that. */
+export function legalFramesAtLeast(f: number, grid: FrameGridSpec = getFrameGrid()): number {
+  const { minFrames, maxFrames, step, offset } = grid;
+  if (!Number.isFinite(f) || f <= minFrames) return minFrames;
+  if (f >= maxFrames) return maxFrames;
+  return Math.min(maxFrames, Math.ceil((f - offset) / step) * step + offset);
+}
+
 export function maxCutFrames(maxSeconds: number, grid: FrameGridSpec = getFrameGrid()): number {
   const safeMax = Number.isFinite(maxSeconds) && maxSeconds > 0 ? maxSeconds : 15;
   return Math.min(nearestLegalFrames(Math.round(safeMax * FPS), grid), grid.maxFrames);

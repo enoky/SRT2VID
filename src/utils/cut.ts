@@ -7,7 +7,7 @@ import type {
   CutSettings,
   SrtCue,
 } from '../types';
-import { getFrameGrid, maxCutFrames, nearestLegalFrames } from './frameGrid';
+import { getFrameGrid, legalFramesAtLeast, maxCutFrames, nearestLegalFrames } from './frameGrid';
 
 interface CueSlot {
   cue: SrtCue;
@@ -68,15 +68,18 @@ export function planCut(
     };
   }
 
-  // 1. Compute cue slots
+  // 1. Compute cue slots. The video starts at 0:00 with the audio, so the first slot covers the quiet before
+  // the first line; the last slot runs on past the last line by the end gap, the quiet the audio is padded with.
+  const endGapSeconds = Math.max(0, Number(cutSettings.endGapSeconds) || 0);
   const slots: CueSlot[] = cues.map((cue, idx) => {
-    const slotStart = cue.start;
+    const slotStart = idx === 0 ? 0 : cue.start;
     let slotEnd: number;
     if (cutSettings.absorbPauses && idx < cues.length - 1) {
       slotEnd = Math.max(slotStart, cues[idx + 1].start);
     } else {
       slotEnd = Math.max(slotStart, cue.end);
     }
+    if (idx === cues.length - 1) slotEnd += endGapSeconds;
     return {
       cue,
       slotStart,
@@ -285,8 +288,11 @@ export function planCut(
 
     for (let partIndex = 1; partIndex <= partTotal; partIndex++) {
       const want = cutSettings.correctDrift ? partTarget - drift : partTarget;
-      const rawFrames = Math.round(want * FPS);
-      const nearest = nearestLegalFrames(rawFrames, grid);
+      // The last clip rounds up, so the video never ends before the audio: the joiner trims what runs over.
+      // (The tolerance keeps float noise in an exact frame count from adding a frame.)
+      const isLastClip = group === groups[groups.length - 1] && partIndex === partTotal;
+      const rawFrames = isLastClip ? Math.ceil(want * FPS - 1e-6) : Math.round(want * FPS);
+      const nearest = isLastClip ? legalFramesAtLeast(rawFrames, grid) : nearestLegalFrames(rawFrames, grid);
       const frames = Math.min(nearest, maxFramesAllowed);
       if (nearest > maxFramesAllowed || rawFrames > maxFramesAllowed) {
         clampedCount++;

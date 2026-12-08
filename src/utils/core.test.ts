@@ -247,6 +247,12 @@ test('The cut covers the quiet before the first line and after the last, and nev
     assert.ok(over >= 0 && over < grid.step / 24, `${frameGrid}: video ends ${over}s past the audio`);
   }
 
+  // Less than half a frame past a legal count still rounds up: 5.062 s is 121.488 frames, so 129, not 121
+  const tight = [{ number: 1, start: 0.5, end: 3.062, text: 'Only line.' }];
+  const tightCut = planCut(tight, { ...DEFAULT_CUT_SETTINGS, endGapSeconds: 2 }, noBranding);
+  assert.equal(tightCut.clips[0].frames, 129);
+  assert.ok(tightCut.clips[0].timelineOut >= 5.062);
+
   // A run saved before the end gap existed still ends on the last line
   const { endGapSeconds: _unused, ...oldSettings } = DEFAULT_CUT_SETTINGS;
   const oldCut = planCut(cues, oldSettings, noBranding);

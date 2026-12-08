@@ -288,9 +288,10 @@ export function planCut(
 
     for (let partIndex = 1; partIndex <= partTotal; partIndex++) {
       const want = cutSettings.correctDrift ? partTarget - drift : partTarget;
-      const rawFrames = Math.round(want * FPS);
       // The last clip rounds up, so the video never ends before the audio: the joiner trims what runs over.
+      // (The tolerance keeps float noise in an exact frame count from adding a frame.)
       const isLastClip = group === groups[groups.length - 1] && partIndex === partTotal;
+      const rawFrames = isLastClip ? Math.ceil(want * FPS - 1e-6) : Math.round(want * FPS);
       const nearest = isLastClip ? legalFramesAtLeast(rawFrames, grid) : nearestLegalFrames(rawFrames, grid);
       const frames = Math.min(nearest, maxFramesAllowed);
       if (nearest > maxFramesAllowed || rawFrames > maxFramesAllowed) {

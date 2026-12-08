@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
-import { AlertCircle, Archive, CheckCircle2, Users } from 'lucide-react';
+import { AlertCircle, AlertTriangle, Archive, CheckCircle2, Eye, Users } from 'lucide-react';
 import { REF2VA_MODEL_SUGGESTIONS, REFERENCE_IMAGE_MODEL_SUGGESTIONS } from '../constants';
 import type { ClipRecord, ExportSettings, RunRecord, StoryboardSettings, StyleSettings } from '../types';
 import { buildManifestCsv, buildManifestJson, sanitizeFileStem } from '../utils/exporter';
 import { STORYBOARD_FILE, buildStoryboard, checkStoryboard, resolveStoryboardSettings } from '../utils/storyboard';
+import { auditStoryboard } from '../utils/storyboardAudit';
 import { HelpPopover } from './HelpPopover';
+import { StoryboardInspector } from './StoryboardInspector';
 
 interface StoryboardCardProps {
   run: RunRecord;
@@ -14,6 +16,9 @@ interface StoryboardCardProps {
   onUpdateExportSettings: (next: ExportSettings) => void;
   /** Number of clips with errors, missing prompts or illegal frame counts. */
   clipProblemCount: number;
+  isBusy: boolean;
+  onJumpToClip: (clipIndex: number) => void;
+  onFixBindings: (problems: Map<number, string[]>) => void;
 }
 
 const inputClass =
@@ -46,8 +51,12 @@ export function StoryboardCard({
   styleSettings,
   onUpdateExportSettings,
   clipProblemCount,
+  isBusy,
+  onJumpToClip,
+  onFixBindings,
 }: StoryboardCardProps) {
   const [zipping, setZipping] = useState(false);
+  const [inspecting, setInspecting] = useState(false);
   const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const settings = resolveStoryboardSettings(exportSettings);
 
@@ -59,6 +68,12 @@ export function StoryboardCard({
     () => (run.treatment && clips.length > 0 ? buildStoryboard(run, clips, exportSettings, styleSettings) : null),
     [run, clips, exportSettings, styleSettings]
   );
+
+  const findings = useMemo(
+    () => (preview && run.treatment ? auditStoryboard(preview, clips, run.treatment) : []),
+    [preview, clips, run.treatment]
+  );
+  const flaggedClipCount = useMemo(() => new Set(findings.map((f) => f.clipIndex)).size, [findings]);
 
   const download = async (force: boolean) => {
     setMessage(null);
@@ -243,6 +258,45 @@ export function StoryboardCard({
             </span>
           </div>
         )
+      )}
+
+      {preview && run.treatment && (
+        <div className="space-y-2 border-t border-[#EAE5DA] dark:border-[#26232C] pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            {flaggedClipCount > 0 ? (
+              <span className="inline-flex items-start gap-1.5 text-amber-800 dark:text-amber-300">
+                <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" aria-hidden="true" />
+                Binding check: {flaggedClipCount} clip{flaggedClipCount === 1 ? '' : 's'} would leave a reference picture
+                unbound, unused or missing.
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
+                <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                Binding check: every reference picture is bound in every clip.
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => setInspecting((v) => !v)}
+              aria-expanded={inspecting}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-[#D4CEC2] dark:border-[#34303B] hover:bg-[#F3EFE7] dark:hover:bg-[#232028] px-4 py-2 text-sm font-medium text-[#1C1917] dark:text-[#EDE8DF] whitespace-nowrap shrink-0"
+            >
+              <Eye className="h-4 w-4" aria-hidden="true" />
+              {inspecting ? 'Hide storyboard' : 'Inspect storyboard'}
+            </button>
+          </div>
+          {inspecting && (
+            <StoryboardInspector
+              result={preview}
+              clips={clips}
+              treatment={run.treatment}
+              findings={findings}
+              isBusy={isBusy}
+              onJumpToClip={onJumpToClip}
+              onFixBindings={onFixBindings}
+            />
+          )}
+        </div>
       )}
 
       {message && (

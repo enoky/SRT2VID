@@ -230,6 +230,26 @@ function containsPhrase(haystackLower: string, phrase: string): boolean {
   return new RegExp(`(^|[^a-z0-9])${escapeRegExp(p)}([^a-z0-9]|$)`).test(haystackLower);
 }
 
+/**
+ * How many of a tag's distinctive words a prompt holds, out of how many it has: the measure the clip scanner's
+ * loose match uses, for the storyboard check to tell a slightly altered tag from a person who is not there.
+ */
+export function tagWordMatch(prompt: string, tag: string): { matched: number; total: number } {
+  const promptWords = new Set(words(prompt));
+  const distinctive = Array.from(new Set(words(tag).filter((w) => w.length >= 4 && !TAG_STOPWORDS.has(w))));
+  return { matched: distinctive.filter((w) => promptWords.has(w)).length, total: distinctive.length };
+}
+
+/** Whether a prompt names a character exactly, by tag, name or id, as the clip scanner counts it. */
+export function namesCharacterExactly(prompt: string, character: TreatmentCharacter): boolean {
+  const lower = (prompt || '').toLowerCase();
+  return (
+    containsPhrase(lower, character.tag) ||
+    containsPhrase(lower, character.name) ||
+    new RegExp(`(^|[^A-Za-z0-9])${escapeRegExp(character.id)}([^A-Za-z0-9]|$)`).test(prompt || '')
+  );
+}
+
 /** Share of the tag's distinctive words found in the prompt. */
 function tagOverlap(promptWords: Set<string>, tag: string): number {
   const distinctive = Array.from(new Set(words(tag).filter((w) => w.length >= 4 && !TAG_STOPWORDS.has(w))));

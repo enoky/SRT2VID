@@ -270,7 +270,7 @@ export interface ClipRecord extends CutClipPlan {
 }
 
 /** What replaced a version of a clip's prompt. */
-export type ClipChangeReason = 'edit' | 'regenerate' | 'retry' | 'fix' | 'convert' | 'scene' | 'reset' | 'restore';
+export type ClipChangeReason = 'edit' | 'regenerate' | 'retry' | 'fix' | 'convert' | 'scene' | 'binding' | 'reset' | 'restore';
 
 /** One earlier version of a clip's prompt, to restore without another call. */
 export interface ClipSnapshot {

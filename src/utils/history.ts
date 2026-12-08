@@ -115,6 +115,7 @@ export const CHANGE_REASON_LABELS: Record<ClipChangeReason, string> = {
   fix: 'Fix flagged',
   convert: 'Convert format',
   scene: 'Regenerate scene',
+  binding: 'Fix bindings',
   reset: 'Reset unedited',
   restore: 'a restore',
 };

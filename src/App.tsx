@@ -487,8 +487,8 @@ export default function App() {
    * branded clips are never touched, and a scene whose call fails keeps its prompts.
    */
   const handleRepair = async (
-    kind: 'failed' | 'flagged' | 'convert' | 'scene',
-    options: { sceneNumber?: number; includeWarnings?: boolean } = {}
+    kind: 'failed' | 'flagged' | 'convert' | 'scene' | 'binding',
+    options: { sceneNumber?: number; includeWarnings?: boolean; problems?: Map<number, string[]> } = {}
   ) => {
     const curRun = activeRunRef.current;
     if (!curRun?.treatment) return;
@@ -496,8 +496,8 @@ export default function App() {
     const mode = promptModeFor(curRun);
     const failed = new Set(failedClips(activeClipsRef.current).map((c) => c.index));
     const mismatched = new Set(promptModeMismatches(activeClipsRef.current, mode).convertible.map((c) => c.index));
-    const what = { failed: 'Retry', flagged: 'Fix', convert: 'Convert', scene: 'Regenerate' }[kind];
-    const reason = ({ failed: 'retry', flagged: 'fix', convert: 'convert', scene: 'scene' } as const)[kind];
+    const what = { failed: 'Retry', flagged: 'Fix', convert: 'Convert', scene: 'Regenerate', binding: 'Bindings' }[kind];
+    const reason = ({ failed: 'retry', flagged: 'fix', convert: 'convert', scene: 'scene', binding: 'binding' } as const)[kind];
     const before = activeClipsRef.current;
     const batch = newBatchId();
     const record = (after: ClipRecord[]) => recordChanges(before, after, reason, { batch });
@@ -512,6 +512,8 @@ export default function App() {
           return mismatched.has(clip.index) ? [convertProblem(clip, mode), ...(flagProblems(clip) ?? [])] : null;
         case 'scene':
           return sceneNumberOf(clip, treatment) === options.sceneNumber ? regenerateProblems(clip) : null;
+        case 'binding':
+          return options.problems?.get(clip.index) ?? null;
       }
     };
 
@@ -523,6 +525,7 @@ export default function App() {
       flagged: 'Fixing flagged clips…',
       convert: 'Converting clips to the current format…',
       scene: `Regenerating scene ${options.sceneNumber}…`,
+      binding: 'Fixing cast bindings…',
     }[kind];
     setRunningLabel(label);
     appendLog('info', label);
@@ -545,7 +548,7 @@ export default function App() {
       });
       const recorded = record(result.clips);
       const latest = activeRunRef.current || curRun;
-      const batchLabel = kind === 'scene' ? `Regenerate scene ${options.sceneNumber}` : { failed: 'Retry failed', flagged: 'Fix flagged', convert: 'Convert format' }[kind];
+      const batchLabel = kind === 'scene' ? `Regenerate scene ${options.sceneNumber}` : { failed: 'Retry failed', flagged: 'Fix flagged', convert: 'Convert format', binding: 'Fix bindings' }[kind];
       await persistRunState(
         clipsInBatch(recorded, batch).length > 0 ? { ...latest, lastBatch: { id: batch, label: batchLabel, at: new Date().toISOString() } } : latest,
         recorded
@@ -1099,6 +1102,10 @@ export default function App() {
                 onUpdateExportSettings={handleUpdateExportSettings}
                 onGoToSetup={() => setActiveTab('setup')}
                 onJumpToClip={handleJumpToClip}
+                isBusy={isRunning}
+                onFixBindings={(problems) => {
+                  void handleRepair('binding', { problems });
+                }}
               />
             )}
           </>

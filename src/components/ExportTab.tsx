@@ -33,6 +33,10 @@ interface ExportTabProps {
   onGoToSetup: () => void;
   /** Opens the Clips tab at this clip. */
   onJumpToClip: (clipIndex: number) => void;
+  /** A Gemini job is running: no rewrite can start meanwhile. */
+  isBusy: boolean;
+  /** Rewrites clips so each pictured person is named by their exact tag (never hand-edited clips). */
+  onFixBindings: (problems: Map<number, string[]>) => void;
 }
 
 interface GeneratedBundle {
@@ -65,6 +69,8 @@ export function ExportTab({
   onUpdateExportSettings,
   onGoToSetup,
   onJumpToClip,
+  isBusy,
+  onFixBindings,
 }: ExportTabProps) {
   const [bundle, setBundle] = useState<GeneratedBundle | null>(null);
   const [brandingQueueStr, setBrandingQueueStr] = useState<string | null>(null);
@@ -455,6 +461,9 @@ export function ExportTab({
         styleSettings={styleSettings}
         onUpdateExportSettings={onUpdateExportSettings}
         clipProblemCount={problems.length}
+        isBusy={isBusy}
+        onJumpToClip={onJumpToClip}
+        onFixBindings={onFixBindings}
       />
 
       {/* Downloads & Preview Card */}

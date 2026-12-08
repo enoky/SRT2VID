@@ -1,5 +1,5 @@
 {
-  "name": "LTX Prompt Queue",
+  "name": "SRT2VID Prompt Queue",
   "description": "Turn narration subtitle files (.srt) into structured LTX-2 text-to-video prompt queues for WanGP with frame-accurate drift correction, AI film direction, quality checks, and manifest export.",
   "requestFramePermissions": [],
   "majorCapabilities": [

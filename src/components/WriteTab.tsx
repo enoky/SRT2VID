@@ -11,8 +11,11 @@ import {
   Square,
   Trash2,
   MapPin,
+  Wrench,
 } from 'lucide-react';
-import type { ClipRecord, RunRecord } from '../types';
+import type { ClipRecord, FrameGridId, RunRecord } from '../types';
+import { getFrameGrid } from '../utils/frameGrid';
+import { failedClips, flaggedClips, promptModeMismatches, type PromptMode } from '../utils/repair';
 import { placeShareWarnings, poseTagWarnings, serializeTreatment, standInWarnings } from '../utils/treatment';
 import { checkpointStages, describeCheckpoint } from '../utils/treatmentCheckpoint';
 import { HelpPopover } from './HelpPopover';
@@ -37,6 +40,14 @@ interface WriteTabProps {
   onClearTreatment: () => void;
   /** Gives the story places without one a layout and camera views, keeping the rest of the treatment. */
   onLayOutPlaces: () => void;
+  /** The format prompts are written in now (first frames apply on MiniMax H3 runs only). */
+  promptMode: PromptMode;
+  /** The storyboard's first-frames switch as set, whatever the grid. */
+  storyboardFirstFrames: boolean;
+  gridId: FrameGridId;
+  onSetPromptMode: (patch: Partial<{ firstFrames: boolean; writeForReferences: boolean }>) => void;
+  /** Rewrites failed clips, flagged clips, or clips written in another format; never hand-edited or branded ones. */
+  onRepair: (kind: 'failed' | 'flagged' | 'convert', options?: { includeWarnings?: boolean }) => void;
 }
 
 export function WriteTab({
@@ -55,7 +66,18 @@ export function WriteTab({
   onSaveTreatmentText,
   onClearTreatment,
   onLayOutPlaces,
+  promptMode,
+  storyboardFirstFrames,
+  gridId,
+  onSetPromptMode,
+  onRepair,
 }: WriteTabProps) {
+  const [fixWarningsToo, setFixWarningsToo] = useState(false);
+  const grid = getFrameGrid(gridId);
+  const firstFramesAvailable = grid.id === 'minimax_h3';
+  const failedCount = useMemo(() => failedClips(clips).length, [clips]);
+  const flaggedCount = useMemo(() => flaggedClips(clips, fixWarningsToo).length, [clips, fixWarningsToo]);
+  const mismatches = useMemo(() => promptModeMismatches(clips, promptMode), [clips, promptMode]);
   const placesToLayOut = (run?.treatment?.locations || []).filter((l) => l.kind === 'story' && !(l.layout || '').trim()).length;
   const [treatmentDraft, setTreatmentDraft] = useState('');
   const [treatmentFeedback, setTreatmentFeedback] = useState<{
@@ -158,6 +180,68 @@ export function WriteTab({
           />
         </div>
 
+        {/* The format prompts are written in: the storyboard's switches, here before any prompt is written */}
+        <div className="mb-4 pb-4 border-b border-[#EAE5DA] dark:border-[#26232C] space-y-2 text-sm">
+          <p className="text-[#1C1917] dark:text-[#F2EDE4]">
+            <span className="font-medium">Prompt format</span>
+            <span aria-hidden="true" className="text-[#A8A29E]"> · </span>
+            <span>{grid.label}</span>
+            <span aria-hidden="true" className="text-[#A8A29E]"> · </span>
+            <span>{promptMode.firstFrames ? 'first frame + motion' : 'whole shot'}</span>
+            <span aria-hidden="true" className="text-[#A8A29E]"> · </span>
+            <span>{promptMode.references ? 'cast named by tag (from reference pictures)' : 'cast described in full'}</span>
+          </p>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+            <label className={`inline-flex min-h-[40px] items-center gap-2 ${firstFramesAvailable ? 'cursor-pointer' : 'opacity-60'}`}>
+              <input
+                type="checkbox"
+                className="h-4 w-4 accent-[#9A742B]"
+                checked={firstFramesAvailable && storyboardFirstFrames}
+                disabled={isRunning || !firstFramesAvailable}
+                onChange={(e) => onSetPromptMode({ firstFrames: e.target.checked })}
+              />
+              <span>
+                First frames
+                {!firstFramesAvailable && <span className="text-[#78716C] dark:text-[#A69F93]"> (MiniMax H3 runs only)</span>}
+              </span>
+            </label>
+            <label className="inline-flex min-h-[40px] items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                className="h-4 w-4 accent-[#9A742B]"
+                checked={promptMode.references}
+                disabled={isRunning}
+                onChange={(e) => onSetPromptMode({ writeForReferences: e.target.checked })}
+              />
+              <span>Cast from reference pictures</span>
+            </label>
+          </div>
+          {mismatches.convertible.length + mismatches.manual.length > 0 && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-amber-800 dark:text-amber-300">
+              <span className="inline-flex items-start gap-1.5">
+                <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" aria-hidden="true" />
+                <span>
+                  {mismatches.convertible.length > 0 &&
+                    `${mismatches.convertible.length} clip${mismatches.convertible.length === 1 ? ' was' : 's were'} written in another format.`}
+                  {mismatches.manual.length > 0 &&
+                    ` ${mismatches.manual.length} hand-edited clip${mismatches.manual.length === 1 ? '' : 's'} also differ${mismatches.manual.length === 1 ? 's' : ''}: edit ${mismatches.manual.length === 1 ? 'it' : 'them'} yourself on the Clips tab.`}
+                </span>
+              </span>
+              {mismatches.convertible.length > 0 && (
+                <button
+                  type="button"
+                  disabled={isRunning || !run?.treatment}
+                  onClick={() => onRepair('convert')}
+                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-amber-500/50 bg-amber-500/10 hover:bg-amber-500/20 disabled:opacity-50 px-3.5 py-1.5 text-sm font-medium whitespace-nowrap shrink-0"
+                >
+                  <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                  Convert {mismatches.convertible.length} clip{mismatches.convertible.length === 1 ? '' : 's'}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
         {/* Action buttons */}
         <div className="flex flex-wrap gap-2.5">
           <button
@@ -236,6 +320,42 @@ export function WriteTab({
             </button>
           )}
         </div>
+
+        {/* Targeted repairs: only the clips that need it, never hand-edited or branded ones */}
+        {run.treatment && (failedCount > 0 || flaggedCount > 0 || fixWarningsToo) && (
+          <div className="mt-3 flex flex-wrap items-center gap-2.5 text-sm">
+            {failedCount > 0 && (
+              <button
+                type="button"
+                disabled={isRunning}
+                onClick={() => onRepair('failed')}
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-red-500/40 hover:bg-red-500/10 disabled:opacity-50 px-4 py-2 font-medium text-red-700 dark:text-red-300 whitespace-nowrap shrink-0"
+              >
+                <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                Retry failed ({failedCount})
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={isRunning || flaggedCount === 0}
+              onClick={() => onRepair('flagged', { includeWarnings: fixWarningsToo })}
+              title="Rewrites each flagged clip with the checker's findings, scene by scene, then checks it again"
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-[#D4CEC2] dark:border-[#34303B] hover:bg-[#F3EFE7] dark:hover:bg-[#232028] disabled:opacity-50 px-4 py-2 font-medium text-[#3F3A35] dark:text-[#D9D3C7] whitespace-nowrap shrink-0"
+            >
+              <Wrench className="h-4 w-4" aria-hidden="true" />
+              Fix flagged clips ({flaggedCount})
+            </button>
+            <label className="inline-flex min-h-[40px] items-center gap-2 cursor-pointer text-[#57534E] dark:text-[#B8B0A3]">
+              <input
+                type="checkbox"
+                className="h-4 w-4 accent-[#9A742B]"
+                checked={fixWarningsToo}
+                onChange={(e) => setFixWarningsToo(e.target.checked)}
+              />
+              <span>warnings too</span>
+            </label>
+          </div>
+        )}
 
         {/* Treatment passes: saved after each one, so a stopped treatment resumes */}
         {checkpoint && (

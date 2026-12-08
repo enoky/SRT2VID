@@ -1,13 +1,17 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
   ChevronLeft,
   ChevronRight,
+  MessageSquare,
   RefreshCw,
+  RotateCcw,
   Save,
   Search,
+  Wrench,
 } from 'lucide-react';
+import { failedClips, flaggedClips, isProtectedClip, sceneNumberOf } from '../utils/repair';
 import type { ClipRecord, RunRecord } from '../types';
 import { analyzeVisualVariety, countWords, targetWords } from '../utils/checker';
 import { HelpPopover } from './HelpPopover';
@@ -28,7 +32,15 @@ interface ClipsTabProps {
    * none), given only for a clip written with a frame.
    */
   onSaveClipEdit: (clipIndex: number, newPrompt: string, newFrame?: string, newView?: string) => void;
-  onRegenerateClip: (clipIndex: number) => void;
+  /** note: the director's note on what to change; keepFrame: keep the first frame and rewrite only the motion. */
+  onRegenerateClip: (clipIndex: number, options?: { note?: string; keepFrame?: boolean }) => void;
+  /** Rewrites failed clips, flagged clips, or one scene's clips; never hand-edited or branded ones. */
+  onRepair: (kind: 'failed' | 'flagged' | 'scene', options?: { sceneNumber?: number }) => void;
+  /** Prompts are written as a first frame and a motion now, so a clip's frame can be kept while its motion is redone. */
+  firstFrames: boolean;
+  /** A clip to show: the filter and search are cleared and the list scrolls to it. */
+  focusClipIndex: number | null;
+  onFocusHandled: () => void;
 }
 
 export function ClipsTab({
@@ -39,7 +51,19 @@ export function ClipsTab({
   onGoToSetup,
   onSaveClipEdit,
   onRegenerateClip,
+  onRepair,
+  firstFrames,
+  focusClipIndex,
+  onFocusHandled,
 }: ClipsTabProps) {
+  const [notes, setNotes] = useState<Record<number, string>>({});
+  const [noteOpen, setNoteOpen] = useState<Record<number, boolean>>({});
+  const [motionOnly, setMotionOnly] = useState<Record<number, boolean>>({});
+  const [sceneChoice, setSceneChoice] = useState<number | ''>('');
+  const [highlightIndex, setHighlightIndex] = useState<number | null>(null);
+  const [pendingScroll, setPendingScroll] = useState<number | null>(null);
+  /** Set when a jump clears the filter or search itself, so their page reset does not undo the jump's page. */
+  const skipPageResetRef = useRef(false);
   const [filter, setFilter] = useState<ClipFilter>('all');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
@@ -58,8 +82,39 @@ export function ClipsTab({
 
   // Reset page when filter or search changes
   useEffect(() => {
+    if (skipPageResetRef.current) {
+      skipPageResetRef.current = false;
+      return;
+    }
     setPage(1);
   }, [filter, search]);
+
+  // A jump to a clip from elsewhere: show every clip, turn to its page, then scroll to it.
+  useEffect(() => {
+    if (focusClipIndex === null) return;
+    const position = clips.findIndex((c) => c.index === focusClipIndex);
+    if (position < 0) {
+      onFocusHandled();
+      return;
+    }
+    if (filter !== 'all' || search !== '') skipPageResetRef.current = true;
+    setFilter('all');
+    setSearch('');
+    setPage(Math.floor(position / PAGE_SIZE) + 1);
+    setPendingScroll(focusClipIndex);
+    onFocusHandled();
+  }, [focusClipIndex, clips, filter, search, onFocusHandled]);
+
+  useEffect(() => {
+    if (pendingScroll === null) return;
+    const card = document.querySelector(`[data-testid="clip-card-${pendingScroll}"]`);
+    if (!card) return;
+    card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    setHighlightIndex(pendingScroll);
+    setPendingScroll(null);
+    const timer = setTimeout(() => setHighlightIndex(null), 2500);
+    return () => clearTimeout(timer);
+  }, [pendingScroll, page, filter, search]);
 
   const counts = useMemo(() => {
     let errors = 0;
@@ -78,6 +133,22 @@ export function ClipsTab({
     }
     return { all: clips.length, errors, flagged, unwritten, failed, manual };
   }, [clips]);
+
+  const failedCount = useMemo(() => failedClips(clips).length, [clips]);
+  const flaggedCount = useMemo(() => flaggedClips(clips).length, [clips]);
+  /** Each scene with the number of its clips a scene rewrite would touch (not hand-edited or branded ones). */
+  const sceneOptions = useMemo(() => {
+    const treatment = run?.treatment;
+    if (!treatment) return [];
+    const counts = new Map<number, number>();
+    for (const c of clips) {
+      if (isProtectedClip(c)) continue;
+      const n = sceneNumberOf(c, treatment);
+      if (n !== undefined) counts.set(n, (counts.get(n) ?? 0) + 1);
+    }
+    return treatment.scenes.map((sc) => ({ number: sc.number, idea: sc.idea, count: counts.get(sc.number) ?? 0 }));
+  }, [clips, run?.treatment]);
+  const chosenScene = sceneOptions.find((o) => o.number === sceneChoice);
 
   const varietyStats = useMemo(() => analyzeVisualVariety(clips), [clips]);
   const repeatedMotifs = useMemo(
@@ -200,6 +271,62 @@ export function ClipsTab({
           })}
         </div>
 
+        {/* Targeted repairs: never hand-edited or branded clips */}
+        {run.treatment && (
+          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#EAE5DA] dark:border-[#26232C] text-sm">
+            {failedCount > 0 && (
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => onRepair('failed')}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-red-500/40 hover:bg-red-500/10 disabled:opacity-50 px-3.5 py-1.5 font-medium text-red-700 dark:text-red-300 whitespace-nowrap shrink-0"
+              >
+                <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                Retry failed ({failedCount})
+              </button>
+            )}
+            {flaggedCount > 0 && (
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => onRepair('flagged')}
+                title="Rewrites each clip with errors with the checker's findings, scene by scene"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#D4CEC2] dark:border-[#34303B] hover:bg-[#F3EFE7] dark:hover:bg-[#232028] disabled:opacity-50 px-3.5 py-1.5 font-medium text-[#3F3A35] dark:text-[#D9D3C7] whitespace-nowrap shrink-0"
+              >
+                <Wrench className="h-4 w-4" aria-hidden="true" />
+                Fix flagged clips ({flaggedCount})
+              </button>
+            )}
+            <label className="sr-only" htmlFor="regen-scene">
+              Scene to regenerate
+            </label>
+            <select
+              id="regen-scene"
+              value={sceneChoice}
+              onChange={(e) => setSceneChoice(e.target.value ? Number(e.target.value) : '')}
+              className="min-h-[40px] max-w-[16rem] rounded-lg border border-[#D4CEC2] dark:border-[#34303B] bg-[#FAF8F4] dark:bg-[#121116] px-2.5 py-1.5 text-sm text-[#1C1917] dark:text-[#EDE8DF]"
+            >
+              <option value="">Choose a scene…</option>
+              {sceneOptions.map((o) => (
+                <option key={o.number} value={o.number}>
+                  Scene {o.number} · {o.count} clip{o.count === 1 ? '' : 's'}
+                  {o.idea ? ` · ${o.idea.slice(0, 40)}` : ''}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={isBusy || !chosenScene || chosenScene.count === 0}
+              onClick={() => chosenScene && onRepair('scene', { sceneNumber: chosenScene.number })}
+              title="Writes a fresh take of every clip in the scene, keeping hand-edited and branded ones"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#D4CEC2] dark:border-[#34303B] hover:bg-[#F3EFE7] dark:hover:bg-[#232028] disabled:opacity-50 px-3.5 py-1.5 font-medium text-[#3F3A35] dark:text-[#D9D3C7] whitespace-nowrap shrink-0"
+            >
+              <RefreshCw className="h-4 w-4" aria-hidden="true" />
+              {chosenScene ? `Regenerate scene ${chosenScene.number}` : 'Regenerate scene'}
+            </button>
+          </div>
+        )}
+
         {/* Quiet inline Visual Variety summary (unboxed typographic row) */}
         {repeatedMotifs.length > 0 && (
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-2 border-t border-[#EAE5DA] dark:border-[#26232C] text-xs text-[#6B655E] dark:text-[#A69F93]">
@@ -287,12 +414,20 @@ export function ClipsTab({
             const words = countWords(currentPrompt);
             const target = targetWords(clip.actualSeconds);
             const isRegenerating = regeneratingClipIndex === clip.index;
+            const note = notes[clip.index] ?? '';
+            // The frame can be kept only on a clip already written as a frame and a motion, while frames are on.
+            const canKeepFrame = firstFrames && hasFrame && Boolean((clip.framePrompt || '').trim());
+            const keepFrame = canKeepFrame && Boolean(motionOnly[clip.index]);
 
             return (
               <article
                 key={clip.index}
                 data-testid={`clip-card-${clip.index}`}
-                className="rounded-xl border border-[#DDD7CB] dark:border-[#2A2730] bg-white dark:bg-[#19171D] p-5 space-y-3.5"
+                className={`scroll-mt-24 rounded-xl border bg-white dark:bg-[#19171D] p-5 space-y-3.5 transition-shadow ${
+                  highlightIndex === clip.index
+                    ? 'border-[#9A742B] dark:border-[#C5A059] ring-2 ring-[#C5A059]/50'
+                    : 'border-[#DDD7CB] dark:border-[#2A2730]'
+                }`}
               >
                 {/* Metadata row (unboxed typographic separators) */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -529,7 +664,7 @@ export function ClipsTab({
                       <button
                         type="button"
                         disabled={isBusy || !run.treatment}
-                        onClick={() => onRegenerateClip(clip.index)}
+                        onClick={() => onRegenerateClip(clip.index, { note: note.trim() || undefined, keepFrame })}
                         aria-label={`Regenerate clip ${clip.index}`}
                         className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-[#D4CEC2] dark:border-[#34303B] hover:bg-[#F3EFE7] dark:hover:bg-[#232028] disabled:opacity-45 px-4 py-2 text-sm font-medium text-[#3F3A35] dark:text-[#D9D3C7] whitespace-nowrap shrink-0"
                       >
@@ -537,10 +672,58 @@ export function ClipsTab({
                           className={`h-4 w-4 ${isRegenerating ? 'animate-spin' : ''}`}
                           aria-hidden="true"
                         />
-                        {isRegenerating ? 'Regenerating…' : 'Regenerate'}
+                        {isRegenerating
+                          ? 'Regenerating…'
+                          : keepFrame
+                            ? 'Regenerate motion'
+                            : note.trim()
+                              ? 'Regenerate with note'
+                              : 'Regenerate'}
+                      </button>
+                    )}
+
+                    {clip.source !== 'brand' && (
+                      <button
+                        type="button"
+                        onClick={() => setNoteOpen((prev) => ({ ...prev, [clip.index]: !prev[clip.index] }))}
+                        aria-expanded={Boolean(noteOpen[clip.index])}
+                        aria-controls={`clip-note-${clip.index}`}
+                        className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm whitespace-nowrap shrink-0 hover:bg-[#F3EFE7] dark:hover:bg-[#232028] ${
+                          note.trim() || keepFrame ? 'text-[#8C6720] dark:text-[#DFC180] font-medium' : 'text-[#6B655E] dark:text-[#A69F93]'
+                        }`}
+                      >
+                        <MessageSquare className="h-4 w-4" aria-hidden="true" />
+                        Direction
                       </button>
                     )}
                   </div>
+
+                  {clip.source !== 'brand' && noteOpen[clip.index] && (
+                    <div id={`clip-note-${clip.index}`} className="w-full space-y-2">
+                      <label className="block text-xs font-medium text-[#57534E] dark:text-[#B8B0A3]" htmlFor={`clip-note-input-${clip.index}`}>
+                        Direction note for the next Regenerate
+                      </label>
+                      <input
+                        id={`clip-note-input-${clip.index}`}
+                        type="text"
+                        value={note}
+                        onChange={(e) => setNotes((prev) => ({ ...prev, [clip.index]: e.target.value }))}
+                        placeholder="e.g. pull back to a wide shot, drop the lantern, keep the dusk window light"
+                        className="w-full min-h-[44px] rounded-lg border border-[#D4CEC2] dark:border-[#34303B] bg-[#FAF8F4] dark:bg-[#121116] px-3 py-2 text-sm text-[#1C1917] dark:text-[#EDE8DF] focus:outline-none focus:border-[#9A742B] dark:focus:border-[#C5A059]"
+                      />
+                      {canKeepFrame && (
+                        <label className="inline-flex min-h-[40px] items-center gap-2 text-sm text-[#3F3A35] dark:text-[#D9D3C7] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4 accent-[#9A742B]"
+                            checked={Boolean(motionOnly[clip.index])}
+                            onChange={(e) => setMotionOnly((prev) => ({ ...prev, [clip.index]: e.target.checked }))}
+                          />
+                          <span>Motion only: keep this first frame as it is</span>
+                        </label>
+                      )}
+                    </div>
+                  )}
 
                   {savedClipId === clip.index && (
                     <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400">

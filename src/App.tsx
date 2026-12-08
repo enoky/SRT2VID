@@ -27,6 +27,7 @@ import {
   maybeRecutForTreatment,
   recheckAllClips,
   runRegenerateSingleClip,
+  runRewriteClips,
   runWritePrompts,
   runWriteTreatment,
   treatmentFingerprintFor,
@@ -36,6 +37,16 @@ import { buildClipRecordsFromCut, planCut, syncBrandingOnExistingClips } from '.
 import { resolveStoryboardSettings, writesFirstFrames } from './utils/storyboard';
 import { getStoryCues, parseTreatmentText, resolveCreativeDirection } from './utils/treatment';
 import { describeCheckpoint } from './utils/treatmentCheckpoint';
+import {
+  convertProblem,
+  failedClips,
+  flagProblems,
+  isProtectedClip,
+  promptModeMismatches,
+  regenerateProblems,
+  sceneNumberOf,
+  type PromptMode,
+} from './utils/repair';
 import { backupFileName, buildRunBackup, cloneRun, parseRunBackup, prepareImport, type CloneMode } from './utils/runBackup';
 import { SetupTab } from './components/SetupTab';
 import { CutTab } from './components/CutTab';
@@ -101,6 +112,8 @@ export default function App() {
   const [isRunning, setIsRunning] = useState(false);
   const [runningLabel, setRunningLabel] = useState('');
   const [regeneratingClipIndex, setRegeneratingClipIndex] = useState<number | null>(null);
+  /** A clip to scroll to on the Clips tab, as asked from elsewhere (the Export tab's check). */
+  const [focusClipIndex, setFocusClipIndex] = useState<number | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const activeRunRef = useRef<RunRecord | null>(null);
@@ -426,6 +439,103 @@ export default function App() {
     }
   };
 
+  /** Puts a finished scene's clips into the open run and saves them at once, so a stop loses no finished scene. */
+  const saveFinishedScene = (updatedSceneClips: ClipRecord[]) => {
+    const byIdx = new Map(updatedSceneClips.map((c) => [c.index, c]));
+    const merged = activeClipsRef.current.map((c) => byIdx.get(c.index) ?? c);
+    setActiveClips(merged);
+    activeClipsRef.current = merged;
+    if (activeRunRef.current) {
+      const counts = summarizeClipCounts(merged);
+      const nextRun: RunRecord = {
+        ...activeRunRef.current,
+        ...counts,
+        updatedAt: new Date().toISOString(),
+      };
+      setActiveRun(nextRun);
+      activeRunRef.current = nextRun;
+      void saveRunAndClips(nextRun, merged);
+    }
+  };
+
+  /** The format prompts are written in now, from the run's storyboard settings and frame grid. */
+  const promptModeFor = (run: RunRecord): PromptMode => ({
+    firstFrames: writesFirstFrames(run, settings.export),
+    references: resolveStoryboardSettings(run.exportSettings ?? settings.export).writeForReferences,
+  });
+
+  /**
+   * Rewrites a group of clips (failed, flagged, in another format, or one scene), scene by scene. Hand-edited and
+   * branded clips are never touched, and a scene whose call fails keeps its prompts.
+   */
+  const handleRepair = async (
+    kind: 'failed' | 'flagged' | 'convert' | 'scene',
+    options: { sceneNumber?: number; includeWarnings?: boolean } = {}
+  ) => {
+    const curRun = activeRunRef.current;
+    if (!curRun?.treatment) return;
+    const treatment = curRun.treatment;
+    const mode = promptModeFor(curRun);
+    const failed = new Set(failedClips(activeClipsRef.current).map((c) => c.index));
+    const mismatched = new Set(promptModeMismatches(activeClipsRef.current, mode).convertible.map((c) => c.index));
+    const what = { failed: 'Retry', flagged: 'Fix', convert: 'Convert', scene: 'Regenerate' }[kind];
+    const problemsFor = (clip: ClipRecord): string[] | null => {
+      if (isProtectedClip(clip)) return null;
+      switch (kind) {
+        case 'failed':
+          return failed.has(clip.index) ? ['the last attempt to write it failed: write it now'] : null;
+        case 'flagged':
+          return clip.status === 'failed' || !clip.prompt.trim() ? null : flagProblems(clip, options.includeWarnings);
+        case 'convert':
+          return mismatched.has(clip.index) ? [convertProblem(clip, mode), ...(flagProblems(clip) ?? [])] : null;
+        case 'scene':
+          return sceneNumberOf(clip, treatment) === options.sceneNumber ? regenerateProblems(clip) : null;
+      }
+    };
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setIsRunning(true);
+    const label = {
+      failed: 'Retrying failed clips…',
+      flagged: 'Fixing flagged clips…',
+      convert: 'Converting clips to the current format…',
+      scene: `Regenerating scene ${options.sceneNumber}…`,
+    }[kind];
+    setRunningLabel(label);
+    appendLog('info', label);
+    try {
+      const result = await runRewriteClips({
+        clips: activeClipsRef.current,
+        treatment,
+        modelSettings: settings.model,
+        askJson: makeAskJson(),
+        onLog: appendLog,
+        signal: controller.signal,
+        appearanceFromReferences: mode.references,
+        firstFrames: mode.firstFrames,
+        problemsFor,
+        what,
+        onSceneComplete: (updatedSceneClips, done, total) => {
+          setRunningLabel(`${label.replace(/…$/, '')}: ${done} of ${total} scenes`);
+          saveFinishedScene(updatedSceneClips);
+        },
+      });
+      await persistRunState(activeRunRef.current || curRun, result.clips);
+      if (result.aborted) appendLog('warn', `${what} stopped. Finished scenes were kept.`);
+      else if (result.stoppedByCap) appendLog('warn', `${what} stopped starting new scenes because the spending cap was reached.`);
+      else if (result.asked > 0) appendLog('info', `${what} done: ${result.changed} of ${result.asked} clips rewritten.`);
+    } catch (err: unknown) {
+      if (isAbortError(err)) appendLog('warn', `${what} stopped.`);
+      else if (err instanceof SpendingCapError) appendLog('warn', err.message);
+      else appendLog('error', err instanceof Error ? err.message : `${what} failed unexpectedly.`);
+    } finally {
+      abortRef.current = null;
+      setIsRunning(false);
+      setRunningLabel('');
+    }
+  };
+
   const handleWritePrompts = async () => {
     let curRun = activeRunRef.current;
     let curClips = activeClipsRef.current;
@@ -458,21 +568,7 @@ export default function App() {
         onLog: appendLog,
         onSceneComplete: (updatedSceneClips, scenesDone, scenesTotal) => {
           setRunningLabel(`Scenes done: ${scenesDone} of ${scenesTotal}`);
-          const byIdx = new Map(updatedSceneClips.map((c) => [c.index, c]));
-          const merged = activeClipsRef.current.map((c) => byIdx.get(c.index) ?? c);
-          setActiveClips(merged);
-          activeClipsRef.current = merged;
-          if (activeRunRef.current) {
-            const counts = summarizeClipCounts(merged);
-            const nextRun: RunRecord = {
-              ...activeRunRef.current,
-              ...counts,
-              updatedAt: new Date().toISOString(),
-            };
-            setActiveRun(nextRun);
-            activeRunRef.current = nextRun;
-            void saveRunAndClips(nextRun, merged);
-          }
+          saveFinishedScene(updatedSceneClips);
         },
         signal: controller.signal,
       });
@@ -666,7 +762,7 @@ export default function App() {
     void persistRunState(curRun, nextClips);
   };
 
-  const handleRegenerateClip = async (clipIndex: number) => {
+  const handleRegenerateClip = async (clipIndex: number, options: { note?: string; keepFrame?: boolean } = {}) => {
     const curRun = activeRunRef.current;
     if (!curRun || !curRun.treatment) return;
 
@@ -687,6 +783,8 @@ export default function App() {
         askJson: makeAskJson(),
         onLog: appendLog,
         signal: controller.signal,
+        note: options.note,
+        keepFrame: options.keepFrame,
       });
       await persistRunState(activeRunRef.current || curRun, updatedClips);
     } catch (err: unknown) {
@@ -749,6 +847,20 @@ export default function App() {
     // Only what the fingerprint reads: logs and usage change on every call.
   }, [activeRun?.treatmentCheckpoint, activeRun?.cues, activeRun?.style, activeRun?.cutSettings, activeRun?.branding, activeClips]);
 
+  /** Switches first frames or cast references from the Write tab: the same settings as the Export tab's storyboard. */
+  const handleSetPromptMode = (patch: Partial<{ firstFrames: boolean; writeForReferences: boolean }>) => {
+    const current = activeRunRef.current?.exportSettings ?? settings.export;
+    handleUpdateExportSettings({
+      ...current,
+      storyboard: { ...resolveStoryboardSettings(current), ...patch },
+    });
+  };
+
+  const handleJumpToClip = (clipIndex: number) => {
+    setFocusClipIndex(clipIndex);
+    setActiveTab('clips');
+  };
+
   const handleUpdateExportSettings = (nextExport: ExportSettings) => {
     const nextSettings = { ...settings, export: nextExport };
     setSettings(nextSettings);
@@ -772,7 +884,7 @@ export default function App() {
         <div className="max-w-5xl mx-auto px-3 sm:px-6 flex items-center justify-between gap-3 sm:gap-8 h-14 sm:h-16">
           {/* Zone 1: Single-line Brand wordmark */}
           <h1 className="text-lg sm:text-xl font-bold tracking-tight text-[#1C1917] dark:text-[#F2EDE4] whitespace-nowrap shrink-0">
-            LTX Prompt Queue
+            SRT2VID Prompt Queue
           </h1>
 
           {/* Zone 2: 5 single-line sticky tabs */}
@@ -895,6 +1007,13 @@ export default function App() {
                 onLayOutPlaces={() => {
                   void handleLayOutPlaces();
                 }}
+                promptMode={activeRun ? promptModeFor(activeRun) : { firstFrames: false, references: false }}
+                storyboardFirstFrames={resolveStoryboardSettings(activeRun?.exportSettings ?? settings.export).firstFrames}
+                gridId={activeRun?.cutSettings.frameGrid ?? settings.cut.frameGrid}
+                onSetPromptMode={handleSetPromptMode}
+                onRepair={(kind, options) => {
+                  void handleRepair(kind, options);
+                }}
               />
             )}
 
@@ -906,9 +1025,15 @@ export default function App() {
                 isBusy={isRunning}
                 onGoToSetup={() => setActiveTab('setup')}
                 onSaveClipEdit={handleSaveClipEdit}
-                onRegenerateClip={(idx) => {
-                  void handleRegenerateClip(idx);
+                onRegenerateClip={(idx, options) => {
+                  void handleRegenerateClip(idx, options);
                 }}
+                onRepair={(kind, options) => {
+                  void handleRepair(kind, options);
+                }}
+                firstFrames={activeRun ? promptModeFor(activeRun).firstFrames : false}
+                focusClipIndex={focusClipIndex}
+                onFocusHandled={() => setFocusClipIndex(null)}
               />
             )}
 
@@ -920,6 +1045,7 @@ export default function App() {
                 styleSettings={activeRun?.style ?? settings.style}
                 onUpdateExportSettings={handleUpdateExportSettings}
                 onGoToSetup={() => setActiveTab('setup')}
+                onJumpToClip={handleJumpToClip}
               />
             )}
           </>

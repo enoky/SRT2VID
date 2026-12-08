@@ -271,7 +271,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`LTX Prompt Queue server listening on http://0.0.0.0:${PORT}`);
+    console.log(`SRT2VID Prompt Queue server listening on http://0.0.0.0:${PORT}`);
   });
 }
 

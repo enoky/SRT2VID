@@ -31,6 +31,8 @@ interface ExportTabProps {
   styleSettings: StyleSettings;
   onUpdateExportSettings: (next: ExportSettings) => void;
   onGoToSetup: () => void;
+  /** Opens the Clips tab at this clip. */
+  onJumpToClip: (clipIndex: number) => void;
 }
 
 interface GeneratedBundle {
@@ -62,6 +64,7 @@ export function ExportTab({
   styleSettings,
   onUpdateExportSettings,
   onGoToSetup,
+  onJumpToClip,
 }: ExportTabProps) {
   const [bundle, setBundle] = useState<GeneratedBundle | null>(null);
   const [brandingQueueStr, setBrandingQueueStr] = useState<string | null>(null);
@@ -378,7 +381,15 @@ export function ExportTab({
             <div className="max-h-48 overflow-y-auto scroll-box rounded-lg border border-red-500/25 bg-red-500/5 p-3 space-y-1.5 text-xs font-mono-tabular text-red-800 dark:text-red-300">
               {problems.map((p) => (
                 <div key={p.clipIndex}>
-                  <strong>Clip #{p.clipIndex}:</strong> {p.reasons.join(' · ')}
+                  <button
+                    type="button"
+                    onClick={() => onJumpToClip(p.clipIndex)}
+                    className="text-left underline underline-offset-2 decoration-red-500/40 hover:decoration-current focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C5A059] rounded-sm"
+                    aria-label={`Open clip ${p.clipIndex} on the Clips tab`}
+                  >
+                    <strong>Clip #{p.clipIndex}:</strong>
+                  </button>{' '}
+                  {p.reasons.join(' · ')}
                 </div>
               ))}
             </div>

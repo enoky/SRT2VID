@@ -1086,6 +1086,101 @@ export function recheckAllClips(clips: ClipRecord[], treatment: Treatment | null
   );
 }
 
+/** The first story clips, up to four and 45 s, that get the opening hook when the direction asks for one. */
+function openingHookClips(clips: ClipRecord[], treatment: Treatment): Set<number> {
+  const hooks = new Set<number>();
+  if (!resolveCreativeDirection(treatment.direction).hookBoost) return hooks;
+  let hookSeconds = 0;
+  for (const clip of clips) {
+    if (clip.source === 'brand') continue;
+    if (hooks.size >= 4 || hookSeconds >= 45) break;
+    hooks.add(clip.index);
+    hookSeconds += clip.actualSeconds;
+  }
+  return hooks;
+}
+
+/**
+ * Rewrites, in one call, the clips of a scene named in rewriteProblems, then checks the scene again. The clips are
+ * changed in place. If the call fails, the clips keep their prompts (a stop or the spending cap is passed on).
+ */
+async function rewriteSceneClips(p: {
+  sceneClips: ClipRecord[];
+  rewriteProblems: Map<number, string[]>;
+  treatment: Treatment;
+  scene: TreatmentScene;
+  prevScene?: TreatmentScene;
+  nextScene?: TreatmentScene;
+  openingHookClipIndices: Set<number>;
+  avoidMotifs: string[];
+  alreadyShown: ReturnType<typeof shotsAlreadyShown>;
+  recentOpenings: string[];
+  appearanceFromReferences?: boolean;
+  firstFrames?: boolean;
+  modelSettings: ModelSettings;
+  askJson: AskJsonFn;
+  onLog: (level: 'info' | 'warn' | 'error', message: string) => void;
+  signal?: AbortSignal;
+  label: string;
+}): Promise<void> {
+  const { sceneClips, rewriteProblems, treatment, scene, appearanceFromReferences, firstFrames, signal } = p;
+  const rewriteWordSum = sceneClips
+    .filter((c) => rewriteProblems.has(c.index))
+    .reduce((sum, c) => sum + targetWords(c.actualSeconds), 0);
+  const rewriteMsg = buildSceneUserMessage({
+    appearanceFromReferences,
+    firstFrames,
+    treatment,
+    scene,
+    prevScene: p.prevScene,
+    nextScene: p.nextScene,
+    sceneClips,
+    rewriteProblems,
+    openingHookClipIndices: p.openingHookClipIndices,
+    avoidMotifs: p.avoidMotifs,
+    alreadyShown: p.alreadyShown,
+    recentOpenings: p.recentOpenings,
+  });
+
+  try {
+    const rewriteRes = await p.askJson<ShotsResponse>(shotsSystemPrompt(firstFrames), rewriteMsg, 'shots', {
+      maxOutputTokens: 8000 + 4 * rewriteWordSum,
+      temperature: 0.7,
+      thinking: p.modelSettings.shotsThinking,
+      label: p.label,
+      signal,
+    });
+
+    const rewriteMap = readShots(rewriteRes, (num) => rewriteProblems.has(num));
+    for (const clip of sceneClips) {
+      if (!rewriteProblems.has(clip.index)) continue;
+      const shot = rewriteMap.get(clip.index);
+      if (shot?.prompt) {
+        clip.prompt = shot.prompt;
+        clip.source = 'ai';
+        clip.status = 'ready';
+        clip.error = undefined;
+        markWritten(clip, shot, treatment, appearanceFromReferences, firstFrames);
+      }
+      clip.rewritten = true;
+    }
+
+    // Re-check once after rewrite
+    const checked = checkSceneClips(sceneClips, treatment.styleFixed, treatment.characters, treatment.locations, checkContextFor(treatment));
+    for (const clip of sceneClips) {
+      clip.issues = checked.get(clip.index) ?? [];
+    }
+  } catch (rewriteErr: unknown) {
+    if (rewriteErr instanceof SpendingCapError || isAbortError(rewriteErr)) {
+      throw rewriteErr;
+    }
+    p.onLog(
+      'warn',
+      `Scene ${scene.number}: rewrite attempt failed (${rewriteErr instanceof Error ? rewriteErr.message : String(rewriteErr)}); keeping its prompts.`
+    );
+  }
+}
+
 export async function runWritePrompts(params: {
   clips: ClipRecord[];
   treatment: Treatment;
@@ -1127,17 +1222,7 @@ export async function runWritePrompts(params: {
   const clipIndexMap = new Map<number, number>();
   workingClips.forEach((c, idx) => clipIndexMap.set(c.index, idx));
 
-  const direction = resolveCreativeDirection(treatment.direction);
-  const openingHookClipIndices = new Set<number>();
-  if (direction.hookBoost) {
-    let hookSeconds = 0;
-    for (const clip of workingClips) {
-      if (clip.source === 'brand') continue;
-      if (openingHookClipIndices.size >= 4 || hookSeconds >= 45) break;
-      openingHookClipIndices.add(clip.index);
-      hookSeconds += clip.actualSeconds;
-    }
-  }
+  const openingHookClipIndices = openingHookClips(workingClips, treatment);
 
   const poolRes = await runPool(
     scenesToProcess,
@@ -1237,66 +1322,26 @@ export async function runWritePrompts(params: {
             'info',
             `Scene ${scene.number}: rewriting ${rewriteProblems.size} flagged clip${rewriteProblems.size === 1 ? '' : 's'} once…`
           );
-          const rewriteWordSum = currentSceneClips
-            .filter((c) => rewriteProblems.has(c.index))
-            .reduce((sum, c) => sum + targetWords(c.actualSeconds), 0);
-          const rewriteMaxTokens = 8000 + 4 * rewriteWordSum;
-
-          const rewriteMsg = buildSceneUserMessage({
-            appearanceFromReferences,
-            firstFrames,
+          await rewriteSceneClips({
+            sceneClips: currentSceneClips,
+            rewriteProblems,
             treatment,
             scene,
             prevScene,
             nextScene,
-            sceneClips: currentSceneClips,
-            rewriteProblems,
             openingHookClipIndices,
             avoidMotifs: saturatedSoFar,
             alreadyShown,
             recentOpenings: openingsBefore,
+            appearanceFromReferences,
+            firstFrames,
+            modelSettings,
+            askJson,
+            onLog,
+            signal,
+            label: `Scene ${scene.number} rewrite`,
           });
-
-          try {
-            const rewriteRes = await askJson<ShotsResponse>(systemShots, rewriteMsg, 'shots', {
-              maxOutputTokens: rewriteMaxTokens,
-              temperature: 0.7,
-              thinking: modelSettings.shotsThinking,
-              label: `Scene ${scene.number} rewrite`,
-              signal,
-            });
-
-            const rewriteMap = readShots(rewriteRes, (num) => rewriteProblems.has(num));
-
-            for (const clip of currentSceneClips) {
-              if (!rewriteProblems.has(clip.index)) continue;
-              const shot = rewriteMap.get(clip.index);
-              if (shot?.prompt) {
-                clip.prompt = shot.prompt;
-                clip.source = 'ai';
-                clip.status = 'ready';
-                clip.error = undefined;
-                markWritten(clip, shot, treatment, appearanceFromReferences, firstFrames);
-              }
-              clip.rewritten = true;
-            }
-
-            // Re-check once after rewrite
-            checked = checkSceneClips(currentSceneClips, treatment.styleFixed, treatment.characters, treatment.locations, checkContextFor(treatment));
-            for (const clip of currentSceneClips) {
-              clip.issues = checked.get(clip.index) ?? [];
-            }
-          } catch (rewriteErr: unknown) {
-            if (rewriteErr instanceof SpendingCapError || isAbortError(rewriteErr)) {
-              throw rewriteErr;
-            }
-            onLog(
-              'warn',
-              `Scene ${scene.number}: rewrite attempt failed (${rewriteErr instanceof Error ? rewriteErr.message : String(rewriteErr)}); keeping initial prompts.`
-            );
-          }
         }
-
         // Commit updated scene clips
         for (const updated of currentSceneClips) {
           const pos = clipIndexMap.get(updated.index);
@@ -1345,6 +1390,107 @@ export async function runWritePrompts(params: {
   };
 }
 
+/**
+ * Rewrites the clips problemsFor names, scene by scene and in parallel, each scene in one call with its own problems
+ * (failed, flagged by the checker, in another format, or asked for again). Hand-edited and branded clips are never
+ * touched. A scene whose call fails keeps its prompts, so nothing is lost; each scene is reported as it finishes.
+ */
+export async function runRewriteClips(params: {
+  clips: ClipRecord[];
+  treatment: Treatment;
+  modelSettings: ModelSettings;
+  askJson: AskJsonFn;
+  onLog: (level: 'info' | 'warn' | 'error', message: string) => void;
+  signal?: AbortSignal;
+  appearanceFromReferences?: boolean;
+  firstFrames?: boolean;
+  /** The problems to fix in a clip, or null to leave it as it is. */
+  problemsFor: (clip: ClipRecord) => string[] | null;
+  /** What the calls are, for the log and the usage list: "Scene 4 fix". */
+  what: string;
+  onSceneComplete?: (updatedSceneClips: ClipRecord[], scenesDone: number, scenesTotal: number) => void;
+}): Promise<{ clips: ClipRecord[]; stoppedByCap: boolean; aborted: boolean; asked: number; changed: number }> {
+  const { modelSettings, askJson, onLog, signal, appearanceFromReferences, firstFrames, problemsFor, what, onSceneComplete } = params;
+  const treatment = withIntroductions(params.treatment, params.clips);
+  const workingClips = assignSceneNumbers(params.clips.map((c) => ({ ...c })), treatment.scenes);
+  const byScene = groupClipsByScene(workingClips, treatment.scenes);
+  const clipIndexMap = new Map<number, number>();
+  workingClips.forEach((c, idx) => clipIndexMap.set(c.index, idx));
+
+  const problemsByScene = new Map<number, Map<number, string[]>>();
+  for (const scene of treatment.scenes) {
+    const problems = new Map<number, string[]>();
+    for (const clip of byScene.get(scene.number) || []) {
+      if (clip.source === 'brand' || clip.source === 'manual') continue;
+      const list = problemsFor(clip);
+      if (list && list.length > 0) problems.set(clip.index, list);
+    }
+    if (problems.size > 0) problemsByScene.set(scene.number, problems);
+  }
+  const scenes = treatment.scenes.filter((s) => problemsByScene.has(s.number));
+  const asked = [...problemsByScene.values()].reduce((n, m) => n + m.size, 0);
+  if (scenes.length === 0) {
+    onLog('info', `${what}: no clips to rewrite.`);
+    return { clips: workingClips, stoppedByCap: false, aborted: false, asked: 0, changed: 0 };
+  }
+
+  const openingHookClipIndices = openingHookClips(workingClips, treatment);
+  let scenesDone = 0;
+  let changed = 0;
+  const poolRes = await runPool(
+    scenes,
+    modelSettings.concurrency,
+    async (scene) => {
+      if (signal?.aborted) return;
+      const scIndex = treatment.scenes.findIndex((s) => s.number === scene.number);
+      const sceneClips = (byScene.get(scene.number) || []).map((c) => ({ ...c }));
+      const rewriteProblems = problemsByScene.get(scene.number)!;
+      const before = new Map(sceneClips.map((c) => [c.index, `${c.prompt}\n${c.framePrompt ?? ''}`]));
+      await rewriteSceneClips({
+        sceneClips,
+        rewriteProblems,
+        treatment,
+        scene,
+        prevScene: scIndex > 0 ? treatment.scenes[scIndex - 1] : undefined,
+        nextScene: scIndex >= 0 && scIndex < treatment.scenes.length - 1 ? treatment.scenes[scIndex + 1] : undefined,
+        openingHookClipIndices,
+        avoidMotifs: analyzeVisualVariety(workingClips).filter((m) => m.saturated).map((m) => m.label),
+        alreadyShown: shotsAlreadyShown(
+          treatment,
+          workingClips,
+          sceneSettingIds(treatment, scene, sceneClips),
+          new Set(sceneClips.map((c) => c.index))
+        ),
+        recentOpenings: recentOpenings(workingClips, Math.min(...sceneClips.map((c) => c.index))),
+        appearanceFromReferences,
+        firstFrames,
+        modelSettings,
+        askJson,
+        onLog,
+        signal,
+        label: `Scene ${scene.number} ${what.toLowerCase()}`,
+      });
+      let sceneChanged = 0;
+      for (const clip of sceneClips) {
+        if (rewriteProblems.has(clip.index) && before.get(clip.index) !== `${clip.prompt}\n${clip.framePrompt ?? ''}`) sceneChanged++;
+        const pos = clipIndexMap.get(clip.index);
+        if (pos !== undefined) workingClips[pos] = clip;
+      }
+      changed += sceneChanged;
+      scenesDone++;
+      const left = sceneClips.filter((c) => rewriteProblems.has(c.index) && c.issues.some((i) => i.severity === 'error')).length;
+      onLog(
+        'info',
+        `${what}: scene ${scene.number} rewrote ${sceneChanged} of ${rewriteProblems.size} clip${rewriteProblems.size === 1 ? '' : 's'}${left > 0 ? `, ${left} still with errors` : ''}.`
+      );
+      onSceneComplete?.(sceneClips, scenesDone, scenes.length);
+    },
+    signal
+  );
+
+  return { clips: overlayRunVarietyIssues(workingClips), stoppedByCap: poolRes.stoppedByCap, aborted: poolRes.aborted, asked, changed };
+}
+
 export async function runRegenerateSingleClip(params: {
   allClips: ClipRecord[];
   targetClipIndex: number;
@@ -1357,6 +1503,10 @@ export async function runRegenerateSingleClip(params: {
   appearanceFromReferences?: boolean;
   /** Each clip starts on a first frame: write a still frame and a motion from it. */
   firstFrames?: boolean;
+  /** The director's note on what to change, followed before anything else. */
+  note?: string;
+  /** Keep the clip's first frame as it is and write only the motion from it (first-frame clips only). */
+  keepFrame?: boolean;
 }): Promise<ClipRecord[]> {
   const { allClips, targetClipIndex, modelSettings, askJson, onLog, signal, appearanceFromReferences, firstFrames } = params;
   const treatment = withIntroductions(params.treatment, allClips);
@@ -1385,11 +1535,22 @@ export async function runRegenerateSingleClip(params: {
   const sceneClips = (byScene.get(scene.number) || [target]).map((c) => ({ ...c }));
 
   const existingFlags = target.issues.map((i) => `${i.rule}: ${i.message}`);
+  const note = (params.note || '').replace(/\s+/g, ' ').trim();
+  const keptFrame = params.keepFrame && firstFrames && target.writtenForFirstFrame && (target.framePrompt || '').trim()
+    ? target.framePrompt!.trim()
+    : '';
+  const problems = [
+    ...(note ? [`THE DIRECTOR'S NOTE, to follow before anything else: ${note}`] : []),
+    ...(keptFrame
+      ? [`its first frame is fixed and stays exactly as it is: "${keptFrame}". Return that frame word for word and write only the motion from it`]
+      : []),
+    ...existingFlags,
+  ];
   const rewriteProblems = new Map<number, string[]>([
     [
       target.index,
-      existingFlags.length > 0
-        ? existingFlags
+      problems.length > 0
+        ? problems
         : ['write a visually fresher, more compelling alternative with a distinct framing and light source that shows this narration more exactly'],
     ],
   ]);
@@ -1398,17 +1559,7 @@ export async function runRegenerateSingleClip(params: {
     .filter((m) => m.saturated)
     .map((m) => m.label);
 
-  const direction = resolveCreativeDirection(treatment.direction);
-  const openingHookClipIndices = new Set<number>();
-  if (direction.hookBoost) {
-    let hookSeconds = 0;
-    for (const clip of allClips) {
-      if (clip.source === 'brand') continue;
-      if (openingHookClipIndices.size >= 4 || hookSeconds >= 45) break;
-      openingHookClipIndices.add(clip.index);
-      hookSeconds += clip.actualSeconds;
-    }
-  }
+  const openingHookClipIndices = openingHookClips(allClips, treatment);
 
   const alreadyShown = shotsAlreadyShown(
     treatment,
@@ -1458,8 +1609,11 @@ export async function runRegenerateSingleClip(params: {
           rewritten: true,
           writtenForReferences: Boolean(appearanceFromReferences),
           writtenForFirstFrame: Boolean(firstFrames),
-          framePrompt: firstFrames ? shot.frame : undefined,
-          view: firstFrames && shot.view && clipSettingViews(c, treatment).some((v) => v.key === shot.view) ? shot.view : undefined,
+          // A kept frame stays as it was, whatever the model returned, and keeps its view.
+          framePrompt: keptFrame ? target.framePrompt : firstFrames ? shot.frame : undefined,
+          view: keptFrame
+            ? target.view
+            : firstFrames && shot.view && clipSettingViews(c, treatment).some((v) => v.key === shot.view) ? shot.view : undefined,
         }
       : c
   );
@@ -1473,7 +1627,7 @@ export async function runRegenerateSingleClip(params: {
     });
   }
 
-  onLog('info', `Regenerated clip ${target.index} in scene ${scene.number}.`);
+  onLog('info', `Regenerated clip ${target.index} in scene ${scene.number}${keptFrame ? ' (motion only, first frame kept)' : ''}${note ? ` with the note: ${note}` : ''}.`);
 
   return overlayRunVarietyIssues(allClips.map((c) => updatedByIdx.get(c.index) ?? c));
 }

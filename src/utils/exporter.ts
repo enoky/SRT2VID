@@ -260,7 +260,7 @@ export function buildManifestJson(
   const storyRows = clips.filter((c) => c.source !== 'brand' && c.prompt.trim());
 
   return {
-    generated_by: 'LTX Prompt Queue',
+    generated_by: 'SRT2VID Prompt Queue',
     srt_file_name: run.srtFileName,
     model_type: exportSettings.modelType,
     resolution: exportSettings.resolution,

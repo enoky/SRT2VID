@@ -1,4 +1,4 @@
-# LTX Prompt Queue
+# SRT2VID Prompt Queue
 
 Turn voiceover subtitle files (`.srt`) into frame-accurate **LTX 2.5** text-to-video B-roll prompt queues for **WanGP**—complete with drift-corrected 24 fps cutting, a four-stage Gemini visual director, automated prompt quality and visual variety checks, and one-click export bundles.
 

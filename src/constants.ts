@@ -421,6 +421,7 @@ export const DEFAULT_CUT_SETTINGS: CutSettings = {
   maxClipSeconds: 15,
   absorbPauses: true,
   correctDrift: true,
+  endGapSeconds: 2,
 };
 
 // Ref2VA storyboard export. Model types are WanGP preset names (defaults/*.json in WanGP).

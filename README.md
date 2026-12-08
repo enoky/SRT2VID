@@ -12,6 +12,7 @@ Built and calibrated for long-form narrated YouTube video essays (including **Ev
   - Parses UTF-8 and Windows-1252 `.srt` files (auto-repairing BOMs, overlaps, and minor timestamp issues).
   - Merges short narration lines into steady clips (configurable minimum/maximum seconds), absorbs pauses, and quantizes every clip to the legal frame grid of the chosen WanGP model (Setup tab): LTX 2.x (`8k + 1`, `17`–`481` frames) or MiniMax H3 (`17k + 5`, `107`–`362` frames), all at 24 fps.
   - Running drift correction keeps long videos tightly synchronized to your voiceover timeline.
+  - The first clip starts at 0:00 and covers the quiet before the first line; the last clip runs on past the last line by the **quiet after the last line** setting (2 s by default), rounding up so the video never ends before the audio. Match the silence SubGen pads the narration with.
   - Supports fixed **Intro & Outro branding** clips excluded from AI generation and rule checks.
 
 - **Four-Stage LTX 2.5 Director Pipeline**

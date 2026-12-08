@@ -221,6 +221,39 @@ test('Export flags a model type from the other frame grid family', () => {
   assert.equal(checkModelGridMismatch('wan_t2v', 'ltx2'), null);
 });
 
+test('The cut covers the quiet before the first line and after the last, and never ends before the audio', () => {
+  // Narration as SubGen pads it: about 1 s of quiet, then lines, then 2 s of quiet after the last word
+  const cues = Array.from({ length: 12 }, (_, i) => ({
+    number: i + 1,
+    start: 0.95 + i * 3.1,
+    end: 0.95 + i * 3.1 + 2.7,
+    text: `Line ${i + 1}.`,
+  }));
+  const lastEnd = cues[cues.length - 1].end;
+  const noBranding = { ...DEFAULT_BRANDING, enabled: false };
+  for (const frameGrid of ['ltx2', 'minimax_h3'] as const) {
+    const grid = FRAME_GRIDS[frameGrid];
+    const cut = planCut(cues, { ...DEFAULT_CUT_SETTINGS, frameGrid }, noBranding);
+    const first = cut.clips[0];
+    const last = cut.clips[cut.clips.length - 1];
+    assert.equal(first.timelineIn, 0);
+    assert.equal(first.slotStart, 0, `${frameGrid}: clip 1 covers the quiet before line 1`);
+    assert.equal(last.slotEnd, lastEnd + 2, `${frameGrid}: the last clip runs on 2 s past the last line`);
+    for (const clip of cut.clips) {
+      assert.equal(isLegalFrameCount(clip.frames, grid), true, `${frameGrid}: clip ${clip.index} frames=${clip.frames}`);
+    }
+    // The video reaches the end of the padded audio, overshooting by less than one grid step
+    const over = last.timelineOut - (lastEnd + 2);
+    assert.ok(over >= 0 && over < grid.step / 24, `${frameGrid}: video ends ${over}s past the audio`);
+  }
+
+  // A run saved before the end gap existed still ends on the last line
+  const { endGapSeconds: _unused, ...oldSettings } = DEFAULT_CUT_SETTINGS;
+  const oldCut = planCut(cues, oldSettings, noBranding);
+  assert.equal(oldCut.clips[oldCut.clips.length - 1].slotEnd, lastEnd);
+  assert.ok(oldCut.clips[oldCut.clips.length - 1].timelineOut >= lastEnd);
+});
+
 test('Acceptance check 1 & 2: 20-cue SRT cut produces 6-9s clips, legal frames, drift < 0.05s, and 2+2 branded clips excluded from AI', () => {
   const parsed = parseSrt(SAMPLE_SRT_20);
   assert.equal(parsed.cues.length, 20);
@@ -293,9 +326,13 @@ test('Acceptance check 1 & 2: 20-cue SRT cut produces 6-9s clips, legal frames, 
 
   const regularParsed = parseSrt(regularSrt);
   const regularCut = planCut(regularParsed.cues, DEFAULT_CUT_SETTINGS, DEFAULT_BRANDING);
+  // Drift correction holds every cut but the end within half a step; the last clip rounds up so the video never
+  // ends before the audio, so the end runs over by less than one 8-frame step and never comes up short.
+  const beforeLast = regularCut.clips[regularCut.clips.length - 2];
+  assert.ok(Math.abs(beforeLast.driftAfter) < 0.17, `drift before the last clip ${beforeLast.driftAfter}s`);
   assert.ok(
-    Math.abs(regularCut.summary.finalDriftSeconds) < 0.05,
-    `expected final drift < 0.05s, got ${regularCut.summary.finalDriftSeconds}s`
+    regularCut.summary.finalDriftSeconds >= 0 && regularCut.summary.finalDriftSeconds < 8 / 24,
+    `expected final drift in [0, 0.333)s, got ${regularCut.summary.finalDriftSeconds}s`
   );
   for (const clip of regularCut.clips) {
     assert.equal(isLegalFrameCount(clip.frames), true);

@@ -486,6 +486,40 @@ export function SetupTab({
               />
             </div>
 
+            <div className="sm:col-span-2">
+              <label
+                htmlFor="cut-end-gap"
+                className="block text-sm font-medium text-[#3F3A35] dark:text-[#D9D3C7] mb-1.5"
+              >
+                Quiet after the last line (seconds)
+              </label>
+              <input
+                id="cut-end-gap"
+                type="number"
+                min={0}
+                max={10}
+                step={0.5}
+                value={settings.cut.endGapSeconds ?? 0}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    ...settings,
+                    cut: {
+                      ...settings.cut,
+                      endGapSeconds: Math.max(0, Math.min(10, Number(e.target.value) || 0)),
+                    },
+                  })
+                }
+                aria-describedby="cut-end-gap-hint"
+                className="w-full min-h-[44px] rounded-lg border border-[#D4CEC2] dark:border-[#34303B] bg-[#FAF8F4] dark:bg-[#121116] px-3.5 py-2 text-sm font-mono-tabular text-[#1C1917] dark:text-[#EDE8DF]"
+              />
+              <p id="cut-end-gap-hint" className="text-xs text-[#78716C] dark:text-[#A69F93] mt-1.5">
+                The last clip runs on this long past the last line, so the video ends on a held shot rather
+                than on the last word. Match the quiet SubGen leaves after the last word; a little more is fine,
+                since SubGen cuts the video at the end of the audio. The first clip always starts at 0:00 and
+                covers the quiet before the first line.
+              </p>
+            </div>
+
             <label className="flex items-center gap-3 min-h-[44px] cursor-pointer select-none">
               <input
                 type="checkbox"

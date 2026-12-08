@@ -71,6 +71,11 @@ export interface CutSettings {
   maxClipSeconds: number;
   absorbPauses: boolean;
   correctDrift: boolean;
+  /**
+   * Seconds of quiet after the last line that the video runs on for, to match the silence SubGen pads the end
+   * of the narration with. Missing on runs saved before it existed, which end on the last line.
+   */
+  endGapSeconds?: number;
 }
 
 export interface BrandPromptItem {

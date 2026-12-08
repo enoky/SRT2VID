@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Moon, Sun } from 'lucide-react';
 import { DEFAULT_APP_SETTINGS } from './constants';
 import type {
@@ -9,6 +9,7 @@ import type {
   RunRecord,
   SrtParseResult,
   TabId,
+  TreatmentCheckpoint,
 } from './types';
 import {
   deleteRun,
@@ -28,11 +29,14 @@ import {
   runRegenerateSingleClip,
   runWritePrompts,
   runWriteTreatment,
+  treatmentFingerprintFor,
   withPlaceLayouts,
 } from './services/pipeline';
 import { buildClipRecordsFromCut, planCut, syncBrandingOnExistingClips } from './utils/cut';
 import { resolveStoryboardSettings, writesFirstFrames } from './utils/storyboard';
 import { getStoryCues, parseTreatmentText, resolveCreativeDirection } from './utils/treatment';
+import { describeCheckpoint } from './utils/treatmentCheckpoint';
+import { backupFileName, buildRunBackup, cloneRun, parseRunBackup, prepareImport, type CloneMode } from './utils/runBackup';
 import { SetupTab } from './components/SetupTab';
 import { CutTab } from './components/CutTab';
 import { WriteTab } from './components/WriteTab';
@@ -55,6 +59,24 @@ function nowTimeLabel(): string {
     minute: '2-digit',
     second: '2-digit',
   });
+}
+
+/** The run without a treatment in progress. */
+function withoutCheckpoint(run: RunRecord): RunRecord {
+  const { treatmentCheckpoint: _dropped, ...rest } = run;
+  return rest;
+}
+
+function downloadText(filename: string, text: string, mimeType: string) {
+  const blob = new Blob([text], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function summarizeClipCounts(clips: ClipRecord[]) {
@@ -150,6 +172,20 @@ export default function App() {
     [refreshRunsList]
   );
 
+  /**
+   * Changes the open run and saves it at once, from the latest copy in the ref. Never save inside a state updater:
+   * React runs updaters at its next render, so a save queued there could land after a later one and write back an
+   * older run (a finished treatment briefly lost behind a log line).
+   */
+  const updateActiveRun = useCallback((change: (prev: RunRecord) => RunRecord) => {
+    const prev = activeRunRef.current;
+    if (!prev) return;
+    const next = change(prev);
+    activeRunRef.current = next;
+    setActiveRun(next);
+    void saveRun(next);
+  }, []);
+
   const appendLog = useCallback((level: LogEntry['level'], message: string) => {
     const entry: LogEntry = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -157,18 +193,12 @@ export default function App() {
       level,
       message,
     };
-    setActiveRun((prev) => {
-      if (!prev) return prev;
-      const next: RunRecord = {
-        ...prev,
-        logs: [...prev.logs.slice(-300), entry],
-        updatedAt: new Date().toISOString(),
-      };
-      activeRunRef.current = next;
-      void saveRun(next);
-      return next;
-    });
-  }, []);
+    updateActiveRun((prev) => ({
+      ...prev,
+      logs: [...prev.logs.slice(-300), entry],
+      updatedAt: new Date().toISOString(),
+    }));
+  }, [updateActiveRun]);
 
   const handleUpdateSettings = useCallback(
     (next: AppSettings) => {
@@ -291,26 +321,20 @@ export default function App() {
           calls: 0,
         },
       addUsage: (delta) => {
-        setActiveRun((prev) => {
-          if (!prev) return prev;
-          const next: RunRecord = {
-            ...prev,
-            usage: {
-              promptTokens: prev.usage.promptTokens + delta.promptTokens,
-              outputTokens: prev.usage.outputTokens + delta.outputTokens,
-              thinkingTokens: prev.usage.thinkingTokens + delta.thinkingTokens,
-              estimatedCostUsd: prev.usage.estimatedCostUsd + delta.costUsd,
-              calls: prev.usage.calls + 1,
-            },
-          };
-          activeRunRef.current = next;
-          void saveRun(next);
-          return next;
-        });
+        updateActiveRun((prev) => ({
+          ...prev,
+          usage: {
+            promptTokens: prev.usage.promptTokens + delta.promptTokens,
+            outputTokens: prev.usage.outputTokens + delta.outputTokens,
+            thinkingTokens: prev.usage.thinkingTokens + delta.thinkingTokens,
+            estimatedCostUsd: prev.usage.estimatedCostUsd + delta.costUsd,
+            calls: prev.usage.calls + 1,
+          },
+        }));
       },
       onLog: appendLog,
     });
-  }, [settings.model.model, settings.model.spendingCapUsd, settings.model.rpmLimit, appendLog]);
+  }, [settings.model.model, settings.model.spendingCapUsd, settings.model.rpmLimit, appendLog, updateActiveRun]);
 
   const handleStop = () => {
     if (abortRef.current) {
@@ -319,19 +343,40 @@ export default function App() {
     }
   };
 
-  const executeWriteTreatment = async (): Promise<{
+  /**
+   * Saves a treatment's progress on its run. Normally the open run; if another run was opened meanwhile, the
+   * progress is written to the treatment's own run in the database, never to the one now open.
+   */
+  const saveTreatmentCheckpoint = useCallback((runId: string, checkpoint: TreatmentCheckpoint) => {
+    if (activeRunRef.current?.id !== runId) {
+      void getRun(runId).then((stored) => {
+        if (stored) void saveRun({ ...stored, treatmentCheckpoint: checkpoint });
+      });
+      return;
+    }
+    updateActiveRun((prev) => ({ ...prev, treatmentCheckpoint: checkpoint }));
+  }, [updateActiveRun]);
+
+  const executeWriteTreatment = async (options: { startOver?: boolean } = {}): Promise<{
     run: RunRecord;
     clips: ClipRecord[];
   } | null> => {
-    const curRun = activeRunRef.current;
+    let curRun = activeRunRef.current;
     const curClips = activeClipsRef.current;
     if (!curRun) return null;
+    if (options.startOver && curRun.treatmentCheckpoint) {
+      curRun = withoutCheckpoint(curRun);
+      await persistRunState(curRun, curClips);
+      appendLog('info', 'Discarded the saved treatment progress to start over.');
+    }
+    const runId = curRun.id;
+    const resuming = Boolean(curRun.treatmentCheckpoint);
 
     const controller = new AbortController();
     abortRef.current = controller;
     setIsRunning(true);
-    setRunningLabel('Writing treatment…');
-    appendLog('info', `Starting treatment with ${settings.model.model}…`);
+    setRunningLabel(resuming ? 'Resuming treatment…' : 'Writing treatment…');
+    appendLog('info', `${resuming ? 'Resuming' : 'Starting'} treatment with ${settings.model.model}…`);
 
     try {
       const result = await runWriteTreatment({
@@ -342,11 +387,13 @@ export default function App() {
         onLog: appendLog,
         onProgress: setRunningLabel,
         signal: controller.signal,
+        checkpoint: curRun.treatmentCheckpoint,
+        onCheckpoint: (cp) => saveTreatmentCheckpoint(runId, cp),
       });
 
-      const latestRun = activeRunRef.current || curRun;
+      const latestRun = activeRunRef.current?.id === runId ? activeRunRef.current : curRun;
       const updatedRun: RunRecord = {
-        ...latestRun,
+        ...withoutCheckpoint(latestRun),
         treatment: result.treatment,
         cutSummary: result.cutSummary,
       };
@@ -366,6 +413,10 @@ export default function App() {
           'error',
           err instanceof Error ? err.message : 'Treatment writing failed unexpectedly.'
         );
+      }
+      const saved = activeRunRef.current?.id === runId ? activeRunRef.current.treatmentCheckpoint : undefined;
+      if (saved) {
+        appendLog('info', `Finished passes are saved. Tap "Resume treatment" to continue from: ${describeCheckpoint(saved)}.`);
       }
       return null;
     } finally {
@@ -525,7 +576,7 @@ export default function App() {
     );
 
     const updatedRun: RunRecord = {
-      ...curRun,
+      ...withoutCheckpoint(curRun),
       treatment: treatmentWithDirection,
       cutSummary: recut.cutSummary,
     };
@@ -575,9 +626,9 @@ export default function App() {
   const handleClearTreatment = () => {
     const curRun = activeRunRef.current;
     if (!curRun) return;
-    const updatedRun: RunRecord = { ...curRun, treatment: null };
+    const updatedRun: RunRecord = { ...withoutCheckpoint(curRun), treatment: null };
     void persistRunState(updatedRun, activeClipsRef.current);
-    appendLog('info', 'Treatment cleared.');
+    appendLog('info', curRun.treatmentCheckpoint ? 'Treatment and its saved progress cleared.' : 'Treatment cleared.');
   };
 
   const handleSaveClipEdit = (clipIndex: number, newPrompt: string, newFrame?: string, newView?: string) => {
@@ -652,6 +703,51 @@ export default function App() {
       setRunningLabel('');
     }
   };
+
+  /** The run and its clips as stored, or as open when it is the open run (the freshest copy). */
+  const loadRunAndClips = async (runId: string): Promise<{ run: RunRecord; clips: ClipRecord[] } | null> => {
+    if (activeRunRef.current?.id === runId) {
+      return { run: activeRunRef.current, clips: activeClipsRef.current };
+    }
+    const [run, clips] = await Promise.all([getRun(runId), getClips(runId)]);
+    return run ? { run, clips } : null;
+  };
+
+  const handleBackupRun = async (runId: string) => {
+    const loaded = await loadRunAndClips(runId);
+    if (!loaded) return;
+    const backup = buildRunBackup(loaded.run, loaded.clips);
+    downloadText(backupFileName(loaded.run), JSON.stringify(backup, null, 2), 'application/json');
+  };
+
+  const handleImportBackup = async (text: string): Promise<{ ok: boolean; message: string }> => {
+    const parsed = parseRunBackup(text);
+    if (!parsed.ok) return { ok: false, message: parsed.error };
+    const existing = new Set((await listRuns()).map((r) => r.id));
+    const prepared = prepareImport(parsed.backup, existing);
+    const counts = summarizeClipCounts(prepared.clips);
+    await saveRunAndClips({ ...prepared.run, ...counts }, prepared.clips);
+    await refreshRunsList();
+    return {
+      ok: true,
+      message: `Imported "${prepared.run.name}" (${prepared.clips.length} clips${prepared.run.treatment ? ', with its treatment' : ''})${prepared.renamed ? ': a run with the same id is already here, so it was added as a copy' : ''}.`,
+    };
+  };
+
+  const handleDuplicateRun = async (runId: string, mode: CloneMode) => {
+    const loaded = await loadRunAndClips(runId);
+    if (!loaded) return;
+    const copy = cloneRun(loaded.run, loaded.clips, mode, { timeLabel: nowTimeLabel() });
+    const counts = summarizeClipCounts(copy.clips);
+    await saveRunAndClips({ ...copy.run, ...counts }, copy.clips);
+    await refreshRunsList();
+  };
+
+  const checkpointStale = useMemo(() => {
+    if (!activeRun?.treatmentCheckpoint) return false;
+    return activeRun.treatmentCheckpoint.fingerprint !== treatmentFingerprintFor(activeRun, activeClips);
+    // Only what the fingerprint reads: logs and usage change on every call.
+  }, [activeRun?.treatmentCheckpoint, activeRun?.cues, activeRun?.style, activeRun?.cutSettings, activeRun?.branding, activeClips]);
 
   const handleUpdateExportSettings = (nextExport: ExportSettings) => {
     const nextSettings = { ...settings, export: nextExport };
@@ -751,6 +847,13 @@ export default function App() {
                 onStartNewRun={handleStartNewRun}
                 onOpenRun={handleOpenRun}
                 onDeleteRun={handleDeleteRun}
+                onBackupRun={(id) => {
+                  void handleBackupRun(id);
+                }}
+                onDuplicateRun={(id, mode) => {
+                  void handleDuplicateRun(id, mode);
+                }}
+                onImportBackup={handleImportBackup}
               />
             )}
 
@@ -773,6 +876,10 @@ export default function App() {
                 onWriteTreatment={() => {
                   void executeWriteTreatment();
                 }}
+                onStartTreatmentOver={() => {
+                  void executeWriteTreatment({ startOver: true });
+                }}
+                checkpointStale={checkpointStale}
                 onWritePrompts={() => {
                   void handleWritePrompts();
                 }}

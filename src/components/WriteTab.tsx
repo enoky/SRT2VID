@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { ClipRecord, RunRecord } from '../types';
 import { placeShareWarnings, poseTagWarnings, serializeTreatment, standInWarnings } from '../utils/treatment';
+import { checkpointStages, describeCheckpoint } from '../utils/treatmentCheckpoint';
 import { HelpPopover } from './HelpPopover';
 
 interface WriteTabProps {
@@ -22,7 +23,12 @@ interface WriteTabProps {
   isRunning: boolean;
   runningLabel: string;
   onGoToSetup: () => void;
+  /** Writes the treatment, resuming from its saved progress when there is any. */
   onWriteTreatment: () => void;
+  /** Discards the saved treatment progress and writes the treatment from the first pass. */
+  onStartTreatmentOver: () => void;
+  /** The saved treatment progress was planned from another narration, style or cut, so it cannot be resumed. */
+  checkpointStale: boolean;
   onWritePrompts: () => void;
   onStop: () => void;
   onResetUnedited: () => void;
@@ -40,6 +46,8 @@ export function WriteTab({
   runningLabel,
   onGoToSetup,
   onWriteTreatment,
+  onStartTreatmentOver,
+  checkpointStale,
   onWritePrompts,
   onStop,
   onResetUnedited,
@@ -108,6 +116,11 @@ export function WriteTab({
     }).length ?? 0;
 
   const pct = totalClips > 0 ? Math.round((doneClips / totalClips) * 100) : 0;
+  const checkpoint = run.treatmentCheckpoint;
+  const canResume = Boolean(checkpoint) && !checkpointStale;
+  const savedAt = checkpoint
+    ? new Date(checkpoint.updatedAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+    : '';
 
   const handleSaveClick = () => {
     const res = onSaveTreatmentText(treatmentDraft);
@@ -141,7 +154,7 @@ export function WriteTab({
           </div>
           <HelpPopover
             title="Director Pipeline"
-            text="Write the prompts will create a treatment first if none exists, then write only scenes that still have empty clips—so stopping mid-run and resuming never wastes work."
+            text="The treatment is saved after every pass and every chunk of line images or scenes, so a stop, a spending cap or an API error loses none of the finished passes: Resume treatment picks up where it stopped. Write the prompts creates (or resumes) the treatment first if none exists, then writes only scenes that still have empty clips."
           />
         </div>
 
@@ -151,11 +164,24 @@ export function WriteTab({
             type="button"
             disabled={isRunning}
             onClick={onWriteTreatment}
+            title={canResume && checkpoint ? `Continue from: ${describeCheckpoint(checkpoint)}` : undefined}
             className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-lg border border-[#C5A059]/60 bg-[#C5A059]/10 hover:bg-[#C5A059]/20 disabled:opacity-50 px-4 py-2.5 text-sm font-medium text-[#7A5B1F] dark:text-[#DFC180] transition-colors whitespace-nowrap shrink-0"
           >
             <FileText className="h-4 w-4" aria-hidden="true" />
-            Write the treatment
+            {canResume ? 'Resume treatment' : 'Write the treatment'}
           </button>
+
+          {canResume && (
+            <button
+              type="button"
+              disabled={isRunning}
+              onClick={onStartTreatmentOver}
+              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-lg border border-[#D4CEC2] dark:border-[#34303B] hover:bg-[#F3EFE7] dark:hover:bg-[#232028] disabled:opacity-50 px-4 py-2.5 text-sm font-medium text-[#3F3A35] dark:text-[#D9D3C7] transition-colors whitespace-nowrap shrink-0"
+            >
+              <RotateCcw className="h-4 w-4" aria-hidden="true" />
+              Start treatment over
+            </button>
+          )}
 
           <button
             type="button"
@@ -210,6 +236,53 @@ export function WriteTab({
             </button>
           )}
         </div>
+
+        {/* Treatment passes: saved after each one, so a stopped treatment resumes */}
+        {checkpoint && (
+          <div className="mt-4 space-y-1.5 text-sm">
+            <p className="text-[#1C1917] dark:text-[#F2EDE4]">
+              {checkpointStale ? (
+                <span className="inline-flex items-start gap-1.5 text-amber-700 dark:text-amber-400">
+                  <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    Saved treatment progress no longer matches this run (its narration, style or cut changed since), so
+                    writing the treatment starts over.
+                  </span>
+                </span>
+              ) : (
+                <>
+                  <span className="font-medium">{isRunning ? 'Treatment in progress' : 'Treatment stopped part way'}</span>
+                  <span aria-hidden="true" className="text-[#A8A29E]"> · </span>
+                  <span>next: {describeCheckpoint(checkpoint)}</span>
+                  <span aria-hidden="true" className="text-[#A8A29E]"> · </span>
+                  <span className="font-mono-tabular text-[#6B655E] dark:text-[#A69F93]">saved {savedAt}</span>
+                </>
+              )}
+            </p>
+            {!checkpointStale && (
+              <ol aria-label="Treatment passes" className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
+                {checkpointStages(checkpoint).map((stage) => (
+                  <li
+                    key={stage.id}
+                    className={`inline-flex items-center gap-1 whitespace-nowrap ${
+                      stage.state === 'done'
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : stage.state === 'next'
+                          ? 'font-semibold text-[#8C6720] dark:text-[#DFC180]'
+                          : 'text-[#A8A29E] dark:text-[#6B655E]'
+                    }`}
+                  >
+                    {stage.state === 'done' && <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />}
+                    <span>
+                      {stage.label}
+                      <span className="sr-only"> ({stage.state === 'done' ? 'done' : stage.state === 'next' ? 'next' : 'to do'})</span>
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+        )}
 
         {/* Progress bar */}
         <div className="mt-5 space-y-2">
@@ -347,7 +420,7 @@ export function WriteTab({
             className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-[#D4CEC2] dark:border-[#34303B] hover:bg-[#F3EFE7] dark:hover:bg-[#232028] disabled:opacity-50 px-4 py-2 text-sm font-medium text-[#1C1917] dark:text-[#EDE8DF] whitespace-nowrap shrink-0"
           >
             <FileText className="h-4 w-4" aria-hidden="true" />
-            Write the treatment
+            {canResume ? 'Resume treatment' : 'Write the treatment'}
           </button>
 
           <button

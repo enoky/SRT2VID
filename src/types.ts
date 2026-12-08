@@ -356,6 +356,47 @@ export interface Treatment {
   direction?: CreativeDirectionSettings;
 }
 
+/** The treatment's passes, in the order they run. */
+export type TreatmentStageId =
+  | 'look'
+  | 'kinds'
+  | 'places'
+  | 'layouts'
+  | 'images'
+  | 'redo'
+  | 'spread'
+  | 'scenes'
+  | 'vary'
+  | 'spread-final'
+  | 'redo-final';
+
+/**
+ * A treatment that stopped before it finished: every pass and chunk done so far, so writing it again picks up
+ * where it stopped instead of paying for the earlier passes twice. Cleared once the treatment is saved.
+ */
+export interface TreatmentCheckpoint {
+  version: 1;
+  /** Hash of what the treatment is planned from (story lines, style, the cut's shared clips): a mismatch means it is stale. */
+  fingerprint: string;
+  updatedAt: string;
+  /** The next pass to run. */
+  next: TreatmentStageId;
+  title: string;
+  look?: TreatmentLook;
+  characters?: TreatmentCharacter[];
+  locations?: TreatmentLocation[];
+  /** Line images by cue, as planned so far. */
+  images: Record<number, string>;
+  /** How many chunks the story lines are planned in. */
+  chunkCount: number;
+  /** Image chunks finished, in order (they run one after another). */
+  imageChunksDone: number;
+  /** Scenes of each chunk; null for a chunk not planned yet (they run in parallel). */
+  scenesByChunk: Array<TreatmentScene[] | null>;
+  /** The whole treatment, once the scenes are reconciled and repeated images varied. */
+  treatment?: Treatment;
+}
+
 export interface UsageStats {
   promptTokens: number;
   outputTokens: number;
@@ -388,6 +429,8 @@ export interface RunRecord {
   branding: BrandingSettings;
   exportSettings: ExportSettings;
   treatment: Treatment | null;
+  /** A treatment stopped part way, to resume from. Missing when none is in progress. */
+  treatmentCheckpoint?: TreatmentCheckpoint;
   usage: UsageStats;
   logs: LogEntry[];
   clipCount: number;

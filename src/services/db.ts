@@ -22,7 +22,37 @@ const STORE_SETTINGS = 'settings';
 const STORE_RUNS = 'runs';
 const STORE_CLIPS = 'clipSets';
 
+/**
+ * One shared connection. Each save awaits it and then opens its transaction, so saves start their transactions in
+ * the order they were called: a save fired earlier can never land after a later one (as it could when every call
+ * opened its own connection, which let a stale run record overwrite a fresh one).
+ */
+let dbPromise: Promise<IDBDatabase> | null = null;
+
 function openDb(): Promise<IDBDatabase> {
+  if (!dbPromise) {
+    dbPromise = openConnection().then(
+      (db) => {
+        // Another tab upgrading the database, or the browser closing it: open afresh next time.
+        db.onversionchange = () => {
+          db.close();
+          dbPromise = null;
+        };
+        db.onclose = () => {
+          dbPromise = null;
+        };
+        return db;
+      },
+      (err: unknown) => {
+        dbPromise = null;
+        throw err;
+      }
+    );
+  }
+  return dbPromise;
+}
+
+function openConnection(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {

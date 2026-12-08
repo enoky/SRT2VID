@@ -1,8 +1,11 @@
 import { useRef, useState, type ChangeEvent } from 'react';
 import {
   CheckCircle2,
+  Copy,
+  Download,
   FileUp,
   FolderOpen,
+  Upload,
   Play,
   Plus,
   Scissors,
@@ -51,6 +54,11 @@ interface SetupTabProps {
   }) => void;
   onOpenRun: (runId: string) => void;
   onDeleteRun: (runId: string) => void;
+  /** Downloads the run, its clips and any treatment in progress as one JSON file. */
+  onBackupRun: (runId: string) => void;
+  /** Copies the run: with every prompt, or with its treatment alone and prompts cleared. */
+  onDuplicateRun: (runId: string, mode: 'full' | 'treatment') => void;
+  onImportBackup: (text: string) => Promise<{ ok: boolean; message: string }>;
 }
 
 /** Settings moved onto a frame grid, with the WanGP model type following it unless it is from neither family. */
@@ -76,8 +84,25 @@ export function SetupTab({
   onStartNewRun,
   onOpenRun,
   onDeleteRun,
+  onBackupRun,
+  onDuplicateRun,
+  onImportBackup,
 }: SetupTabProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const backupInputRef = useRef<HTMLInputElement>(null);
+  const [duplicatingRunId, setDuplicatingRunId] = useState<string | null>(null);
+  const [importFeedback, setImportFeedback] = useState<{ ok: boolean; message: string } | null>(null);
+
+  const handleBackupFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      setImportFeedback(await onImportBackup(await file.text()));
+    } catch (err: unknown) {
+      setImportFeedback({ ok: false, message: err instanceof Error ? err.message : 'Could not read the backup file.' });
+    }
+  };
   const modelCheckAbortRef = useRef<AbortController | null>(null);
 
   const [modelCheckStatus, setModelCheckStatus] = useState<{
@@ -592,11 +617,46 @@ export function SetupTab({
               Stored locally in IndexedDB on this device. Runs survive reloads and closed tabs.
             </p>
           </div>
-          <HelpPopover
-            title="Saved Runs"
-            text="Every run, its treatment, and all clip prompts are saved automatically in your browser's IndexedDB database so long 600+ cue documentaries never lose progress."
-          />
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => backupInputRef.current?.click()}
+              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-[#D4CEC2] dark:border-[#34303B] hover:bg-[#F3EFE7] dark:hover:bg-[#232028] px-3.5 py-2 text-sm font-medium text-[#1C1917] dark:text-[#EDE8DF] whitespace-nowrap shrink-0"
+            >
+              <Upload className="h-4 w-4" aria-hidden="true" />
+              Import backup
+            </button>
+            <input
+              ref={backupInputRef}
+              type="file"
+              accept=".json,application/json"
+              className="hidden"
+              onChange={(e) => {
+                void handleBackupFile(e);
+              }}
+            />
+            <HelpPopover
+              title="Saved Runs"
+              text="Every run, its treatment, and all clip prompts are saved automatically in your browser's IndexedDB database. Clearing the browser's site data deletes them, so download a backup of runs you care about: it holds the run, every clip, and any treatment in progress, and imports on any device."
+            />
+          </div>
         </div>
+
+        {importFeedback && (
+          <p
+            role="status"
+            className={`mb-3 flex items-start gap-1.5 text-sm ${
+              importFeedback.ok ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
+            }`}
+          >
+            {importFeedback.ok ? (
+              <CheckCircle2 className="h-4 w-4 mt-0.5 shrink-0" aria-hidden="true" />
+            ) : (
+              <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" aria-hidden="true" />
+            )}
+            <span>{importFeedback.message}</span>
+          </p>
+        )}
 
         {runs.length === 0 ? (
           <p className="text-sm text-[#78716C] dark:text-[#A69F93] py-3">
@@ -612,11 +672,10 @@ export function SetupTab({
                 hour: '2-digit',
                 minute: '2-digit',
               });
+              const duplicating = duplicatingRunId === run.id;
               return (
-                <div
-                  key={run.id}
-                  className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                >
+                <div key={run.id} className="py-3.5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="font-medium text-[#1C1917] dark:text-[#F2EDE4] truncate">
@@ -644,6 +703,12 @@ export function SetupTab({
                           </span>
                         </>
                       )}
+                      {run.treatmentCheckpoint && !run.treatment && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-amber-700 dark:text-amber-400">treatment part written</span>
+                        </>
+                      )}
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
@@ -658,6 +723,25 @@ export function SetupTab({
                     </button>
                     <button
                       type="button"
+                      onClick={() => onBackupRun(run.id)}
+                      aria-label={`Download a backup of run ${run.name}`}
+                      title="Download a backup (.json)"
+                      className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-[#D4CEC2] dark:border-[#34303B] hover:bg-[#F3EFE7] dark:hover:bg-[#232028] px-3 py-2 text-sm text-[#3F3A35] dark:text-[#D9D3C7] whitespace-nowrap shrink-0"
+                    >
+                      <Download className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDuplicatingRunId(duplicating ? null : run.id)}
+                      aria-label={`Duplicate run ${run.name}`}
+                      aria-expanded={duplicating}
+                      title="Duplicate"
+                      className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-[#D4CEC2] dark:border-[#34303B] hover:bg-[#F3EFE7] dark:hover:bg-[#232028] px-3 py-2 text-sm text-[#3F3A35] dark:text-[#D9D3C7] whitespace-nowrap shrink-0"
+                    >
+                      <Copy className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => onDeleteRun(run.id)}
                       aria-label={`Delete run ${run.name}`}
                       className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-red-500/30 text-red-700 dark:text-red-400 hover:bg-red-500/10 px-3 py-2 text-sm whitespace-nowrap shrink-0"
@@ -665,6 +749,41 @@ export function SetupTab({
                       <Trash2 className="h-4 w-4" aria-hidden="true" />
                     </button>
                   </div>
+                </div>
+                {duplicating && (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2 text-sm">
+                    <span className="text-[#6B655E] dark:text-[#A69F93]">Duplicate as:</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onDuplicateRun(run.id, 'full');
+                        setDuplicatingRunId(null);
+                      }}
+                      className="inline-flex min-h-[40px] items-center rounded-lg border border-[#D4CEC2] dark:border-[#34303B] hover:bg-[#F3EFE7] dark:hover:bg-[#232028] px-3 py-1.5 font-medium text-[#1C1917] dark:text-[#EDE8DF] whitespace-nowrap shrink-0"
+                    >
+                      Full copy with prompts
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!run.treatment}
+                      title={run.treatment ? 'Keeps the treatment and clears every prompt but the branded ones' : 'This run has no treatment yet'}
+                      onClick={() => {
+                        onDuplicateRun(run.id, 'treatment');
+                        setDuplicatingRunId(null);
+                      }}
+                      className="inline-flex min-h-[40px] items-center rounded-lg border border-[#D4CEC2] dark:border-[#34303B] hover:bg-[#F3EFE7] dark:hover:bg-[#232028] disabled:opacity-50 px-3 py-1.5 font-medium text-[#1C1917] dark:text-[#EDE8DF] whitespace-nowrap shrink-0"
+                    >
+                      Treatment only, prompts cleared
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDuplicatingRunId(null)}
+                      className="inline-flex min-h-[40px] items-center px-2 py-1.5 text-[#6B655E] dark:text-[#A69F93] hover:text-[#1C1917] dark:hover:text-[#F2EDE4] whitespace-nowrap shrink-0"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
                 </div>
               );
             })}

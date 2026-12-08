@@ -9,9 +9,11 @@ import type {
   SrtCue,
   Treatment,
   TreatmentCharacter,
+  TreatmentCheckpoint,
   TreatmentLocation,
   TreatmentLook,
   TreatmentScene,
+  TreatmentStageId,
 } from '../types';
 import {
   analyzeVisualVariety,
@@ -64,6 +66,13 @@ import {
   type PlacedImages,
   type RawSceneInput,
 } from '../utils/treatment';
+import {
+  describeCheckpoint,
+  newTreatmentCheckpoint,
+  stageDone,
+  treatmentFingerprint,
+  usableCheckpoint,
+} from '../utils/treatmentCheckpoint';
 import { isAbortError, SpendingCapError } from './geminiClient';
 
 export async function runPool<T>(
@@ -401,6 +410,16 @@ async function withEnoughPlaces(params: {
   return [...locations, ...added];
 }
 
+/** The fingerprint a treatment checkpoint of this run must carry to be resumed. */
+export function treatmentFingerprintFor(run: RunRecord, clips: ClipRecord[]): string {
+  return treatmentFingerprint({
+    storyCues: getStoryCues(run.cues, run.brandingApplied, run.introCueEnd, run.outroCueStart),
+    style: run.style,
+    clipGroups: sharedClipGroups(run, clips),
+    chunkMax: TREATMENT_CHUNK_MAX,
+  });
+}
+
 export async function runWriteTreatment(params: {
   run: RunRecord;
   clips: ClipRecord[];
@@ -409,110 +428,152 @@ export async function runWriteTreatment(params: {
   onLog: (level: 'info' | 'warn' | 'error', message: string) => void;
   onProgress?: (detail: string) => void;
   signal?: AbortSignal;
+  /** A checkpoint to resume from; ignored when it is stale (another style, narration or cut). */
+  checkpoint?: TreatmentCheckpoint | null;
+  /** Called with a fresh copy of the checkpoint after every pass and chunk, to be saved. */
+  onCheckpoint?: (checkpoint: TreatmentCheckpoint) => void;
 }): Promise<WriteTreatmentResult> {
-  const { run, clips, modelSettings, askJson, onLog, onProgress, signal } = params;
+  const { run, clips, modelSettings, askJson, onLog, onProgress, signal, onCheckpoint } = params;
   const storyCues = getStoryCues(run.cues, run.brandingApplied, run.introCueEnd, run.outroCueStart);
 
   if (storyCues.length === 0) {
     throw new Error('There are no story cues to plan. Check your SRT file or branding line counts.');
   }
 
-  // Stage 6a: The Look
-  onProgress?.('Planning the look, cast, and locations…');
   const direction = resolveCreativeDirection(run.style);
   const directionBlock = buildCreativeDirectionBlock(direction);
   const numberedNarration = storyCues.map((c) => `[${c.number}] ${c.text}`).join('\n');
-  const placesNeeded = wantsSymbolicPlaces(direction) ? minMysticalPlaces(storyCues.length) : 0;
-  const placesBlock =
-    placesNeeded > 0
-      ? `\n\nTHE PLACES NEEDED: the narration has ${storyCues.length} lines, and each symbolic place or emblem space hosts at most about ${Math.floor(storyCues.length / 8)} of their images (one in eight), so make at least ${placesNeeded} symbolic places and emblem spaces together, each with its own landmark.`
-      : '';
-  let lookUser = `${directionBlock}\n\nThe narration, ${storyCues.length} cues, numbered:\n\n${numberedNarration}${placesBlock}\n\nWrite the look, characters and locations now.`;
   const fixedLook = run.style.look.trim();
-  if (fixedLook) {
-    lookUser += `\n\nTHE STYLE IS FIXED: ${fixedLook}. Use it as look.style, choose the palette, camera, light and texture to suit it, and design characters and locations that read clearly in this style.`;
+  const chunks = balancedChunks(storyCues, TREATMENT_CHUNK_MAX);
+  // Short lines the cut joins into one clip: one take shows one place, so the images keep each group in one place.
+  const clipGroups = sharedClipGroups(run, clips);
+  const fingerprint = treatmentFingerprint({ storyCues, style: run.style, clipGroups, chunkMax: TREATMENT_CHUNK_MAX });
+
+  const resumed = usableCheckpoint(params.checkpoint, fingerprint, chunks.length);
+  if (params.checkpoint && !resumed) {
+    onLog('warn', 'The saved treatment progress no longer matches this run (its narration, style or cut changed), so the treatment starts over.');
   }
-
-  const lookRaw = await askJson<LookResponse>(SYSTEM_LOOK, lookUser, 'look', {
-    maxOutputTokens: 24000,
-    temperature: 0.7,
-    thinking: modelSettings.treatmentThinking,
-    label: 'The look',
-    signal,
-  });
-
-  const look: TreatmentLook = {
-    style: fixedLook || lookRaw.look?.style?.trim() || 'Muted atmospheric documentary visual style.',
-    palette: lookRaw.look?.palette?.trim() || 'Muted slate, ochre, deep indigo, warm candlelight gold.',
-    camera: lookRaw.look?.camera?.trim() || 'Measured medium and close compositions with deliberate single camera moves.',
-    light: lookRaw.look?.light?.trim() || 'Chiaroscuro practical candlelight and cool moonlight.',
-    texture: lookRaw.look?.texture?.trim() || 'Soft grain and hand-finished tonal shading.',
+  const cp: TreatmentCheckpoint = resumed
+    ? structuredClone(resumed)
+    : newTreatmentCheckpoint(fingerprint, chunks.length, (run.name || 'Untitled Documentary').trim());
+  if (resumed) onLog('info', `Resuming the treatment from: ${describeCheckpoint(cp)}.`);
+  const save = (patch: Partial<TreatmentCheckpoint>) => {
+    Object.assign(cp, patch, { updatedAt: new Date().toISOString() });
+    onCheckpoint?.(structuredClone(cp));
+  };
+  const done = (stage: TreatmentStageId) => stageDone(cp.next, stage);
+  const throwIfStopped = (res: { aborted: boolean; stoppedByCap: boolean }) => {
+    if (res.aborted) throw new Error('Treatment writing was stopped before all chunks finished.');
+    if (res.stoppedByCap) throw new SpendingCapError('Treatment writing paused because the spending cap was reached.');
   };
 
-  const draftCharacters: TreatmentCharacter[] = (lookRaw.characters || []).map((c, idx) => {
-    const kind = normalizeCharacterKind(c.kind);
-    return {
-      id: (c.id || `C${idx + 1}`).trim(),
-      name: (c.name || `Character ${idx + 1}`).trim(),
-      kind,
-      ...(kind === 'example' && c.lines ? { lines: String(c.lines).trim() } : {}),
-      ...(normalizeCharacterPronoun(c.pronoun) ? { pronoun: normalizeCharacterPronoun(c.pronoun) } : {}),
-      tag: (c.tag || c.name || `figure ${idx + 1}`).trim(),
-      appearance: (c.appearance || '').trim(),
-    };
-  });
-  // Characters the narration introduces by name stay off screen until that line.
-  const characters = withFirstNamedCues(
-    draftCharacters,
-    storyCues.map((c) => ({ number: c.number, text: c.text }))
-  );
+  // Stage 6a: The Look
+  if (!done('look')) {
+    onProgress?.('Planning the look, cast, and locations…');
+    const placesNeeded = wantsSymbolicPlaces(direction) ? minMysticalPlaces(storyCues.length) : 0;
+    const placesBlock =
+      placesNeeded > 0
+        ? `\n\nTHE PLACES NEEDED: the narration has ${storyCues.length} lines, and each symbolic place or emblem space hosts at most about ${Math.floor(storyCues.length / 8)} of their images (one in eight), so make at least ${placesNeeded} symbolic places and emblem spaces together, each with its own landmark.`
+        : '';
+    let lookUser = `${directionBlock}\n\nThe narration, ${storyCues.length} cues, numbered:\n\n${numberedNarration}${placesBlock}\n\nWrite the look, characters and locations now.`;
+    if (fixedLook) {
+      lookUser += `\n\nTHE STYLE IS FIXED: ${fixedLook}. Use it as look.style, choose the palette, camera, light and texture to suit it, and design characters and locations that read clearly in this style.`;
+    }
 
-  const draftLocations: TreatmentLocation[] = withSameAs(
-    (lookRaw.locations || []).map((l, idx) => ({
-      id: (l.id || `L${idx + 1}`).trim(),
-      name: cleanLocationName(l.name || `Location ${idx + 1}`),
-      description: withoutPassingStates((l.description || '').trim()),
-      ...(normalizeLocationKind(l.kind) ? { kind: normalizeLocationKind(l.kind) } : {}),
-      ...(typeof l.sameAs === 'string' && l.sameAs.trim() ? { sameAs: l.sameAs.trim() } : {}),
-    }))
-  );
+    const lookRaw = await askJson<LookResponse>(SYSTEM_LOOK, lookUser, 'look', {
+      maxOutputTokens: 24000,
+      temperature: 0.7,
+      thinking: modelSettings.treatmentThinking,
+      label: 'The look',
+      signal,
+    });
+
+    const look: TreatmentLook = {
+      style: fixedLook || lookRaw.look?.style?.trim() || 'Muted atmospheric documentary visual style.',
+      palette: lookRaw.look?.palette?.trim() || 'Muted slate, ochre, deep indigo, warm candlelight gold.',
+      camera: lookRaw.look?.camera?.trim() || 'Measured medium and close compositions with deliberate single camera moves.',
+      light: lookRaw.look?.light?.trim() || 'Chiaroscuro practical candlelight and cool moonlight.',
+      texture: lookRaw.look?.texture?.trim() || 'Soft grain and hand-finished tonal shading.',
+    };
+
+    const draftCharacters: TreatmentCharacter[] = (lookRaw.characters || []).map((c, idx) => {
+      const kind = normalizeCharacterKind(c.kind);
+      return {
+        id: (c.id || `C${idx + 1}`).trim(),
+        name: (c.name || `Character ${idx + 1}`).trim(),
+        kind,
+        ...(kind === 'example' && c.lines ? { lines: String(c.lines).trim() } : {}),
+        ...(normalizeCharacterPronoun(c.pronoun) ? { pronoun: normalizeCharacterPronoun(c.pronoun) } : {}),
+        tag: (c.tag || c.name || `figure ${idx + 1}`).trim(),
+        appearance: (c.appearance || '').trim(),
+      };
+    });
+    // Characters the narration introduces by name stay off screen until that line.
+    const characters = withFirstNamedCues(
+      draftCharacters,
+      storyCues.map((c) => ({ number: c.number, text: c.text }))
+    );
+
+    const draftLocations: TreatmentLocation[] = withSameAs(
+      (lookRaw.locations || []).map((l, idx) => ({
+        id: (l.id || `L${idx + 1}`).trim(),
+        name: cleanLocationName(l.name || `Location ${idx + 1}`),
+        description: withoutPassingStates((l.description || '').trim()),
+        ...(normalizeLocationKind(l.kind) ? { kind: normalizeLocationKind(l.kind) } : {}),
+        ...(typeof l.sameAs === 'string' && l.sameAs.trim() ? { sameAs: l.sameAs.trim() } : {}),
+      }))
+    );
+    save({ title: (lookRaw.title || run.name || 'Untitled Documentary').trim(), look, characters, locations: draftLocations, next: 'kinds' });
+  }
 
   // Story places are kept to the story's own events; the look sometimes leaves the kinds out.
-  const sortedLocations = await withLocationKinds({
-    locations: draftLocations,
-    numberedNarration,
-    modelSettings,
-    askJson,
-    onLog,
-    signal,
-  });
+  if (!done('kinds')) {
+    const sorted = await withLocationKinds({
+      locations: cp.locations!,
+      numberedNarration,
+      modelSettings,
+      askJson,
+      onLog,
+      signal,
+    });
+    save({ locations: sorted, next: 'places' });
+  }
+
   // Enough symbolic places and emblem spaces that the metaphors spread without filling every one.
-  const locations = await withEnoughPlaces({
-    locations: sortedLocations,
-    look,
-    lineCount: storyCues.length,
-    numberedNarration,
-    direction,
-    directionBlock,
-    modelSettings,
-    askJson,
-    onLog,
-    signal,
-  });
+  if (!done('places')) {
+    const enough = await withEnoughPlaces({
+      locations: cp.locations!,
+      look: cp.look!,
+      lineCount: storyCues.length,
+      numberedNarration,
+      direction,
+      directionBlock,
+      modelSettings,
+      askJson,
+      onLog,
+      signal,
+    });
+    save({ locations: enough, next: 'layouts' });
+  }
 
   // Story places get one fixed geography and two or three camera views, so every shot of them agrees.
-  await withPlaceLayouts({ locations, characters, numberedNarration, askJson, onLog, signal });
+  if (!done('layouts')) {
+    const laidOut = cp.locations!.map((l) => ({ ...l }));
+    await withPlaceLayouts({ locations: laidOut, characters: cp.characters!, numberedNarration, askJson, onLog, signal });
+    save({ locations: laidOut, next: 'images' });
+    onLog('info', 'look written');
+    for (const warning of poseTagWarnings(cp.characters!)) onLog('warn', warning);
+  }
 
+  const look = cp.look!;
+  const characters = cp.characters!;
+  const locations = cp.locations!;
   const fallbackLocation = locations[0]?.id || 'L1';
   const castBlock = buildCastBlock(look, characters, locations);
-  onLog('info', 'look written');
-  for (const warning of poseTagWarnings(characters)) onLog('warn', warning);
 
   // Stage 6b: Chunks of story cues. Images go in order, each chunk told where the last left the story;
   // scenes then run in parallel, since every image is known by then.
-  const chunks = balancedChunks(storyCues, TREATMENT_CHUNK_MAX);
-  const imagesByCue: Record<number, string> = {};
-  const scenesByChunk: TreatmentScene[][] = Array.from({ length: chunks.length }, () => []);
+  const imagesByCue: Record<number, string> = { ...cp.images };
   const placed = (): PlacedImages => ({ images: { ...imagesByCue }, locations, characters, look, scenes: [] });
   const storySoFar = (chunkIdx: number): string => {
     if (chunkIdx === 0) return '';
@@ -537,125 +598,135 @@ export async function runWriteTreatment(params: {
       .join('\n\n') + '\n\n';
   };
 
-  // Short lines the cut joins into one clip: one take shows one place, so the images keep each group in one place.
-  const clipGroups = sharedClipGroups(run, clips);
-  let completedImages = 0;
-  const imagesResult = await runPool(
-    chunks,
-    1,
-    async (chunk, chunkIdx) => {
-      const firstNum = chunk[0].number;
-      const lastNum = chunk[chunk.length - 1].number;
-      const linesBlock = chunk.map((c) => `[${c.number}] ${c.text}`).join('\n');
-      const tally = symbolicPlaceTally(placed(), firstNum, storyCues.length);
-      const shared = clipGroups.filter(([a, b]) => a >= firstNum && b <= lastNum);
-      const sharedBlock =
-        shared.length > 0
-          ? `LINES THAT SHARE ONE CLIP (the cut joins each group into one take, and one take shows one place: set each group's lines in the same place): ${shared.map(([a, b]) => `${a}-${b}`).join(', ')}\n\n`
-          : '';
-      const imagesUser = `${directionBlock}\n\n${castBlock}\n\n${storySoFar(chunkIdx)}${tally ? `${tally}\n\n` : ''}${sharedBlock}THE LINES (${firstNum} to ${lastNum}):\n${linesBlock}\n\nGive every line from ${firstNum} to ${lastNum} its image now.`;
+  if (!done('images')) {
+    const startAt = Math.min(cp.imageChunksDone, chunks.length);
+    const imagesResult = await runPool(
+      chunks.slice(startAt),
+      1,
+      async (chunk, offset) => {
+        const chunkIdx = startAt + offset;
+        const firstNum = chunk[0].number;
+        const lastNum = chunk[chunk.length - 1].number;
+        const linesBlock = chunk.map((c) => `[${c.number}] ${c.text}`).join('\n');
+        const tally = symbolicPlaceTally(placed(), firstNum, storyCues.length);
+        const shared = clipGroups.filter(([a, b]) => a >= firstNum && b <= lastNum);
+        const sharedBlock =
+          shared.length > 0
+            ? `LINES THAT SHARE ONE CLIP (the cut joins each group into one take, and one take shows one place: set each group's lines in the same place): ${shared.map(([a, b]) => `${a}-${b}`).join(', ')}\n\n`
+            : '';
+        const imagesUser = `${directionBlock}\n\n${castBlock}\n\n${storySoFar(chunkIdx)}${tally ? `${tally}\n\n` : ''}${sharedBlock}THE LINES (${firstNum} to ${lastNum}):\n${linesBlock}\n\nGive every line from ${firstNum} to ${lastNum} its image now.`;
 
-      const imgRes = await askJson<ImagesResponse>(SYSTEM_IMAGES, imagesUser, 'images', {
-        maxOutputTokens: 24000,
-        temperature: 0.7,
-        thinking: modelSettings.treatmentThinking,
-        label: `Line images (chunk ${chunkIdx + 1}/${chunks.length})`,
-        signal,
-      });
+        const imgRes = await askJson<ImagesResponse>(SYSTEM_IMAGES, imagesUser, 'images', {
+          maxOutputTokens: 24000,
+          temperature: 0.7,
+          thinking: modelSettings.treatmentThinking,
+          label: `Line images (chunk ${chunkIdx + 1}/${chunks.length})`,
+          signal,
+        });
 
-      const chunkCueSet = new Set(chunk.map((c) => c.number));
-      for (const entry of imgRes.images || []) {
-        const cueNum =
-          typeof entry.cue === 'number' ? Math.trunc(entry.cue) : parseInt(String(entry.cue), 10);
-        const imgText = (entry.image || '').replace(/\s+/g, ' ').trim();
-        if (chunkCueSet.has(cueNum) && imgText) imagesByCue[cueNum] = imgText;
-      }
-      completedImages++;
-      onLog('info', `images: chunk ${completedImages} of ${chunks.length}`);
-      onProgress?.(`Line images planned: chunk ${completedImages} of ${chunks.length}`);
-    },
-    signal
-  );
+        const chunkCueSet = new Set(chunk.map((c) => c.number));
+        for (const entry of imgRes.images || []) {
+          const cueNum =
+            typeof entry.cue === 'number' ? Math.trunc(entry.cue) : parseInt(String(entry.cue), 10);
+          const imgText = (entry.image || '').replace(/\s+/g, ' ').trim();
+          if (chunkCueSet.has(cueNum) && imgText) imagesByCue[cueNum] = imgText;
+        }
+        const finished = chunkIdx + 1;
+        save({ images: { ...imagesByCue }, imageChunksDone: finished, ...(finished >= chunks.length ? { next: 'redo' as const } : {}) });
+        onLog('info', `images: chunk ${finished} of ${chunks.length}`);
+        onProgress?.(`Line images planned: chunk ${finished} of ${chunks.length}`);
+      },
+      signal
+    );
+    throwIfStopped(imagesResult);
+    if (cp.next === 'images') save({ next: 'redo' });
+  }
 
   // Strangers with no reference picture, and too many images in no place, are planned again once.
-  if (!imagesResult.aborted && !imagesResult.stoppedByCap) {
+  if (!done('redo')) {
+    onProgress?.('Checking the line images…');
     await redoImages({ imagesByCue, storyCues, locations, characters, direction, directionBlock, castBlock, modelSettings, askJson, onLog, signal, placed: placed(), clipGroups });
-    // Then no symbolic place keeps more than about one image in eight.
+    save({ images: { ...imagesByCue }, next: 'spread' });
+  }
+  // Then no symbolic place keeps more than about one image in eight.
+  if (!done('spread')) {
     await spreadCrowdedPlaces({ placed, imagesByCue, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal, clipGroups });
+    save({ images: { ...imagesByCue }, next: 'scenes' });
   }
 
-  let completedChunks = 0;
-  const poolResult =
-    imagesResult.aborted || imagesResult.stoppedByCap
-      ? imagesResult
-      : await runPool(
-          chunks,
-          modelSettings.concurrency,
-          async (chunk, chunkIdx) => {
-            const firstNum = chunk[0].number;
-            const lastNum = chunk[chunk.length - 1].number;
-            const prevCue = chunkIdx > 0 ? chunks[chunkIdx - 1][chunks[chunkIdx - 1].length - 1] : null;
-            const prevLine = prevCue ? `The narration just before this stretch ends: ${prevCue.text}\n\n` : '';
-            const whereabouts = chunkIdx > 0 ? buildWhereaboutsBlock(placed(), firstNum) : '';
-            const cuesWithImages = chunk
-              .map((c) => {
-                const img = imagesByCue[c.number];
-                return img ? `[${c.number}] ${c.text}\n     image: ${img}` : `[${c.number}] ${c.text}`;
-              })
-              .join('\n');
+  if (!done('scenes')) {
+    const scenesByChunk: Array<TreatmentScene[] | null> = [...cp.scenesByChunk];
+    const todo = chunks.map((_, i) => i).filter((i) => !scenesByChunk[i]);
+    const poolResult = await runPool(
+      todo,
+      modelSettings.concurrency,
+      async (chunkIdx) => {
+        const chunk = chunks[chunkIdx];
+        const firstNum = chunk[0].number;
+        const lastNum = chunk[chunk.length - 1].number;
+        const prevCue = chunkIdx > 0 ? chunks[chunkIdx - 1][chunks[chunkIdx - 1].length - 1] : null;
+        const prevLine = prevCue ? `The narration just before this stretch ends: ${prevCue.text}\n\n` : '';
+        const whereabouts = chunkIdx > 0 ? buildWhereaboutsBlock(placed(), firstNum) : '';
+        const cuesWithImages = chunk
+          .map((c) => {
+            const img = imagesByCue[c.number];
+            return img ? `[${c.number}] ${c.text}\n     image: ${img}` : `[${c.number}] ${c.text}`;
+          })
+          .join('\n');
 
-            const scenesUser = `${directionBlock}\n\n${castBlock}\n\n${prevLine}${whereabouts ? `${whereabouts}\n\n` : ''}THE CUES TO DIVIDE (${firstNum} to ${lastNum}):\n${cuesWithImages}\n\nDivide cues ${firstNum} to ${lastNum} into scenes now.`;
+        const scenesUser = `${directionBlock}\n\n${castBlock}\n\n${prevLine}${whereabouts ? `${whereabouts}\n\n` : ''}THE CUES TO DIVIDE (${firstNum} to ${lastNum}):\n${cuesWithImages}\n\nDivide cues ${firstNum} to ${lastNum} into scenes now.`;
 
-            const sceneRes = await askJson<ScenesResponse>(SYSTEM_SCENES, scenesUser, 'scenes', {
-              maxOutputTokens: 24000,
-              temperature: 0.7,
-              thinking: modelSettings.treatmentThinking,
-              label: `Scenes (chunk ${chunkIdx + 1}/${chunks.length})`,
-              signal,
-            });
+        const sceneRes = await askJson<ScenesResponse>(SYSTEM_SCENES, scenesUser, 'scenes', {
+          maxOutputTokens: 24000,
+          temperature: 0.7,
+          thinking: modelSettings.treatmentThinking,
+          label: `Scenes (chunk ${chunkIdx + 1}/${chunks.length})`,
+          signal,
+        });
 
-            scenesByChunk[chunkIdx] = repairScenes(sceneRes.scenes || [], firstNum, lastNum, fallbackLocation);
-
-            completedChunks++;
-            onLog('info', `scenes: chunk ${completedChunks} of ${chunks.length}`);
-            onProgress?.(`Scenes planned: chunk ${completedChunks} of ${chunks.length}`);
-          },
-          signal
-        );
-
-  if (poolResult.aborted) {
-    throw new Error('Treatment writing was stopped before all chunks finished.');
-  }
-  if (poolResult.stoppedByCap) {
-    throw new SpendingCapError(
-      'Treatment writing paused because the spending cap was reached.'
+        scenesByChunk[chunkIdx] = repairScenes(sceneRes.scenes || [], firstNum, lastNum, fallbackLocation);
+        const finished = scenesByChunk.filter(Boolean).length;
+        save({ scenesByChunk: [...scenesByChunk] });
+        onLog('info', `scenes: chunk ${finished} of ${chunks.length}`);
+        onProgress?.(`Scenes planned: chunk ${finished} of ${chunks.length}`);
+      },
+      signal
     );
+    throwIfStopped(poolResult);
+    save({ next: 'vary' });
   }
 
-  // Scenes keep the people they were built around; an example cast outside its lines gets wider lines.
-  const cast = reconcileSceneCast(scenesByChunk.flat(), characters);
-  for (const note of cast.notes) onLog('info', note);
-  const allScenes = cast.scenes;
+  if (!done('vary')) {
+    // Scenes keep the people they were built around; an example cast outside its lines gets wider lines.
+    const cast = reconcileSceneCast(cp.scenesByChunk.flatMap((s) => s ?? []), characters);
+    for (const note of cast.notes) onLog('info', note);
 
-  const planned: Treatment = {
-    title: (lookRaw.title || run.name || 'Untitled Documentary').trim(),
-    look,
-    characters: cast.characters,
-    locations,
-    scenes: allScenes,
-    images: imagesByCue,
-    styleFixed: fixedLook,
-    sound: run.style.sound,
-    direction,
-  };
-  const varied = await varyRepeatedImages({ treatment: planned, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal });
+    const planned: Treatment = {
+      title: cp.title,
+      look,
+      characters: cast.characters,
+      locations,
+      scenes: cast.scenes,
+      images: { ...imagesByCue },
+      styleFixed: fixedLook,
+      sound: run.style.sound,
+      direction,
+    };
+    const varied = await varyRepeatedImages({ treatment: planned, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal });
+    save({ treatment: varied, next: 'spread-final' });
+  }
+
   // The passes after the first check (spreading, varying) write new images: check them all once more.
+  const varied = cp.treatment!;
   const finalImages = { ...varied.images };
   const placedFinal = (): PlacedImages => ({ ...varied, images: { ...finalImages } });
   // With the scenes known, an image of people that names no place is set where its scene is: a place can fill up again.
-  await spreadCrowdedPlaces({
-    placed: placedFinal, imagesByCue: finalImages, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal, stage: 'final', clipGroups,
-  });
+  if (!done('spread-final')) {
+    await spreadCrowdedPlaces({
+      placed: placedFinal, imagesByCue: finalImages, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal, stage: 'final', clipGroups,
+    });
+    save({ treatment: { ...varied, images: { ...finalImages } }, next: 'redo-final' });
+  }
   await redoImages({
     imagesByCue: finalImages, storyCues, locations: varied.locations, characters: varied.characters, direction, directionBlock, castBlock,
     modelSettings, askJson, onLog, signal, stage: 'final', placed: placedFinal(), clipGroups,

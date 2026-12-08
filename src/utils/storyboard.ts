@@ -26,7 +26,7 @@ import type {
   TreatmentLocation,
   TreatmentScene,
 } from '../types';
-import { assembleFinalPrompt, checkModelGridMismatch, parseLoras, shotPrompt } from './exporter';
+import { assembleFinalPrompt, checkModelGridMismatch, clipKey, parseLoras, shotPrompt } from './exporter';
 import {
   clipBeats,
   clipCast,
@@ -141,9 +141,7 @@ export function chooseView(views: LocationView[], chosen: string | undefined, fr
   return best.score > 0 ? best.v : undefined;
 }
 
-export function clipKey(queueId: number): string {
-  return `clip${String(queueId).padStart(4, '0')}`;
-}
+export { clipKey };
 
 /** The first frame of a clip: frame_clip0007 for clip0007. */
 export function frameKey(queueId: number): string {

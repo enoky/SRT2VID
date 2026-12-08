@@ -651,9 +651,12 @@ test('Acceptance check 6: Exported queue.json is a bare array with exact keys an
       'prompt',
       'video_length',
       'resolution',
+      'output_filename',
       'activated_loras',
       'loras_multipliers',
     ]);
+    // Named by queue id, so WanGP's files sort in timeline order: clip0001_seed123456789.mp4
+    assert.equal(entry.params.output_filename, `clip${String(i + 1).padStart(4, '0')}_seed{seed}`);
     assert.ok(
       entry.params.prompt.startsWith('ANIMSTY. '),
       `Clip ${i + 1} prompt did not start with "ANIMSTY. "`
@@ -670,9 +673,20 @@ test('Acceptance check 6: Exported queue.json is a bare array with exact keys an
   assert.equal('activated_loras' in noLoraQueue[0].params, false);
   assert.equal('loras_multipliers' in noLoraQueue[0].params, false);
 
-  // Branding-only queue has exactly 4 clips (2 intro + 2 outro)
+  // Branding-only queue has exactly 4 clips (2 intro + 2 outro), keeping their queue ids and file names in the run
   const brandOnly = buildBrandingOnlyQueueJson(clips, DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS);
   assert.equal(brandOnly.length, 4);
+  const n = clips.length;
+  assert.deepEqual(brandOnly.map((e) => e.id), [1, 2, n - 1, n]);
+  assert.equal(brandOnly[2].params.output_filename, `clip${String(n - 1).padStart(4, '0')}_seed{seed}`);
+  assert.deepEqual(
+    brandOnly.map((e) => e.id),
+    queue.filter((_, i) => clips[i].brandSlot !== undefined).map((e) => e.id)
+  );
+
+  // A later first queue id carries into the names; ids past 9999 just grow a digit
+  const later = buildQueueJson(clips.slice(0, 2), { ...DEFAULT_EXPORT_SETTINGS, firstQueueId: 9999 }, DEFAULT_STYLE_SETTINGS);
+  assert.deepEqual(later.map((e) => e.params.output_filename), ['clip9999_seed{seed}', 'clip10000_seed{seed}']);
 
   // Manifest JSON & CSV with UTF-8 BOM
   const dummyRun: RunRecord = {

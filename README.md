@@ -40,6 +40,7 @@ Built and calibrated for long-form narrated YouTube video essays (including **Ev
 - **WanGP Export Bundle**
   - Defaults to `ltx2_25_22B_distilled` with LoRA trigger prepending (e.g. `ANIMSTY`), `1280x704` landscape or `704x1280` portrait resolutions (multiples of 64), and pre-export frame/error validation.
   - Exports `queue.json`, `manifest.json`, `manifest.csv` (UTF-8 BOM), branding-only queues, or a combined `.zip` archive.
+  - Each queue task names its file by queue id (`output_filename`: `clip0001_seed{seed}`, saved by WanGP as `clip0001_seed123456789.mp4`), so the clips sort in timeline order however they were rendered, and SubGen joins them in that order. A branding-only queue keeps the clips' ids in the whole run.
   - **Storyboard with consistent characters**: on a MiniMax H3 run, `<run>_storyboard.zip` asks a chained queue runner to draw one reference image per returning character (recurring, or shown in two or more clips) and location, then make every clip with H3 Ref2VA (default `minimax_h3_fasth3_omni`, FastH3 Omni, 8 steps; the other Ref2VA presets and the Singularity fine-tunes also work) given those images. Format: [docs/storyboard-format.md](docs/storyboard-format.md).
 
 ---

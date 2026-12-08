@@ -128,6 +128,20 @@ export function checkModelGridMismatch(modelType: string, frameGrid?: FrameGridI
   return `Model type ${modelType.trim()} is a ${modelGrid.label} model, but this run was cut on the ${runGrid.label} frame grid (${describeFrameGrid(runGrid)}). Pick a ${runGrid.label} model type, or switch the frame grid to ${modelGrid.label} on the Setup tab and start a new run.`;
 }
 
+/** A clip's name by its queue id, as `clip0001`: the storyboard's task key and the start of its file's name. */
+export function clipKey(queueId: number): string {
+  return `clip${String(queueId).padStart(4, '0')}`;
+}
+
+/**
+ * WanGP's file name for a clip, by its queue id: `clip0001_seed{seed}` comes out as `clip0001_seed123456789.mp4`
+ * (WanGP fills in the seed and adds the extension). The names sort in queue order, so a joiner that takes the
+ * clips in natural file name order (SubGen) puts them in timeline order, however they were rendered.
+ */
+export function clipOutputFilename(queueId: number): string {
+  return `${clipKey(queueId)}_seed{seed}`;
+}
+
 export interface WanGPQueueEntry {
   id: number;
   params: {
@@ -136,22 +150,31 @@ export interface WanGPQueueEntry {
     prompt: string;
     video_length: number;
     resolution: string;
+    output_filename: string;
     activated_loras?: string[];
     loras_multipliers?: string;
   };
 }
 
+function firstQueueId(exportSettings: ExportSettings): number {
+  return Number.isFinite(exportSettings.firstQueueId) ? Math.trunc(exportSettings.firstQueueId) : 1;
+}
+
+/**
+ * The WanGP queue of these clips. Each clip's queue id (and so its file name) is the first queue id plus its place
+ * in `clips`, unless `queueIds` gives them: a queue of some of a run's clips keeps their ids in the whole run.
+ */
 export function buildQueueJson(
   clips: ClipRecord[],
   exportSettings: ExportSettings,
-  style: StyleSettings
+  style: StyleSettings,
+  queueIds?: number[]
 ): WanGPQueueEntry[] {
   const loras = parseLoras(exportSettings.lorasText);
-  const startId = Number.isFinite(exportSettings.firstQueueId)
-    ? Math.trunc(exportSettings.firstQueueId)
-    : 1;
+  const startId = firstQueueId(exportSettings);
 
   return clips.map((clip, i) => {
+    const queueId = queueIds?.[i] ?? startId + i;
     const finalPrompt = assembleFinalPrompt(shotPrompt(clip), style, loras);
     const params: WanGPQueueEntry['params'] = {
       model_type: exportSettings.modelType.trim() || 'ltx2_22B_distilled_1_1',
@@ -159,13 +182,14 @@ export function buildQueueJson(
       prompt: finalPrompt,
       video_length: clip.frames,
       resolution: exportSettings.resolution.trim() || '1280x704',
+      output_filename: clipOutputFilename(queueId),
     };
     if (loras.length > 0) {
       params.activated_loras = loras.map((l) => l.file);
       params.loras_multipliers = loras.map((l) => l.strength).join(' ');
     }
     return {
-      id: startId + i,
+      id: queueId,
       params,
     };
   });
@@ -176,8 +200,17 @@ export function buildBrandingOnlyQueueJson(
   exportSettings: ExportSettings,
   style: StyleSettings
 ): WanGPQueueEntry[] {
-  const branded = clips.filter((c) => c.brandSlot !== undefined || c.source === 'brand');
-  return buildQueueJson(branded, exportSettings, style);
+  // Branded clips keep their queue ids in the whole run, so their files take their places among the others
+  const startId = firstQueueId(exportSettings);
+  const branded = clips
+    .map((clip, i) => ({ clip, queueId: startId + i }))
+    .filter(({ clip }) => clip.brandSlot !== undefined || clip.source === 'brand');
+  return buildQueueJson(
+    branded.map((b) => b.clip),
+    exportSettings,
+    style,
+    branded.map((b) => b.queueId)
+  );
 }
 
 export interface ManifestClipRow {

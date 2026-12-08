@@ -461,7 +461,7 @@ export function ExportTab({
             </div>
             <HelpPopover
               title="Downloads"
-              text="Load queue.json directly into WanGP. manifest.csv includes a UTF-8 BOM so spreadsheet apps open special characters cleanly."
+              text="Load queue.json directly into WanGP. Each clip is saved as clip0001_seed….mp4 by its queue id, so the files sort in timeline order for joining (SubGen takes them in name order). manifest.csv includes a UTF-8 BOM so spreadsheet apps open special characters cleanly."
             />
           </div>
 

@@ -265,6 +265,26 @@ export interface ClipRecord extends CutClipPlan {
   writtenForFirstFrame?: boolean;
   /** The key of the camera view of its story place the first frame is seen from, when that place has views. */
   view?: string;
+  /** Earlier versions of the prompt, oldest first, each saved when something replaced it. Missing when none. */
+  history?: ClipSnapshot[];
+}
+
+/** What replaced a version of a clip's prompt. */
+export type ClipChangeReason = 'edit' | 'regenerate' | 'retry' | 'fix' | 'convert' | 'scene' | 'reset' | 'restore';
+
+/** One earlier version of a clip's prompt, to restore without another call. */
+export interface ClipSnapshot {
+  savedAt: string;
+  /** What replaced this version. */
+  reason: ClipChangeReason;
+  /** The batch that replaced it, so the whole batch can be undone together. */
+  batch?: string;
+  source: ClipSource;
+  prompt: string;
+  framePrompt?: string;
+  view?: string;
+  writtenForFirstFrame?: boolean;
+  writtenForReferences?: boolean;
 }
 
 export interface TreatmentLook {
@@ -431,6 +451,8 @@ export interface RunRecord {
   treatment: Treatment | null;
   /** A treatment stopped part way, to resume from. Missing when none is in progress. */
   treatmentCheckpoint?: TreatmentCheckpoint;
+  /** The last batch that rewrote clips (a repair or a reset), while it can still be undone. */
+  lastBatch?: { id: string; label: string; at: string };
   usage: UsageStats;
   logs: LogEntry[];
   clipCount: number;

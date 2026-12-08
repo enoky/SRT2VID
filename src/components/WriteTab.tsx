@@ -11,8 +11,10 @@ import {
   Square,
   Trash2,
   MapPin,
+  Undo2,
   Wrench,
 } from 'lucide-react';
+import { clipsInBatch } from '../utils/history';
 import type { ClipRecord, FrameGridId, RunRecord } from '../types';
 import { getFrameGrid } from '../utils/frameGrid';
 import { failedClips, flaggedClips, promptModeMismatches, type PromptMode } from '../utils/repair';
@@ -48,6 +50,8 @@ interface WriteTabProps {
   onSetPromptMode: (patch: Partial<{ firstFrames: boolean; writeForReferences: boolean }>) => void;
   /** Rewrites failed clips, flagged clips, or clips written in another format; never hand-edited or branded ones. */
   onRepair: (kind: 'failed' | 'flagged' | 'convert', options?: { includeWarnings?: boolean }) => void;
+  /** Puts back every clip the last batch changed, where nothing changed it since. */
+  onUndoBatch: () => void;
 }
 
 export function WriteTab({
@@ -71,6 +75,7 @@ export function WriteTab({
   gridId,
   onSetPromptMode,
   onRepair,
+  onUndoBatch,
 }: WriteTabProps) {
   const [fixWarningsToo, setFixWarningsToo] = useState(false);
   const grid = getFrameGrid(gridId);
@@ -78,6 +83,8 @@ export function WriteTab({
   const failedCount = useMemo(() => failedClips(clips).length, [clips]);
   const flaggedCount = useMemo(() => flaggedClips(clips, fixWarningsToo).length, [clips, fixWarningsToo]);
   const mismatches = useMemo(() => promptModeMismatches(clips, promptMode), [clips, promptMode]);
+  const lastBatch = run?.lastBatch;
+  const undoable = useMemo(() => (lastBatch ? clipsInBatch(clips, lastBatch.id).length : 0), [clips, lastBatch]);
   const placesToLayOut = (run?.treatment?.locations || []).filter((l) => l.kind === 'story' && !(l.layout || '').trim()).length;
   const [treatmentDraft, setTreatmentDraft] = useState('');
   const [treatmentFeedback, setTreatmentFeedback] = useState<{
@@ -354,6 +361,25 @@ export function WriteTab({
               />
               <span>warnings too</span>
             </label>
+          </div>
+        )}
+
+        {/* The last batch can be taken back in one go, clip versions being kept */}
+        {lastBatch && undoable > 0 && (
+          <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-[#57534E] dark:text-[#B8B0A3]">
+            <button
+              type="button"
+              disabled={isRunning}
+              onClick={onUndoBatch}
+              title="Puts back the version each clip had before; clips changed since are left as they are"
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-[#D4CEC2] dark:border-[#34303B] hover:bg-[#F3EFE7] dark:hover:bg-[#232028] disabled:opacity-50 px-4 py-2 font-medium text-[#3F3A35] dark:text-[#D9D3C7] whitespace-nowrap shrink-0"
+            >
+              <Undo2 className="h-4 w-4" aria-hidden="true" />
+              Undo {lastBatch.label} ({undoable} clip{undoable === 1 ? '' : 's'})
+            </button>
+            <span className="font-mono-tabular text-xs">
+              {new Date(lastBatch.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
+            </span>
           </div>
         )}
 

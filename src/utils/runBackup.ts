@@ -167,6 +167,7 @@ export function cloneRun(
                 framePrompt: undefined,
                 writtenForFirstFrame: undefined,
                 view: undefined,
+                history: undefined,
               }
         );
   const copy: RunRecord = {
@@ -187,6 +188,9 @@ export function cloneRun(
       },
     ],
   };
-  if (mode === 'treatment') delete copy.treatmentCheckpoint;
+  if (mode === 'treatment') {
+    delete copy.treatmentCheckpoint;
+    delete copy.lastBatch;
+  }
   return rehomeRun(copy, copiedClips, id);
 }

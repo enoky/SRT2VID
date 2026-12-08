@@ -9,6 +9,7 @@ import type {
   RunRecord,
   SrtParseResult,
   TabId,
+  Treatment,
   TreatmentCheckpoint,
 } from './types';
 import {
@@ -37,6 +38,7 @@ import { buildClipRecordsFromCut, planCut, syncBrandingOnExistingClips } from '.
 import { resolveStoryboardSettings, writesFirstFrames } from './utils/storyboard';
 import { getStoryCues, parseTreatmentText, resolveCreativeDirection } from './utils/treatment';
 import { describeCheckpoint } from './utils/treatmentCheckpoint';
+import { clipsInBatch, newBatchId, recordChanges, restoreVersion, undoBatch } from './utils/history';
 import {
   convertProblem,
   failedClips,
@@ -70,6 +72,22 @@ function nowTimeLabel(): string {
     minute: '2-digit',
     second: '2-digit',
   });
+}
+
+/** The treatment the checker reads: the run's own, or the bare style when it has none yet. */
+function treatmentForChecks(run: RunRecord): Treatment {
+  return (
+    run.treatment ?? {
+      title: run.name,
+      look: { style: run.style.look.trim(), palette: '', camera: '', light: '', texture: '' },
+      characters: [],
+      locations: [],
+      scenes: [],
+      images: {},
+      styleFixed: run.style.look.trim(),
+      sound: run.style.sound,
+    }
+  );
 }
 
 /** The run without a treatment in progress. */
@@ -479,6 +497,10 @@ export default function App() {
     const failed = new Set(failedClips(activeClipsRef.current).map((c) => c.index));
     const mismatched = new Set(promptModeMismatches(activeClipsRef.current, mode).convertible.map((c) => c.index));
     const what = { failed: 'Retry', flagged: 'Fix', convert: 'Convert', scene: 'Regenerate' }[kind];
+    const reason = ({ failed: 'retry', flagged: 'fix', convert: 'convert', scene: 'scene' } as const)[kind];
+    const before = activeClipsRef.current;
+    const batch = newBatchId();
+    const record = (after: ClipRecord[]) => recordChanges(before, after, reason, { batch });
     const problemsFor = (clip: ClipRecord): string[] | null => {
       if (isProtectedClip(clip)) return null;
       switch (kind) {
@@ -518,10 +540,16 @@ export default function App() {
         what,
         onSceneComplete: (updatedSceneClips, done, total) => {
           setRunningLabel(`${label.replace(/…$/, '')}: ${done} of ${total} scenes`);
-          saveFinishedScene(updatedSceneClips);
+          saveFinishedScene(record(updatedSceneClips));
         },
       });
-      await persistRunState(activeRunRef.current || curRun, result.clips);
+      const recorded = record(result.clips);
+      const latest = activeRunRef.current || curRun;
+      const batchLabel = kind === 'scene' ? `Regenerate scene ${options.sceneNumber}` : { failed: 'Retry failed', flagged: 'Fix flagged', convert: 'Convert format' }[kind];
+      await persistRunState(
+        clipsInBatch(recorded, batch).length > 0 ? { ...latest, lastBatch: { id: batch, label: batchLabel, at: new Date().toISOString() } } : latest,
+        recorded
+      );
       if (result.aborted) appendLog('warn', `${what} stopped. Finished scenes were kept.`);
       else if (result.stoppedByCap) appendLog('warn', `${what} stopped starting new scenes because the spending cap was reached.`);
       else if (result.asked > 0) appendLog('info', `${what} done: ${result.changed} of ${result.asked} clips rewritten.`);
@@ -529,6 +557,11 @@ export default function App() {
       if (isAbortError(err)) appendLog('warn', `${what} stopped.`);
       else if (err instanceof SpendingCapError) appendLog('warn', err.message);
       else appendLog('error', err instanceof Error ? err.message : `${what} failed unexpectedly.`);
+      // Scenes finished before the failure were saved: they can still be undone together.
+      const latest = activeRunRef.current;
+      if (latest && clipsInBatch(activeClipsRef.current, batch).length > 0) {
+        await persistRunState({ ...latest, lastBatch: { id: batch, label: `${what} (stopped)`, at: new Date().toISOString() } });
+      }
     } finally {
       abortRef.current = null;
       setIsRunning(false);
@@ -620,8 +653,14 @@ export default function App() {
         view: undefined,
       };
     });
-    await persistRunState(curRun, nextClips);
-    appendLog('info', 'Cleared AI-written prompts (kept branded and hand-edited clips).');
+    const batch = newBatchId();
+    const recorded = recordChanges(activeClipsRef.current, nextClips, 'reset', { batch });
+    const cleared = clipsInBatch(recorded, batch).length;
+    await persistRunState(
+      cleared > 0 ? { ...curRun, lastBatch: { id: batch, label: 'Reset unedited', at: new Date().toISOString() } } : curRun,
+      recorded
+    );
+    appendLog('info', `Cleared ${cleared} AI-written prompt${cleared === 1 ? '' : 's'} (kept branded and hand-edited clips). Undo brings them back.`);
   };
 
   const handleRecheckAll = async () => {
@@ -732,7 +771,8 @@ export default function App() {
     if (!curRun) return;
     const trimmed = newPrompt.replace(/\s+/g, ' ').trim();
 
-    let nextClips = activeClipsRef.current.map((c) =>
+    const before = activeClipsRef.current;
+    let nextClips = before.map((c) =>
       c.index === clipIndex
         ? {
             ...c,
@@ -747,19 +787,29 @@ export default function App() {
     );
 
     // Re-check scene rules and run-wide visual variety immediately
-    const treatmentForCheck = curRun.treatment ?? {
-      title: curRun.name,
-      look: { style: curRun.style.look.trim(), palette: '', camera: '', light: '', texture: '' },
-      characters: [],
-      locations: [],
-      scenes: [],
-      images: {},
-      styleFixed: curRun.style.look.trim(),
-      sound: curRun.style.sound,
-    };
-    nextClips = recheckAllClips(nextClips, treatmentForCheck);
+    nextClips = recheckAllClips(recordChanges(before, nextClips, 'edit'), treatmentForChecks(curRun));
 
     void persistRunState(curRun, nextClips);
+  };
+
+  /** Puts an earlier version of a clip back; what it showed becomes a version in its turn. No call is made. */
+  const handleRestoreVersion = (clipIndex: number, historyIndex: number) => {
+    const curRun = activeRunRef.current;
+    if (!curRun) return;
+    const restored = activeClipsRef.current.map((c) => (c.index === clipIndex ? restoreVersion(c, historyIndex) : c));
+    void persistRunState(curRun, recheckAllClips(restored, treatmentForChecks(curRun)));
+    appendLog('info', `Clip ${clipIndex}: restored an earlier version.`);
+  };
+
+  /** Undoes the last batch on every clip it changed that nothing has changed since. */
+  const handleUndoBatch = () => {
+    const curRun = activeRunRef.current;
+    const batch = curRun?.lastBatch;
+    if (!curRun || !batch) return;
+    const { clips, restored } = undoBatch(activeClipsRef.current, batch.id);
+    const { lastBatch: _undone, ...rest } = curRun;
+    void persistRunState(rest, recheckAllClips(clips, treatmentForChecks(curRun)));
+    appendLog('info', `Undid ${batch.label}: ${restored} clip${restored === 1 ? '' : 's'} back as they were.`);
   };
 
   const handleRegenerateClip = async (clipIndex: number, options: { note?: string; keepFrame?: boolean } = {}) => {
@@ -773,6 +823,7 @@ export default function App() {
     setRunningLabel(`Regenerating clip #${clipIndex}…`);
 
     try {
+      const before = activeClipsRef.current;
       const updatedClips = await runRegenerateSingleClip({
         appearanceFromReferences: resolveStoryboardSettings(curRun.exportSettings ?? settings.export).writeForReferences,
         firstFrames: writesFirstFrames(curRun, settings.export),
@@ -786,7 +837,7 @@ export default function App() {
         note: options.note,
         keepFrame: options.keepFrame,
       });
-      await persistRunState(activeRunRef.current || curRun, updatedClips);
+      await persistRunState(activeRunRef.current || curRun, recordChanges(before, updatedClips, 'regenerate'));
     } catch (err: unknown) {
       if (!isAbortError(err)) {
         appendLog(
@@ -1011,6 +1062,7 @@ export default function App() {
                 storyboardFirstFrames={resolveStoryboardSettings(activeRun?.exportSettings ?? settings.export).firstFrames}
                 gridId={activeRun?.cutSettings.frameGrid ?? settings.cut.frameGrid}
                 onSetPromptMode={handleSetPromptMode}
+                onUndoBatch={handleUndoBatch}
                 onRepair={(kind, options) => {
                   void handleRepair(kind, options);
                 }}
@@ -1031,6 +1083,7 @@ export default function App() {
                 onRepair={(kind, options) => {
                   void handleRepair(kind, options);
                 }}
+                onRestoreVersion={handleRestoreVersion}
                 firstFrames={activeRun ? promptModeFor(activeRun).firstFrames : false}
                 focusClipIndex={focusClipIndex}
                 onFocusHandled={() => setFocusClipIndex(null)}

@@ -302,6 +302,7 @@ export function createAskJson(cfg: CreateAskJsonConfig): AskJsonFn {
             maxOutputTokens: currentMaxTokens,
             temperature: options.temperature,
             thinking: currentThinking,
+            ...(options.images?.length ? { images: options.images } : {}),
           }),
         });
       } catch (fetchErr: unknown) {

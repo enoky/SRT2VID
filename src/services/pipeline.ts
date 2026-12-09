@@ -19,7 +19,7 @@ import {
   overlayRunVarietyIssues,
   targetWords,
 } from '../utils/checker';
-import { buildClipRecordsFromCut, planCut } from '../utils/cut';
+import { buildClipRecordsFromCut, paragraphStarts, planCut } from '../utils/cut';
 import {
   buildCastBlock,
   checkContextFor,
@@ -511,6 +511,8 @@ export async function runWriteTreatment(params: {
   // Stage 6b: Chunks of story cues. Images go in order, each chunk told where the last left the story;
   // scenes then run in parallel, since every image is known by then.
   const chunks = balancedChunks(storyCues, TREATMENT_CHUNK_MAX);
+  // Cues after a paragraph pause in the narration: the scenes start there.
+  const paragraphs = new Set(paragraphStarts(run.cues, run.cutSettings.paragraphPauseSeconds));
   const imagesByCue: Record<number, string> = {};
   const scenesByChunk: TreatmentScene[][] = Array.from({ length: chunks.length }, () => []);
   const placed = (): PlacedImages => ({ images: { ...imagesByCue }, locations, characters, look, scenes: [] });
@@ -600,7 +602,8 @@ export async function runWriteTreatment(params: {
             const cuesWithImages = chunk
               .map((c) => {
                 const img = imagesByCue[c.number];
-                return img ? `[${c.number}] ${c.text}\n     image: ${img}` : `[${c.number}] ${c.text}`;
+                const mark = paragraphs.has(c.number) ? '¶ ' : '';
+                return img ? `${mark}[${c.number}] ${c.text}\n     image: ${img}` : `${mark}[${c.number}] ${c.text}`;
               })
               .join('\n');
 

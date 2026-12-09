@@ -76,6 +76,12 @@ export interface CutSettings {
    * of the narration with. Missing on runs saved before it existed, which end on the last line.
    */
   endGapSeconds?: number;
+  /**
+   * A gap of at least this many seconds between two subtitles marks a new paragraph of the script (a TTS engine's
+   * paragraph pause, as in Chatterbox's "Pause Between Paragraphs"). Clips break there when both sides can still be
+   * rendered, and scenes start there. 0 turns it off; missing on runs saved before it existed, which ignore pauses.
+   */
+  paragraphPauseSeconds?: number;
 }
 
 export interface BrandPromptItem {
@@ -406,7 +412,22 @@ export interface LoraSpec {
   trigger: string;
 }
 
-export type SchemaId = 'ping' | 'look' | 'places' | 'moreplaces' | 'layouts' | 'images' | 'scenes' | 'shots';
+export type SchemaId =
+  | 'ping'
+  | 'look'
+  | 'places'
+  | 'moreplaces'
+  | 'layouts'
+  | 'images'
+  | 'scenes'
+  | 'shots'
+  | 'framecheck';
+
+/** A picture sent with a Gemini call, before its text: base64 bytes and their type. */
+export interface AskImage {
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+  data: string;
+}
 
 export interface AskJsonOptions {
   maxOutputTokens: number;
@@ -414,6 +435,8 @@ export interface AskJsonOptions {
   thinking?: ThinkingChoice | 'minimal';
   label: string;
   signal?: AbortSignal;
+  /** Pictures sent ahead of the text, in order. */
+  images?: AskImage[];
 }
 
 export type AskJsonFn = <T>(

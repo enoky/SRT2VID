@@ -422,6 +422,9 @@ export const DEFAULT_CUT_SETTINGS: CutSettings = {
   absorbPauses: true,
   correctDrift: true,
   endGapSeconds: 2,
+  // SubGen's retiming leaves about the pause minus 0.35 s blank between subtitles: a 0.9 s paragraph pause shows
+  // as 0.5 s or more, while the pauses between sentences close to almost nothing.
+  paragraphPauseSeconds: 0.5,
 };
 
 // Ref2VA storyboard export. Model types are WanGP preset names (defaults/*.json in WanGP).
@@ -699,6 +702,7 @@ You are given the look, creative direction, cast, locations, and cues (each with
 Rules:
 - Cover every cue given, in order, with no gaps or overlaps.
 - Each scene is 3 to 10 cues. Start a new scene whenever the narration shifts topic, metaphor, emotional register, place, or argument.
+- A cue marked ¶ begins a new paragraph of the script, where the narrator pauses: start a new scene at every ¶, unless that leaves the scene before it shorter than three cues. A long paragraph may hold several scenes.
 - Design for YouTube visual retention:
   * Create deliberate contrast between consecutive scenes—alternate intimate indoor spaces with open outdoor, architectural, sky, or water settings, and shift lighting temperature or time of day so the video breathes visually.
   * Make the earliest scenes especially striking, curious, and visually arresting to hook viewers in the opening minute.

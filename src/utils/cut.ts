@@ -26,6 +26,20 @@ interface CueGroup {
   };
 }
 
+/**
+ * The cues that start a new paragraph: those following a gap of at least `minGapSeconds` after the cue before.
+ * Returns their 1-based cue numbers, in order; none when minGapSeconds is 0 or missing.
+ */
+export function paragraphStarts(cues: Pick<SrtCue, 'number' | 'start' | 'end'>[], minGapSeconds: number | undefined): number[] {
+  const min = Number(minGapSeconds) || 0;
+  if (min <= 0) return [];
+  const starts: number[] = [];
+  for (let i = 1; i < cues.length; i++) {
+    if (cues[i].start - cues[i - 1].end >= min - 1e-6) starts.push(cues[i].number);
+  }
+  return starts;
+}
+
 export function planCut(
   cues: SrtCue[],
   cutSettings: CutSettings,
@@ -175,7 +189,8 @@ export function planCut(
   // A line whose image puts people in another place than the line before (the boardroom yesterday, the car
   // this morning) starts a clip of its own when both sides can still be rendered: one take shows one place,
   // so merged they lose one of the two. Shorter than the merge length is fine here; the grid minimum is not.
-  const placeBreakSet = new Set(placeBreaks);
+  // A paragraph pause is a breath in the narration: the picture changes there too, on the same terms.
+  const placeBreakSet = new Set([...placeBreaks, ...paragraphStarts(cues, cutSettings.paragraphPauseSeconds)]);
   if (placeBreakSet.size > 0) {
     const split: CueSlot[][] = [];
     for (const stretch of stretches) {

@@ -15,6 +15,7 @@ import {
   PREVIOUS_DEFAULT_METAPHOR_BOLDNESS,
 } from '../constants';
 import type { AppSettings, ClipRecord, RunRecord } from '../types';
+import { parseProfiles, type SettingsProfile } from '../utils/profiles';
 
 const DB_NAME = 'ltx_prompt_queue_db';
 const DB_VERSION = 1;
@@ -187,6 +188,20 @@ export async function saveSettings(settings: AppSettings): Promise<void> {
   const db = await openDb();
   const tx = db.transaction(STORE_SETTINGS, 'readwrite');
   tx.objectStore(STORE_SETTINGS).put(settings, 'app');
+  await txDone(tx);
+}
+
+/** The saved settings profiles, one per channel, kept beside the settings. */
+export async function loadProfiles(): Promise<SettingsProfile[]> {
+  const db = await openDb();
+  const tx = db.transaction(STORE_SETTINGS, 'readonly');
+  return parseProfiles(await reqToPromise<unknown>(tx.objectStore(STORE_SETTINGS).get('profiles')));
+}
+
+export async function saveProfiles(profiles: SettingsProfile[]): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(STORE_SETTINGS, 'readwrite');
+  tx.objectStore(STORE_SETTINGS).put(profiles, 'profiles');
   await txDone(tx);
 }
 

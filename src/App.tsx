@@ -813,6 +813,8 @@ export default function App() {
                 styleSettings={activeRun?.style ?? settings.style}
                 onUpdateExportSettings={handleUpdateExportSettings}
                 onGoToSetup={() => setActiveTab('setup')}
+                makeAskJson={makeAskJson}
+                onLog={appendLog}
               />
             )}
           </>

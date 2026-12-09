@@ -36,8 +36,9 @@ import type {
 import { testModelConnection } from '../services/geminiClient';
 import { describeFrameGrid, getFrameGrid } from '../utils/frameGrid';
 import { decodeSrtBytes, parseSrt } from '../utils/srt';
-import { planCut } from '../utils/cut';
+import { paragraphStarts, planCut } from '../utils/cut';
 import { HelpPopover } from './HelpPopover';
+import { ProfilesCard } from './ProfilesCard';
 
 interface SetupTabProps {
   settings: AppSettings;
@@ -92,6 +93,7 @@ export function SetupTab({
   const [parsedSrt, setParsedSrt] = useState<SrtParseResult | null>(null);
   const [cutPreview, setCutPreview] = useState<CutPlanResult | null>(null);
   const [narrationError, setNarrationError] = useState('');
+  const paragraphCount = parsedSrt ? paragraphStarts(parsedSrt.cues, settings.cut.paragraphPauseSeconds).length : 0;
 
   const cancelPendingModelCheck = () => {
     if (modelCheckAbortRef.current) {
@@ -276,6 +278,8 @@ export function SetupTab({
 
   return (
     <div className="space-y-6">
+      <ProfilesCard settings={settings} onUpdateSettings={onUpdateSettings} />
+
       {/* 1. Narration & Cut Settings Card (Primary entry workflow) */}
       <section className="rounded-xl border border-[#DDD7CB] dark:border-[#2A2730] bg-white dark:bg-[#19171D] p-5 sm:p-6">
         <div className="flex items-start justify-between gap-3 mb-4">
@@ -517,6 +521,48 @@ export function SetupTab({
                 than on the last word. Match the quiet SubGen leaves after the last word; a little more is fine,
                 since SubGen cuts the video at the end of the audio. The first clip always starts at 0:00 and
                 covers the quiet before the first line.
+              </p>
+            </div>
+
+            <div className="sm:col-span-2">
+              <label
+                htmlFor="cut-paragraph-pause"
+                className="block text-sm font-medium text-[#3F3A35] dark:text-[#D9D3C7] mb-1.5"
+              >
+                Paragraph pause (seconds)
+              </label>
+              <input
+                id="cut-paragraph-pause"
+                type="number"
+                min={0}
+                max={5}
+                step={0.1}
+                value={settings.cut.paragraphPauseSeconds ?? 0}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    ...settings,
+                    cut: {
+                      ...settings.cut,
+                      paragraphPauseSeconds: Math.max(0, Math.min(5, Number(e.target.value) || 0)),
+                    },
+                  })
+                }
+                aria-describedby="cut-paragraph-pause-hint"
+                className="w-full min-h-[44px] rounded-lg border border-[#D4CEC2] dark:border-[#34303B] bg-[#FAF8F4] dark:bg-[#121116] px-3.5 py-2 text-sm font-mono-tabular text-[#1C1917] dark:text-[#EDE8DF]"
+              />
+              <p id="cut-paragraph-pause-hint" className="text-xs text-[#78716C] dark:text-[#A69F93] mt-1.5">
+                A gap at least this long between two subtitles marks a new paragraph of the script. The picture
+                changes there: no clip runs across it when both sides are long enough to render, and scenes start
+                there. Give your TTS a pause between paragraphs (Chatterbox: "Pause Between Paragraphs", about
+                0.9 s); after SubGen's retiming it shows as a gap of about 0.5 s. 0 turns this off.
+                {parsedSrt && (settings.cut.paragraphPauseSeconds ?? 0) > 0 && (
+                  <>
+                    {' '}
+                    <span className="font-medium text-[#57534E] dark:text-[#B8B0A3]">
+                      {paragraphCount} paragraph {paragraphCount === 1 ? 'break' : 'breaks'} in this file.
+                    </span>
+                  </>
+                )}
               </p>
             </div>
 

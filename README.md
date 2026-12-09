@@ -12,6 +12,7 @@ Built and calibrated for long-form narrated YouTube video essays (including **Ev
   - Parses UTF-8 and Windows-1252 `.srt` files (auto-repairing BOMs, overlaps, and minor timestamp issues).
   - Merges short narration lines into steady clips (configurable minimum/maximum seconds), absorbs pauses, and quantizes every clip to the legal frame grid of the chosen WanGP model (Setup tab): LTX 2.x (`8k + 1`, `17`–`481` frames) or MiniMax H3 (`17k + 5`, `107`–`362` frames), all at 24 fps.
   - Running drift correction keeps long videos tightly synchronized to your voiceover timeline.
+  - **Paragraph pauses**: a gap of at least 0.5 s between two subtitles (the **paragraph pause** setting) marks a new paragraph of the script. No clip runs across it when both sides can still be rendered on the grid, and the scene planner starts a new scene there, so the picture changes where the narrator breathes. Give the TTS a pause between paragraphs (Chatterbox's "Pause Between Paragraphs", about 0.9 s); SubGen's retiming leaves about 0.5 s of it between the subtitles. 0 turns it off; runs saved before the setting ignore pauses.
   - The first clip starts at 0:00 and covers the quiet before the first line; the last clip runs on past the last line by the **quiet after the last line** setting (2 s by default), rounding up so the video never ends before the audio. Match the silence SubGen pads the narration with.
   - Supports fixed **Intro & Outro branding** clips excluded from AI generation and rule checks.
 
@@ -35,19 +36,21 @@ Built and calibrated for long-form narrated YouTube video essays (including **Ev
 - **Resilient Long-Run Execution & Local Storage**
   - All settings, runs, treatments, and clips persist locally in **IndexedDB** so multi-hundred-clip scripts survive reloads.
   - Stop and resume any time without losing finished scenes; hand-edited clips are protected from bulk overwrites.
+  - **Channel profiles** (top of the Setup tab): save the style, branding, cut and export settings (frame grid, WanGP model, resolution, LoRAs, visual preset, channel brief, storyboard options) under a name, such as one for a long-form LTX channel and one for an H3 channel, and switch between them in one step. The Gemini model and the theme stay as they are. The card says when the current settings differ from the chosen profile, and **Update** saves them into it.
   - Calibrated Gemini presets (`gemini-3.8-flash` default, `gemini-4-hydrogen`, `gemini-3.5-flash-lite`, `gemini-4-neon`, `gemini-4-carbon`) with shared RPM pacing, automatic 429/503 retry backoff, live model health check, and configurable USD spending cap.
 
 - **WanGP Export Bundle**
   - Defaults to `ltx2_25_22B_distilled` with LoRA trigger prepending (e.g. `ANIMSTY`), `1280x704` landscape or `704x1280` portrait resolutions (multiples of 64), and pre-export frame/error validation.
   - Exports `queue.json`, `manifest.json`, `manifest.csv` (UTF-8 BOM), branding-only queues, or a combined `.zip` archive.
   - Each queue task names its file by queue id (`output_filename`: `clip0001_seed{seed}`, saved by WanGP as `clip0001_seed123456789.mp4`), so the clips sort in timeline order however they were rendered, and SubGen joins them in that order. A branding-only queue keeps the clips' ids in the whole run.
+  - **Check the first frames**: while the runner waits after the frames, choose its output folder (or a zip of it from Google Drive) on the Export tab, and Gemini checks each frame beside the pictures it was drawn from and its prompt. It flags wrong people, impossible layouts, extra hands, readable text, a missing subject or a different look, and gives the keys to paste into the runner's "Make these again" box. A frame takes seconds to remake; its clip takes minutes of pod time.
   - **Storyboard with consistent characters**: on a MiniMax H3 run, `<run>_storyboard.zip` asks a chained queue runner to draw one reference image per returning character (recurring, or shown in two or more clips) and location, then make every clip with H3 Ref2VA (default `minimax_h3_fasth3_omni`, FastH3 Omni, 8 steps; the other Ref2VA presets and the Singularity fine-tunes also work) given those images. Format: [docs/storyboard-format.md](docs/storyboard-format.md).
 
 ---
 
 ## Workflow
 
-1. **Setup**: Load or paste an `.srt` narration file (or try the built-in 20-cue sample), tune clip merge/max lengths, choose your style preset & creative direction, configure optional intro/outro branding, and select a Gemini model.
+1. **Setup**: Choose a channel profile if you keep several channels, then load or paste an `.srt` narration file (or try the built-in 20-cue sample), tune clip merge/max lengths, choose your style preset & creative direction, configure optional intro/outro branding, and select a Gemini model.
 2. **Cut**: Inspect every planned clip's cue span, frame count (on the chosen grid), duration, and cumulative timeline drift.
 3. **Write**: Generate and optionally edit the plain-text film treatment, then run bulk scene prompt writing with live token/cost tracking and stop/resume support.
 4. **Clips**: Filter by rule violations, flagged clips, unwritten, failed, or hand-edited clips; review the inline **Visual variety** strip to spot repeated motifs; edit prompts by hand or regenerate individual clips with scene and variety context.

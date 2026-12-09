@@ -38,6 +38,7 @@ import { describeFrameGrid, getFrameGrid } from '../utils/frameGrid';
 import { decodeSrtBytes, parseSrt } from '../utils/srt';
 import { planCut } from '../utils/cut';
 import { HelpPopover } from './HelpPopover';
+import { ProfilesCard } from './ProfilesCard';
 
 interface SetupTabProps {
   settings: AppSettings;
@@ -276,6 +277,8 @@ export function SetupTab({
 
   return (
     <div className="space-y-6">
+      <ProfilesCard settings={settings} onUpdateSettings={onUpdateSettings} />
+
       {/* 1. Narration & Cut Settings Card (Primary entry workflow) */}
       <section className="rounded-xl border border-[#DDD7CB] dark:border-[#2A2730] bg-white dark:bg-[#19171D] p-5 sm:p-6">
         <div className="flex items-start justify-between gap-3 mb-4">

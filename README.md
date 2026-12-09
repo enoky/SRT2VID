@@ -35,6 +35,7 @@ Built and calibrated for long-form narrated YouTube video essays (including **Ev
 - **Resilient Long-Run Execution & Local Storage**
   - All settings, runs, treatments, and clips persist locally in **IndexedDB** so multi-hundred-clip scripts survive reloads.
   - Stop and resume any time without losing finished scenes; hand-edited clips are protected from bulk overwrites.
+  - **Channel profiles** (top of the Setup tab): save the style, branding, cut and export settings (frame grid, WanGP model, resolution, LoRAs, visual preset, channel brief, storyboard options) under a name, such as one for a long-form LTX channel and one for an H3 channel, and switch between them in one step. The Gemini model and the theme stay as they are. The card says when the current settings differ from the chosen profile, and **Update** saves them into it.
   - Calibrated Gemini presets (`gemini-3.8-flash` default, `gemini-4-hydrogen`, `gemini-3.5-flash-lite`, `gemini-4-neon`, `gemini-4-carbon`) with shared RPM pacing, automatic 429/503 retry backoff, live model health check, and configurable USD spending cap.
 
 - **WanGP Export Bundle**
@@ -47,7 +48,7 @@ Built and calibrated for long-form narrated YouTube video essays (including **Ev
 
 ## Workflow
 
-1. **Setup**: Load or paste an `.srt` narration file (or try the built-in 20-cue sample), tune clip merge/max lengths, choose your style preset & creative direction, configure optional intro/outro branding, and select a Gemini model.
+1. **Setup**: Choose a channel profile if you keep several channels, then load or paste an `.srt` narration file (or try the built-in 20-cue sample), tune clip merge/max lengths, choose your style preset & creative direction, configure optional intro/outro branding, and select a Gemini model.
 2. **Cut**: Inspect every planned clip's cue span, frame count (on the chosen grid), duration, and cumulative timeline drift.
 3. **Write**: Generate and optionally edit the plain-text film treatment, then run bulk scene prompt writing with live token/cost tracking and stop/resume support.
 4. **Clips**: Filter by rule violations, flagged clips, unwritten, failed, or hand-edited clips; review the inline **Visual variety** strip to spot repeated motifs; edit prompts by hand or regenerate individual clips with scene and variety context.

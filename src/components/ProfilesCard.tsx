@@ -59,15 +59,20 @@ export function ProfilesCard({ settings, onUpdateSettings }: ProfilesCardProps) 
   const matches = current ? profileMatches(settings, current) : false;
 
   const handleApply = (name: string) => {
-    setSelected(name);
     const profile = findProfile(profiles, name);
-    if (!profile) return;
+    if (!profile) {
+      setSelected('');
+      return;
+    }
+    // Cancelling keeps the previous profile selected, so its "Update" link can never save these
+    // settings into the profile that was not applied.
     if (
       !profileMatches(settings, profile) &&
       !window.confirm(`Replace the current style, branding, cut and export settings with "${profile.name}"?`)
     ) {
       return;
     }
+    setSelected(profile.name);
     onUpdateSettings(applyProfile(settings, profile));
     setMessage(`Using "${profile.name}".`);
   };

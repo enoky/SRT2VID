@@ -189,4 +189,26 @@ export const RESPONSE_SCHEMAS: Record<string, Schema> = {
     },
     required: ['shots'],
   },
+  // A first frame checked against its prompt and the pictures it was drawn from.
+  framecheck: {
+    type: Type.OBJECT,
+    properties: {
+      problems: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            kind: { type: Type.STRING, enum: ['identity', 'layout', 'anatomy', 'text', 'prompt', 'style'] },
+            severity: { type: Type.STRING, enum: ['remake', 'minor'] },
+            detail: { type: Type.STRING },
+          },
+          required: ['kind', 'severity', 'detail'],
+          propertyOrdering: ['kind', 'severity', 'detail'],
+        },
+      },
+      verdict: { type: Type.STRING, enum: ['ok', 'minor', 'remake'] },
+    },
+    required: ['problems', 'verdict'],
+    propertyOrdering: ['problems', 'verdict'],
+  },
 };

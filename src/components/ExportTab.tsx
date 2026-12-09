@@ -9,7 +9,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { WANGP_MODEL_SUGGESTIONS } from '../constants';
-import type { ClipRecord, ExportSettings, RunRecord, StyleSettings } from '../types';
+import type { AskJsonFn, ClipRecord, ExportSettings, RunRecord, StyleSettings } from '../types';
 import {
   buildBrandingOnlyQueueJson,
   buildManifestCsv,
@@ -23,6 +23,8 @@ import {
 import { frameGridFormula, getFrameGrid } from '../utils/frameGrid';
 import { HelpPopover } from './HelpPopover';
 import { StoryboardCard } from './StoryboardCard';
+import { FrameCheckCard } from './FrameCheckCard';
+import { resolveStoryboardSettings } from '../utils/storyboard';
 
 interface ExportTabProps {
   run: RunRecord | null;
@@ -31,6 +33,9 @@ interface ExportTabProps {
   styleSettings: StyleSettings;
   onUpdateExportSettings: (next: ExportSettings) => void;
   onGoToSetup: () => void;
+  /** Gemini calls for the first-frame check, counted in the run's usage. */
+  makeAskJson: () => AskJsonFn;
+  onLog: (level: 'info' | 'warn' | 'error', message: string) => void;
 }
 
 interface GeneratedBundle {
@@ -62,6 +67,8 @@ export function ExportTab({
   styleSettings,
   onUpdateExportSettings,
   onGoToSetup,
+  makeAskJson,
+  onLog,
 }: ExportTabProps) {
   const [bundle, setBundle] = useState<GeneratedBundle | null>(null);
   const [brandingQueueStr, setBrandingQueueStr] = useState<string | null>(null);
@@ -445,6 +452,17 @@ export function ExportTab({
         onUpdateExportSettings={onUpdateExportSettings}
         clipProblemCount={problems.length}
       />
+
+      {resolveStoryboardSettings(exportSettings).firstFrames && (
+        <FrameCheckCard
+          run={run}
+          clips={clips}
+          exportSettings={exportSettings}
+          styleSettings={styleSettings}
+          makeAskJson={makeAskJson}
+          onLog={onLog}
+        />
+      )}
 
       {/* Downloads & Preview Card */}
       {(bundle || brandingQueueStr) && (

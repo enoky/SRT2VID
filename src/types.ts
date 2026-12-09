@@ -406,7 +406,22 @@ export interface LoraSpec {
   trigger: string;
 }
 
-export type SchemaId = 'ping' | 'look' | 'places' | 'moreplaces' | 'layouts' | 'images' | 'scenes' | 'shots';
+export type SchemaId =
+  | 'ping'
+  | 'look'
+  | 'places'
+  | 'moreplaces'
+  | 'layouts'
+  | 'images'
+  | 'scenes'
+  | 'shots'
+  | 'framecheck';
+
+/** A picture sent with a Gemini call, before its text: base64 bytes and their type. */
+export interface AskImage {
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+  data: string;
+}
 
 export interface AskJsonOptions {
   maxOutputTokens: number;
@@ -414,6 +429,8 @@ export interface AskJsonOptions {
   thinking?: ThinkingChoice | 'minimal';
   label: string;
   signal?: AbortSignal;
+  /** Pictures sent ahead of the text, in order. */
+  images?: AskImage[];
 }
 
 export type AskJsonFn = <T>(

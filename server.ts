@@ -13,6 +13,8 @@ import { DEFAULT_GEMINI_MODEL } from './src/constants.ts';
 import { RESPONSE_SCHEMAS } from './src/services/responseSchemas.ts';
 
 const __filename = fileURLToPath(import.meta.url);
+const MAX_IMAGES_PER_CALL = 12;
+const IMAGE_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -129,6 +131,7 @@ async function startServer() {
         maxOutputTokens,
         temperature,
         thinking,
+        images,
       } = req.body as {
         model?: string;
         system?: string;
@@ -137,7 +140,34 @@ async function startServer() {
         maxOutputTokens?: number;
         temperature?: number;
         thinking?: string;
+        images?: { mimeType?: string; data?: string }[];
       };
+
+      // Pictures go ahead of the text, in the order given (the frame check numbers them).
+      const imageParts: { inlineData: { mimeType: string; data: string } }[] = [];
+      if (images !== undefined) {
+        const valid =
+          Array.isArray(images) &&
+          images.length <= MAX_IMAGES_PER_CALL &&
+          images.every(
+            (img) =>
+              img &&
+              typeof img.data === 'string' &&
+              img.data.length > 0 &&
+              typeof img.mimeType === 'string' &&
+              IMAGE_MIME_TYPES.has(img.mimeType)
+          );
+        if (!valid) {
+          return res.status(400).json({
+            error: `Images must be at most ${MAX_IMAGES_PER_CALL} JPEG, PNG or WebP pictures in base64.`,
+            code: 'INVALID_IMAGES',
+          });
+        }
+        for (const img of images) imageParts.push({ inlineData: { mimeType: img.mimeType!, data: img.data! } });
+      }
+      const contents = imageParts.length
+        ? [{ role: 'user', parts: [...imageParts, { text: user || '' }] }]
+        : user || '';
 
       const selectedModel = (model || DEFAULT_GEMINI_MODEL).trim();
       const responseSchema = schemaId ? RESPONSE_SCHEMAS[schemaId] : undefined;
@@ -178,7 +208,7 @@ async function startServer() {
         try {
           response = await ai.models.generateContent({
             model: selectedModel,
-            contents: user || '',
+            contents,
             config,
           });
           break;

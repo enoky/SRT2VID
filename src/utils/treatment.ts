@@ -1655,6 +1655,43 @@ const RE_LANDSCAPE =
 // Readable writing the video model cannot draw: numerals, lettering, a screen's text or an app's interface.
 const RE_WRITING =
   /\b(?:numerals?|digits|lettering|inscriptions?|inscribed (?:words|letters|text)|captions?|headlines?|subtitles?|spreadsheets?|(?:\w+ )?interfaces?|(?:on-?screen|screen|typed) (?:text|words)|text (?:on|across) (?:the |a )?(?:screen|page|display)|lines of text|open (?:book|volume|tome|manuscript|ledger|journal|notebook|codex|pages)|(?:book|volume|tome|manuscript|ledger|journal|notebook|codex)s? (?:(?:lies|rests|sits|lays|stands|falls|lying|resting|sitting|laid|standing) )?(?:wide )?open|pages? (?:flutter|turn|riffle|flip)\w*|(?:unrolls?|unfurls?|unrolling|unfurling) (?:a|an|the|his|her|their) (?:\w+ )?scroll)\b/i;
+// The ages of a life a line names: before birth, childhood, old age, death.
+const LIFE_AGE_WORDS: Array<[string, RegExp]> = [
+  ['birth', /\b(?:unborn|before birth|(?:not yet )?begotten|in the womb|newborn)\b/i],
+  ['childhood', /\b(?:as an? (?:small |little |young )?child|childhood|infancy|young(?:,|\s+and|\s+or)\s+(?:and\s+)?old)\b/i],
+  ['old age', /\b(?:old age|an? old (?:person|man|woman)|grow(?:s|ing)? old|old,?\s+and\s+dead|elderly|young(?:,|\s+and|\s+or)\s+(?:and\s+)?old)\b/i],
+  ['death', /\b(?:dead|death|dying)\b/i],
+];
+const RE_EVERY_AGE = /\b(?:every age|all (?:the )?ages|(?:whole|full) span of (?:a|his|her|your|their|one's) life|another age of (?:a|his|her|your|their|one's) (?:own )?life)\b/i;
+
+/**
+ * Whether a line asks the viewer to see the ages of a life: two or more of before birth, childhood, old age and
+ * death ("unborn, old, and dead"), or every age at once ("every age of a life"). A character's reference picture
+ * fixes their age, so such a line is shown through the things of each age.
+ */
+export function namesAgesOfLife(text: string): boolean {
+  const plain = text || '';
+  if (RE_EVERY_AGE.test(plain)) return true;
+  return LIFE_AGE_WORDS.filter(([, re]) => re.test(plain)).length >= 2;
+}
+
+// Things that belong to one age of a life, to show it without drawing anyone younger or older.
+const LIFE_AGE_THINGS: Array<[string, RegExp]> = [
+  ['birth', /\b(?:cradles?|cribs?|bassinets?|swaddl\w*|newborn|infant'?s?|bab(?:y|y's|ies)|wombs?|seeds?|seedlings?|eggs?|buds?|rattles?)\b/i],
+  ['childhood', /\b(?:child's|children's|toddler's|(?:small|tiny|little|first) (?:leather )?shoes|toys?|wooden horse|spinning top|kites?|school satchel|saplings?|marbles)\b/i],
+  ['old age', /\b(?:walking sticks?|canes?|reading glasses|rocking chairs?|wrinkled|gnarled hands?)\b/i],
+  ['death', /\b(?:graves?|gravestones?|headstones?|tombs?|urns?|empty chairs?|fallen lea(?:f|ves)|withered|dry leaves|dried flowers|shrouds?|wilted)\b/i],
+];
+
+/** The ages of a life an image shows through their things: a cradle is birth, a walking stick old age. */
+export function lifeAgesShown(image: string): string[] {
+  return LIFE_AGE_THINGS.filter(([, re]) => re.test(image || '')).map(([age]) => age);
+}
+
+// A character drawn at another age than their reference picture: "C1 as a small child", "an older C1".
+const RE_AGED_CHARACTER =
+  /\bC\d+ as an? (?:small |little |young )?(?:child|boy|girl|baby|infant|toddler|teenager|old (?:man|woman|person)|elderly (?:man|woman|person))\b|\b(?:younger|older|child|childhood|infant|baby|elderly|aged|future|past) (?:version|self|form) of C\d+\b|\bC\d+'s (?:younger|older|child|childhood|infant|baby|elderly|aged|future|past) (?:self|version|form)\b|\b(?:a|an|the) (?:younger|older|aged|elderly|infant|child) C\d+\b|\bC\d+ (?:grown|aged|turned) (?:old|grey|gray)\b/i;
+
 // Present-day things a figure from an old text never has: devices, offices, trains, inboxes.
 const RE_PRESENT_DAY =
   /\b(?:laptops?|computers?|keyboards?|monitors?|(?:smart|cell|mobile )?phones?|screens?|e-?mails?|inbox(?:es)?|notifications?|trains?|subway|metro|commuter|buses|cars?|office|cubicle|elevators?|stairwell|apartment|headphones|earbuds|calendars?|deadlines?|spreadsheets?|sweaters?|hoodies?|jeans|sneakers|t-shirts?)\b/i;
@@ -1824,6 +1861,19 @@ export function imagesToRedo(
       }
     }
     const said = narration?.[cue];
+    // A character's picture fixes their age: the ages of a life are shown through their things, never by redrawing them.
+    const aged = images[cue].match(RE_AGED_CHARACTER);
+    if (aged) {
+      reasons.push(`draws a character at another age ("${aged[0]}"), though their reference picture fixes their age: show that age through its things (a cradle, a child's small shoes, a walking stick, an empty chair)`);
+    }
+    if (said && namesAgesOfLife(said) && !aged) {
+      const shown = lifeAgesShown(images[cue]);
+      if (shown.length < 2) {
+        reasons.push(
+          `is heard over a line that names the ages of a life, but shows ${shown.length === 0 ? 'none of them' : `only ${shown[0]}`}: show two or more ages together in one place through the things that belong to each (a cradle or swaddling cloth, a child's small shoes or a wooden toy, a walking stick or worn reading glasses, an empty chair or a fallen leaf), never a character made younger or older`
+        );
+      }
+    }
     if (said && RE_PRACTICE_LINE.test(said.replace(/["“][^"”]*["”]/g, '')) && isMysticalKind(place?.kind)) {
       reasons.push(`walks the viewer through the practice, but is set in ${place!.id}, ${place!.kind === 'emblem' ? 'an emblem space' : 'a symbolic place'}: show it lived in present-day daily life`);
     }

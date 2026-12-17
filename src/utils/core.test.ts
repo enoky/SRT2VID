@@ -118,6 +118,8 @@ import {
   parseTreatmentText,
   repairScenes,
   serializeTreatment,
+  namesAgesOfLife,
+  lifeAgesShown,
   nearDuplicateImages,
   sceneStepOuts,
   stepOutWarnings,
@@ -2249,6 +2251,83 @@ test('A paraphrased tag goes back to its exact words, and a word written twice i
   const written = res.clips.filter((c) => c.source !== 'brand' && c.prompt);
   assert.ok(written.length > 0);
   for (const c of written) assert.match(c.prompt, /^The elder in the midnight-blue linen coat slowly raises/);
+});
+
+test('The ages of a life are shown through their things, never by redrawing a character', () => {
+  // The XEh0001 lines that name the ages, and lines that only say "old" or "young".
+  for (const line of [
+    'Then he asks Hermes to picture himself in every place at the same moment, and in every age of a life, from before birth to after death.',
+    'So why would a teacher ask his student to picture himself unborn, old, and dead all at once?',
+    'Then he adds the whole span of a life, "not yet begotten, in the womb, young, old, and dead."',
+    'Why would knowing God require a mind that holds the unborn and the dead, earth and sky, all at once?',
+    'Next, send it to another age of your own life, to yourself as a small child, and then to yourself as an old person.',
+    'It asks for a mind that grows until it holds every place and every age at once.',
+  ]) assert.equal(namesAgesOfLife(line), true, line);
+  for (const line of [
+    'An old hermetic writing holds a strange exercise for a mind that has grown too small.',
+    "Mind's order to Hermes still sits on the page, in Mead's careful old English.",
+    'The young man closes his laptop and breathes.',
+    'Mead was born in 1863 and died in 1933.',
+  ]) assert.equal(namesAgesOfLife(line), false, line);
+
+  assert.deepEqual(lifeAgesShown('In L9, a carved cradle, a pair of small leather shoes and a walking stick rest in a row on the stone floor.'), ['birth', 'childhood', 'old age']);
+  assert.deepEqual(lifeAgesShown('In L12, a seed, a sapling and a fallen leaf lie along the path.'), ['birth', 'childhood', 'death']);
+  assert.deepEqual(lifeAgesShown('In L10, C1 climbs the white stair.'), []);
+
+  const t = idTreatment({}, []);
+  const narration: Record<number, string> = {
+    1: 'Then he adds the whole span of a life, "not yet begotten, in the womb, young, old, and dead."',
+    2: 'So Hermes pictures himself unborn, old, and dead at once.',
+    3: 'Next, send it to another age of your own life, to yourself as a small child.',
+    4: 'Put simply, even the boundary of everything is no wall for the mind.',
+    5: 'Every step of the exercise has been building toward this one instruction.',
+  };
+  const images: Record<number, string> = {
+    1: 'In L4, C1 pauses mid-climb on the wide stair, gazing upward into pale gold.',
+    2: 'In L4, a carved cradle, a pair of small leather shoes and a walking stick rest in a row on the stone floor.',
+    3: 'In L4, C1 as a small child runs along the colonnade.',
+    4: 'In L4, an older C1 stands at the rail.',
+    5: 'In L4, a wooden cradle rests in the sun.',
+  };
+  const redo = new Map(imagesToRedo(images, t.locations, t.characters, 'mundane-mystical', narration).map((r) => [r.cue, r.reasons.join(' | ')]));
+  assert.match(redo.get(1) ?? '', /is heard over a line that names the ages of a life, but shows none of them: show two or more ages together in one place/);
+  assert.equal(redo.get(2), undefined);
+  assert.match(redo.get(3) ?? '', /draws a character at another age \("C1 as a small child"\), though their reference picture fixes their age/);
+  assert.doesNotMatch(redo.get(3) ?? '', /names the ages of a life/);
+  assert.match(redo.get(4) ?? '', /draws a character at another age \("an older C1"\)/);
+  // A line that names no ages may show a cradle alone.
+  assert.equal(redo.get(5), undefined);
+  // One age is not the span.
+  const one = new Map(imagesToRedo({ 1: 'In L4, a wooden cradle rests in the sun.' }, t.locations, t.characters, 'mundane-mystical', narration).map((r) => [r.cue, r.reasons.join(' | ')]));
+  assert.match(one.get(1) ?? '', /but shows only birth:/);
+
+  assert.match(SYSTEM_IMAGES, /A line marked \[ages of a life\] asks the viewer to see the whole span of a life/);
+  assert.match(SYSTEM_IMAGES, /Never draw a character younger or older than they are/);
+});
+
+test('The image planner sees which lines name the ages of a life', async () => {
+  const texts = ['Mind speaks to Hermes.', 'Picture yourself unborn, old, and dead at once.', 'The lesson ends.'];
+  const cues = texts.map((text, i) => ({ number: i + 1, start: i * 3, end: i * 3 + 2.8, text }));
+  const run = {
+    id: 'run-ages', name: 'Ages', cues, brandingApplied: false, introCueEnd: 0, outroCueStart: 0,
+    style: DEFAULT_STYLE_SETTINGS, cutSettings: DEFAULT_CUT_SETTINGS, branding: DEFAULT_BRANDING,
+  } as unknown as RunRecord;
+  const calls: Array<{ label: string; user: string }> = [];
+  const askJson: AskJsonFn = async <T,>(_sys: string, user: string, schema: string, opts: { label: string }) => {
+    calls.push({ label: opts.label, user });
+    if (schema === 'look') {
+      return {
+        look: { style: 'Shadow puppets.' },
+        characters: [],
+        locations: [{ id: 'L1', name: 'Hall', kind: 'symbolic', description: 'A stone hall.' }],
+      } as T;
+    }
+    if (schema === 'images') return { images: [1, 2, 3].map((cue) => ({ cue, image: `In L1, a seed, a sapling and a fallen leaf (${cue}).` })) } as T;
+    return { scenes: [{ first_cue: 1, last_cue: 3, location: 'L1', characters: [], idea: 'x' }] } as T;
+  };
+  await runWriteTreatment({ run, clips: [], askJson, onLog: () => {}, modelSettings: DEFAULT_MODEL_SETTINGS });
+  const first = calls.find((c) => c.label.startsWith('Line images'))!;
+  assert.match(first.user, /\n\[1\] Mind speaks to Hermes\.\n\[2\] \[ages of a life\] Picture yourself unborn, old, and dead at once\.\n\[3\] The lesson ends\./);
 });
 
 // A treatment like EH001a: images write places as IDs, and leave an image placeless on purpose.

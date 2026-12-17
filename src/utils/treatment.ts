@@ -21,7 +21,7 @@ import type {
   TreatmentLook,
   TreatmentScene,
 } from '../types';
-import { actionBudget, exactCountIn, targetWords, type CheckContext } from './checker';
+import { actionBudget, exactCountIn, screenContentIn, targetWords, withoutScreenContent, type CheckContext } from './checker';
 import { charactersInClip } from './clipCharacters';
 import { shotPrompt } from './exporter';
 
@@ -419,10 +419,11 @@ export function cleanLocationName(name: string): string {
 
 /**
  * A location description without passing states, which every shot of the place would repeat: a charm that "hangs
- * motionless" though the story keeps it swinging hangs, and a bob "swinging from" its rib hangs from it.
+ * motionless" though the story keeps it swinging hangs, and a bob "swinging from" its rib hangs from it. What a
+ * screen shows goes too: "a laptop displaying unread message counts" is a laptop.
  */
 export function withoutPassingStates(description: string): string {
-  return description
+  return withoutScreenContent(description)
     .replace(/\b(?:swinging|swaying|dangling)\s+(from|on|beneath|under|below)\b/gi, 'hanging $1')
     .replace(/,?\s*\b(?:motionless|unmoving)\b/gi, '')
     .replace(/\s{2,}/g, ' ')
@@ -542,7 +543,7 @@ export function buildCastBlock(
     : '';
   const locLines = [
     `LOCATIONS${kinds}`,
-    ...locations.map((l) => `${l.id}: ${l.name}${locationKindNote(l)}: ${l.description}${locationLayoutNote(l)}`),
+    ...locations.map((l) => `${l.id}: ${l.name}${locationKindNote(l)}: ${withoutScreenContent(l.description)}${locationLayoutNote(l)}`),
   ].join('\n');
 
   return `${lookLines}\n\n${charLines}\n\n${locLines}`;
@@ -1686,6 +1687,8 @@ export function imagesToRedo(
     if (count) reasons.push(`names an exact count above three ("${count}")`);
     const writing = text.match(RE_WRITING);
     if (writing) reasons.push(`shows readable writing ("${writing[0]}"), which the video model cannot draw`);
+    const screen = writing ? undefined : screenContentIn(text);
+    if (screen) reasons.push(`shows what a screen displays ("${screen}"), which the video model draws as garbled text: show the screen only as light, and the feeling in the person`);
     const place = placeOf(cue);
     const cast = castOf(cue);
     for (const c of cast) {
@@ -2362,7 +2365,7 @@ export function buildSceneUserMessage(params: {
   const loc = findLocation(scene.location);
   const locationLines = [
     loc
-      ? `LOCATION\n${loc.name}${locationKindNote(loc)}: ${loc.description}${locationLayoutNote(loc)}`
+      ? `LOCATION\n${loc.name}${locationKindNote(loc)}: ${withoutScreenContent(loc.description)}${locationLayoutNote(loc)}`
       : `LOCATION\n${scene.location}: primary setting for this scene`,
   ];
   const otherSettings = clipPlans
@@ -2371,7 +2374,7 @@ export function buildSceneUserMessage(params: {
   if (otherSettings.length > 0) {
     locationLines.push(
       "OTHER SETTINGS, for the clips whose setting names them",
-      ...otherSettings.map((l) => `${l.name}${locationKindNote(l)}: ${l.description}${locationLayoutNote(l)}`)
+      ...otherSettings.map((l) => `${l.name}${locationKindNote(l)}: ${withoutScreenContent(l.description)}${locationLayoutNote(l)}`)
     );
   }
   if (appearanceFromReferences) {

@@ -37,7 +37,7 @@ import {
   locationPhrase,
   type ClipBeat,
 } from './treatment';
-import { stripBuzzwords } from './checker';
+import { stripBuzzwords, withoutScreenContent } from './checker';
 import { TAG_STOPWORDS, charactersInClip, containsPhrase, escapeRegExp, words } from './clipCharacters';
 import { getFrameGrid } from './frameGrid';
 
@@ -457,7 +457,7 @@ export function locationSheetPrompt(location: TreatmentLocation, visualStyle: st
     // word and paints a crest or a laurel wreath onto the ground.
     const style = emptyPlaceStyle(visualStyle);
     return [
-      `An empty open ground, ${locationPhrase(location)}: ${endWithPeriod(location.description)}`,
+      `An empty open ground, ${locationPhrase(location)}: ${endWithPeriod(withoutScreenContent(location.description))}`,
       'A flat-on view of the whole ground with nothing placed on it: no buildings, no objects, no carvings or ornaments, no people, no text.',
       style ? `Visual style: ${endWithPeriod(style)}` : '',
       'The ground is empty: no person, figure, face or object anywhere in the picture.',
@@ -466,7 +466,7 @@ export function locationSheetPrompt(location: TreatmentLocation, visualStyle: st
       .join(' ');
   }
   return [
-    `An empty view of ${locationPhrase(location)}: ${endWithPeriod(location.description)}`,
+    `An empty view of ${locationPhrase(location)}: ${endWithPeriod(withoutScreenContent(location.description))}`,
     location.layout?.trim() ? `Layout: ${endWithPeriod(location.layout)}` : '',
     'A wide eye-level view that shows the whole space, no people, no text.',
     emptyPlaceStyle(visualStyle) ? `Visual style: ${endWithPeriod(emptyPlaceStyle(visualStyle))}` : '',
@@ -483,7 +483,7 @@ export function locationSheetPrompt(location: TreatmentLocation, visualStyle: st
 export function samePlaceSheetPrompt(location: TreatmentLocation, original: TreatmentLocation, visualStyle: string): string {
   const style = emptyPlaceStyle(visualStyle);
   return [
-    `<Picture 1> shows ${locationPhrase(original)}. Draw the same place on another visit, as ${locationPhrase(location)}: ${endWithPeriod(location.description)}`,
+    `<Picture 1> shows ${locationPhrase(original)}. Draw the same place on another visit, as ${locationPhrase(location)}: ${endWithPeriod(withoutScreenContent(location.description))}`,
     `Keep the place itself: its design, every fixed thing in the same spot${location.layout?.trim() ? ` (${location.layout.trim().replace(/[.\s]+$/, '')})` : ''}, with the same materials and colors as in <Picture 1>. The light, the weather and the state of things follow this description, not <Picture 1>.`,
     'A wide eye-level view that shows the whole space, no people, no text.',
     style ? `Visual style: ${endWithPeriod(style)}` : '',

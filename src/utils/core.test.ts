@@ -48,7 +48,9 @@ import {
   frameCastIssues,
   frameIssues,
   frameShowsCharacter,
+  screenContentIn,
   strangerIssues,
+  withoutScreenContent,
   stripBuzzwords,
   targetWords,
 } from './checker';
@@ -3147,7 +3149,7 @@ test('A listener, disciples or students in an image are strangers, and titles, s
     4: 'In L4, C2 raises his staff.',
   };
   assert.deepEqual(imagesToRedo(images, t.locations, t.characters, 'mundane-mystical').map((r) => r.cue), [1, 2, 3]);
-  assert.match(SYSTEM_IMAGES, /no letters, numerals, captions, a title on a book's cover, lines of text on a screen, an app's interface, diagrams, an open book, an unrolled scroll, or pages being read/);
+  assert.match(SYSTEM_IMAGES, /no letters, numerals, captions, a title on a book's cover, lines of text on a screen, a screen's messages, notifications or inbox, an app's interface, diagrams, an open book, an unrolled scroll, or pages being read/);
 });
 
 test('The stranger check also catches speech, exact counts, and a shore or weather brought onto an emblem ground', () => {
@@ -3609,6 +3611,55 @@ test('The image prompts never say "emblem", and the checker warns when a prompt 
   assert.equal(rule('The elder stands like a figure on an emblem plate over the black water.')?.severity, 'warning');
   assert.equal(rule('A brass balance rests level on the bare marble ground.'), undefined);
   assert.ok(frameIssues('The youth kneels on the gold emblem ground as light gathers.', 6).some((i) => i.rule === 'frame_emblem_word'));
+});
+
+test('A screen is its glow, never what it shows: in shots, frames, images and place descriptions', () => {
+  // The XEh0001 phrases, and others that put content on a screen.
+  for (const [text, hit] of [
+    ['a matte-black laptop displaying unread message counts, a closed paper journal', 'laptop displaying unread message'],
+    ['C1 stares fixedly at the unread message notification on the screen', 'notification on the screen'],
+    ["his eyes locking in an unblinking stare toward the screen's bright notification dot", 'notification'],
+    ['Warm amber sunset bathes the modern desk and unread inbox', 'inbox'],
+    ['Numbers scroll across the monitor as she leans in.', 'Numbers scroll across the monitor'],
+    ['Her phone lights up with three missed calls.', 'phone lights up with three missed calls'],
+  ] as const) assert.equal(screenContentIn(text), hit, text);
+  // A screen as light, a dark screen, a car's dashboard or a sound are fine.
+  for (const ok of [
+    'He rests his forehead on his hand before the glowing laptop screen.',
+    'The cool blue glow from the laptop screen shifts across his knit sleeve.',
+    'A phone screen showing a soft blue glow lights her cheek.',
+    'The closed paper journal remains resting beside the dark laptop screen.',
+    'The dashboard glow lights his hands on the wheel.',
+    'A notification chime sounds from the phone.',
+  ]) assert.equal(screenContentIn(ok), undefined, ok);
+
+  // A place description keeps the laptop and loses what it shows.
+  const desk = 'a quiet modern apartment work corner with an oiled ash desk, a matte-black laptop displaying unread message counts, a closed paper journal, and a ceramic tea mug; large windows on the right.';
+  assert.equal(withoutScreenContent(desk), 'a quiet modern apartment work corner with an oiled ash desk, a matte-black laptop, a closed paper journal, and a ceramic tea mug; large windows on the right.');
+  assert.equal(withoutScreenContent('a phone screen showing a soft glow on the nightstand'), 'a phone screen showing a soft glow on the nightstand');
+  assert.equal(withoutPassingStates(desk), withoutScreenContent(desk));
+
+  // Shots and frames: an error.
+  assert.equal(issues('He stares at the unread message notification on the screen as rain streaks the glass.', 6).find((i) => i.rule === 'screen_content')?.severity, 'error');
+  assert.ok(frameIssues('The young man stares toward the laptop displaying a long list of emails.', 6).some((i) => i.rule === 'frame_screen_content'));
+  assert.equal(issues('He rests his chin on his palm before the bright laptop screen.', 6).find((i) => i.rule === 'screen_content'), undefined);
+
+  // Planned images are planned again.
+  const t = idTreatment({}, []);
+  const redo = new Map(imagesToRedo({ 1: 'In L1, C1 stares fixedly at the unread message notification on the screen.', 2: 'In L1, C1 rests his chin before the glowing screen.' }, t.locations, t.characters, 'mundane-mystical').map((r) => [r.cue, r.reasons.join(' | ')]));
+  assert.match(redo.get(1) ?? '', /shows what a screen displays \("notification on the screen"\)/);
+  assert.equal(redo.get(2), undefined);
+
+  // The place's picture and the shot writer never see the counts, even in a treatment written before this.
+  const loc = { ...t.locations[0], description: desk };
+  assert.doesNotMatch(locationSheetPrompt(loc, DEFAULT_STYLE_SETTINGS.look), /unread|message counts|displaying/);
+  assert.match(locationSheetPrompt(loc, DEFAULT_STYLE_SETTINGS.look), /a matte-black laptop, a closed paper journal/);
+  const withDesk = { ...t, locations: [loc, ...t.locations.slice(1)] };
+  const scenes: Treatment['scenes'] = [{ number: 1, first_cue: 1, last_cue: 1, location: loc.id, characters: [], idea: 'The desk.' }];
+  const msg = buildSceneUserMessage({ treatment: { ...withDesk, scenes }, scene: scenes[0], sceneClips: [sceneClip(1, 1, 1)] });
+  assert.match(msg, /a matte-black laptop, a closed paper journal/);
+  assert.doesNotMatch(msg, /unread message counts/);
+  assert.match(SYSTEM_SHOTS, /A screen is its object and its light \(a matte-black laptop, a phone's cool glow on a face, a dark pane\), never what it shows/);
 });
 
 test('A place\'s name loses a kind written into it, and its description loses passing states', () => {

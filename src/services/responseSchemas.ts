@@ -38,10 +38,11 @@ export const RESPONSE_SCHEMAS: Record<string, Schema> = {
             kind: { type: Type.STRING },
             lines: { type: Type.STRING },
             pronoun: { type: Type.STRING, enum: ['he', 'she', 'they'] },
+            world: { type: Type.STRING, enum: ['text', 'present'] },
             tag: { type: Type.STRING },
             appearance: { type: Type.STRING },
           },
-          required: ['id', 'name', 'kind', 'pronoun', 'tag', 'appearance'],
+          required: ['id', 'name', 'kind', 'pronoun', 'world', 'tag', 'appearance'],
         },
       },
       locations: {

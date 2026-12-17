@@ -17,7 +17,7 @@ Built and calibrated for long-form narrated YouTube video essays (including **Ev
   - Supports fixed **Intro & Outro branding** clips excluded from AI generation and rule checks.
 
 - **Four-Stage LTX 2.5 Director Pipeline**
-  1. **Look, Cast & Locations**: Designs a cohesive palette, directional lighting philosophy, recurring/example characters, and varied locations matched to your chosen style and creative direction.
+  1. **Look, Cast & Locations**: Designs a cohesive palette, directional lighting philosophy, recurring/example characters (each of one world: a figure from the source text, dressed for its own time, or a present-day person such as the viewer's stand-in, never both in one character), and varied locations matched to your chosen style and creative direction.
   2. **Cue Images**: Plans a concrete, moving, visually compelling image for every subtitle line in 100-cue chunks while avoiding repetitive spiritual B-roll clichés.
   3. **Scenes**: Groups cues into 3–10 cue scenes with deliberate indoor/outdoor and lighting contrast, automatically re-cutting unwritten clips so no clip spans two scenes.
   4. **LTX 2.5 Shot Prompts**: Writes single-paragraph present-tense cinematographic prose with explicit shot framing, depth, one directional light source, unified multi-cue beat progression, at most one camera move, and silent voiceover discipline.

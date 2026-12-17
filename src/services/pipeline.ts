@@ -51,6 +51,9 @@ import {
   placeBreaks,
   placeShareWarnings,
   placeHopWarnings,
+  locationKindNote,
+  sceneStepOuts,
+  stepOutWarnings,
   poseTagWarnings,
   standInWarnings,
   reconcileSceneCast,
@@ -654,7 +657,9 @@ export async function runWriteTreatment(params: {
     sound: run.style.sound,
     direction,
   };
-  const varied = await varyRepeatedImages({ treatment: planned, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal });
+  // A scene that keeps leaving its place makes clips that hop from place to place: its extra step-outs come home.
+  const homed = await bringStepOutsHome({ treatment: planned, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal });
+  const varied = await varyRepeatedImages({ treatment: homed, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal });
   // The passes after the first check (spreading, varying) write new images: check them all once more.
   const finalImages = { ...varied.images };
   const placedFinal = (): PlacedImages => ({ ...varied, images: { ...finalImages } });
@@ -672,7 +677,7 @@ export async function runWriteTreatment(params: {
     if (left.reasons.every((r) => r.includes('no location'))) continue;
     onLog('warn', `Line ${left.cue} still ${left.reasons.join(' and ')}: ${finalImages[left.cue]}`);
   }
-  for (const warning of [...standInWarnings(treatment), ...placeShareWarnings(treatment), ...placeHopWarnings(treatment)]) onLog('warn', warning);
+  for (const warning of [...standInWarnings(treatment), ...placeShareWarnings(treatment), ...placeHopWarnings(treatment), ...stepOutWarnings(treatment)]) onLog('warn', warning);
 
   // Re-cut after treatment ONLY if no story clip has a prompt yet
   const recut = maybeRecutForTreatment(run, clips, treatment, onLog);
@@ -851,6 +856,89 @@ async function spreadCrowdedPlaces(params: {
  * in one call, keeping the first of each stretch (the first two of a thing returning across places). Runs once the scenes exist, so an unnamed figure counts as
  * the scene's cast member it will be drawn as. If the call fails, the images stay as planned.
  */
+/**
+ * Plans again, in one call, the images of scenes that leave their place more than about one line in four: each
+ * extra step-out gets an image of its own line set in the scene's place. A new image is taken only when it is set
+ * there and that place has room; otherwise the old one stays.
+ */
+async function bringStepOutsHome(params: {
+  treatment: Treatment;
+  storyCues: SrtCue[];
+  directionBlock: string;
+  castBlock: string;
+  modelSettings: ModelSettings;
+  askJson: AskJsonFn;
+  onLog: (level: 'info' | 'warn' | 'error', message: string) => void;
+  signal?: AbortSignal;
+}): Promise<Treatment> {
+  const { treatment, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal } = params;
+  const scenes = sceneStepOuts(treatment).filter((s) => s.bringHome.length > 0);
+  if (scenes.length === 0) return treatment;
+  const cueText = new Map(storyCues.map((c) => [c.number, c.text]));
+  const byId = new Map(treatment.locations.map((l) => [l.id.toUpperCase(), l]));
+  const root = (id: string) => {
+    const l = byId.get(id.toUpperCase());
+    return (l?.sameAs || l?.id || id).toUpperCase();
+  };
+  const homeOf = new Map<number, string>();
+  const groups = scenes.map((s) => {
+    const home = byId.get(s.home.toUpperCase());
+    for (const cue of s.bringHome) homeOf.set(cue, s.home);
+    const lines = s.cues.map((cue) => {
+      const mark = s.bringHome.includes(cue) ? 'image (new)' : 'image';
+      return `[${cue}] ${cueText.get(cue) ?? ''}\n     ${mark}: ${treatment.images[cue]}`;
+    });
+    const cast = s.scene.characters.length > 0 ? `, cast ${s.scene.characters.join(', ')}` : '';
+    return `Scene ${s.scene.number}, lines ${s.scene.first_cue} to ${s.scene.last_cue}, at home in ${s.home}${home ? ` (${home.name})${locationKindNote(home)}` : ''}${cast}; ${s.stepOuts.length} of its ${s.cues.length} images are set elsewhere:\n${lines.join('\n')}`;
+  });
+  const guard = placeShareGuard(treatment);
+  const full = fullPlacesBlock(guard.full(), guard.cap);
+  const user = `${directionBlock}\n\n${castBlock}\n\n${full ? `${full}\n\n` : ''}SCENES THAT KEEP LEAVING THEIR PLACE: each scene below is at home in one place, but too many of its lines are set somewhere else, so its clips hop from place to place. Give every line marked (new) a new image set in its scene's home place, starting "in L<n>," with that place's ID: show that line's own claim there, through the place's landmark, light, weather or things, or through the scene's people in it. Keep the narration's exact details, keep story people where the story has them, and make each new image look clearly different from the scene's other images.\n\n${groups.join('\n\n')}\n\nGive a new image for every line marked (new), and only for those.`;
+
+  let res: ImagesResponse;
+  try {
+    res = await askJson<ImagesResponse>(SYSTEM_IMAGES, user, 'images', {
+      maxOutputTokens: 12000,
+      temperature: 0.7,
+      thinking: modelSettings.treatmentThinking,
+      label: 'Line images (bringing step-outs home)',
+      signal,
+    });
+  } catch (err: unknown) {
+    if (err instanceof SpendingCapError) {
+      throw new SpendingCapError('Treatment writing paused because the spending cap was reached.');
+    }
+    if (isAbortError(err) || signal?.aborted) {
+      throw new Error('Treatment writing was stopped before all chunks finished.');
+    }
+    onLog('warn', `Could not bring the scenes' step-outs home, so they stay as planned: ${err instanceof Error ? err.message : String(err)}`);
+    return treatment;
+  }
+  const images = { ...treatment.images };
+  let changed = 0;
+  let refused = 0;
+  for (const entry of res.images || []) {
+    const cueNum = typeof entry.cue === 'number' ? Math.trunc(entry.cue) : parseInt(String(entry.cue), 10);
+    const imgText = (entry.image || '').replace(/\s+/g, ' ').trim();
+    const home = homeOf.get(cueNum);
+    if (!home || !imgText) continue;
+    // Only an image set in the scene's own place brings the line home, and only while that place has room.
+    const at = imgText.match(/\bL\d+\b/i)?.[0];
+    if (!at || root(at) !== root(home) || !guard.accept(cueNum, imgText)) {
+      refused++;
+      continue;
+    }
+    images[cueNum] = imgText;
+    changed++;
+  }
+  const asked = scenes.reduce((n, s) => n + s.bringHome.length, 0);
+  onLog(
+    'info',
+    `images: brought ${changed} of ${asked} step-out${asked === 1 ? '' : 's'} home in ${scenes.length} scene${scenes.length === 1 ? '' : 's'} (${scenes.map((s) => s.scene.number).join(', ')})${refused > 0 ? `; kept ${refused} whose new image was set elsewhere or in a full place` : ''}`
+  );
+  return { ...treatment, images };
+}
+
 async function varyRepeatedImages(params: {
   treatment: Treatment;
   storyCues: SrtCue[];

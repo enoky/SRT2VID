@@ -315,6 +315,83 @@ export function placeHopWarnings(treatment: PlacedImages, minLines = 5): string[
   );
 }
 
+export interface SceneStepOuts {
+  scene: TreatmentScene;
+  /** Where the scene is at home: its location, or the place most of its images are set when another hosts more. */
+  home: string;
+  /** The scene's lines with an image, in order. */
+  cues: number[];
+  /** Those set in another place than the scene's. */
+  stepOuts: number[];
+  /** How many step-outs the scene keeps: about one line in four, at least one. */
+  cap: number;
+  /** The step-outs over the cap to plan again inside the scene's place, middle of the scene first. */
+  bringHome: number[];
+}
+
+/**
+ * Each scene's images set outside its place. A scene keeps about one step-out per four lines; past that its clips
+ * hop from place to place (XEh0001: 48 of 114 images away from their scene, the place changing between 47 of 72
+ * clips). A step-out to an emblem space (a principle shown outright) or to a story place (the story's own event)
+ * is kept; the others over the cap, middle of the scene first, since a step-out at its edge often carries on the
+ * neighbouring scene's place.
+ */
+export function sceneStepOuts(treatment: PlacedImages, perCues = 4): SceneStepOuts[] {
+  const places = resolveImagePlaces(treatment);
+  const byId = new Map(treatment.locations.map((l) => [l.id.toUpperCase(), l]));
+  const root = (id: string | undefined) => {
+    const l = id ? byId.get(id.toUpperCase()) : undefined;
+    return (l?.sameAs || l?.id || id || '').toUpperCase();
+  };
+  return (treatment.scenes || []).map((scene) => {
+    const cues = Object.keys(treatment.images || {})
+      .map(Number)
+      .filter((cue) => cue >= scene.first_cue && cue <= scene.last_cue && (treatment.images[cue] || '').trim())
+      .sort((a, b) => a - b);
+    // A scene is at home where most of its images are: a scene called the mist plain with three of its four lines at
+    // the desk is a desk scene stepping out once to the plain.
+    const tally = new Map<string, number>();
+    for (const cue of cues) {
+      const at = places.get(cue)?.locationId;
+      if (at) tally.set(root(at), (tally.get(root(at)) ?? 0) + 1);
+    }
+    const labelled = root(scene.location);
+    const most = [...tally.entries()].sort((a, b) => b[1] - a[1])[0];
+    const home = most && most[1] > (tally.get(labelled) ?? 0) ? most[0] : labelled;
+    const stepOuts = cues.filter((cue) => {
+      const at = places.get(cue)?.locationId;
+      return Boolean(at && home && root(at) !== home);
+    });
+    const cap = Math.max(1, Math.floor(cues.length / perCues));
+    const kept = (cue: number) => {
+      const kind = byId.get((places.get(cue)?.locationId || '').toUpperCase())?.kind;
+      return kind === 'emblem' || kind === 'story';
+    };
+    const over = stepOuts.length - cap;
+    const edge = (cue: number) => Math.min(cue - scene.first_cue, scene.last_cue - cue);
+    const bringHome =
+      over > 0
+        ? stepOuts
+            .filter((cue) => !kept(cue))
+            .sort((a, b) => edge(b) - edge(a) || a - b)
+            .slice(0, over)
+            .sort((a, b) => a - b)
+        : [];
+    // A second visit (the desk at sunset) stays itself, though it counts as the place it revisits.
+    return { scene, home: home === labelled ? scene.location : byId.get(home)?.id ?? scene.location, cues, stepOuts, cap, bringHome };
+  });
+}
+
+/** Scenes still leaving their place more than their share, for the log. */
+export function stepOutWarnings(treatment: PlacedImages): string[] {
+  return sceneStepOuts(treatment)
+    .filter((s) => s.stepOuts.length > s.cap)
+    .map(
+      (s) =>
+        `Scene ${s.scene.number} (lines ${s.scene.first_cue}-${s.scene.last_cue}, ${s.home}) sets ${s.stepOuts.length} of its ${s.cues.length} images elsewhere (lines ${s.stepOuts.join(', ')}): its clips hop between places.`
+    );
+}
+
 /**
  * The fewest symbolic places and emblem spaces a narration of this many lines needs: each hosts at most about one image
  * in eight, so with too few every one fills up, its one landmark returns a dozen times, and the spreading pass can only
@@ -1965,6 +2042,14 @@ export function repeatedImageRuns(treatment: Treatment, count = 3, gap = 2, obje
         runs.push({ first: cluster[0], last: cluster[cluster.length - 1], cues: cluster, characterIds, locationId, vary, story });
       } else if (!story && cluster.length >= count) {
         runs.push({ first: cluster[0], last: cluster[cluster.length - 1], cues: cluster, characterIds, locationId });
+      } else {
+        // Too short a stretch to count, but two of its images may be one picture worded twice ("C1 places a gentle hand
+        // on the shoulder of young C3", then "on C3's shoulder beside the stone well"): the later one gets a new image.
+        const vary = cluster.filter((cue, i) => cluster.slice(0, i).some((earlier) => nearDuplicateImages(treatment.images[earlier], treatment.images[cue])));
+        if (vary.length > 0) {
+          const pair = cluster.filter((cue) => cue <= vary[vary.length - 1]);
+          runs.push({ first: pair[0], last: pair[pair.length - 1], cues: pair, characterIds, locationId, vary, ...(story ? { story } : {}) });
+        }
       }
     };
     for (const cue of cues) {
@@ -1978,6 +2063,34 @@ export function repeatedImageRuns(treatment: Treatment, count = 3, gap = 2, obje
   }
   runs.push(...repeatedObjectRuns(treatment, places, imageCues, storyPlaces, count, objectGap));
   return runs.sort((a, b) => a.first - b.first);
+}
+
+// Words that say nothing of what an image shows: articles, prepositions, pronouns.
+const IMAGE_FILLER = new Set(
+  'the a an of on in at to and his her their its with from into over under beside before behind across through as while one him he she they them by for up down out'.split(' ')
+);
+
+/** The words an image shows, without its IDs and filler: "C1 places a gentle hand on C3's shoulder" -> places, gentle, hand, shoulder. */
+function imageWords(image: string): Set<string> {
+  const plain = (image || '').toLowerCase().replace(/\b[cl]\d+(?:'s)?\b/g, ' ');
+  return new Set(
+    (plain.match(/[a-z]+/g) ?? [])
+      .filter((w) => w.length >= 3 && !IMAGE_FILLER.has(w))
+      .map((w) => (w.length > 4 ? w.replace(/s$/, '') : w))
+  );
+}
+
+/**
+ * Whether two images of the same people in the same place are one picture worded twice: most of the shorter one's
+ * words are in the other. In the XEh0001 film the gentle hand on Tat's shoulder scored 0.8; every other pair of one
+ * person's images in one place, 0.14 at most.
+ */
+export function nearDuplicateImages(a: string, b: string, threshold = 0.6): boolean {
+  const wa = imageWords(a);
+  const wb = imageWords(b);
+  const smaller = Math.min(wa.size, wb.size);
+  if (smaller < 3) return false;
+  return [...wa].filter((w) => wb.has(w)).length / smaller >= threshold;
 }
 
 /** Whether a line's narration names a run's thing, or another word for it ("the pendulum-swing", "a plumb line"). */

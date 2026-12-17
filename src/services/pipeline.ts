@@ -55,6 +55,7 @@ import {
   placeHopWarnings,
   locationKindNote,
   sceneStepOuts,
+  namesAgesOfLife,
   stepOutWarnings,
   poseTagWarnings,
   standInWarnings,
@@ -559,7 +560,8 @@ export async function runWriteTreatment(params: {
     async (chunk, chunkIdx) => {
       const firstNum = chunk[0].number;
       const lastNum = chunk[chunk.length - 1].number;
-      const linesBlock = chunk.map((c) => `[${c.number}] ${c.text}`).join('\n');
+      // A line naming the ages of a life is marked: they are shown through their things, never by aging someone.
+      const linesBlock = chunk.map((c) => `[${c.number}]${namesAgesOfLife(c.text) ? ' [ages of a life]' : ''} ${c.text}`).join('\n');
       const tally = symbolicPlaceTally(placed(), firstNum, storyCues.length);
       const shared = clipGroups.filter(([a, b]) => a >= firstNum && b <= lastNum);
       const sharedBlock =

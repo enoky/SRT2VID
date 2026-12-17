@@ -22,6 +22,8 @@ import type {
   TreatmentScene,
 } from '../types';
 import { actionBudget, exactCountIn, targetWords, type CheckContext } from './checker';
+import { charactersInClip } from './clipCharacters';
+import { shotPrompt } from './exporter';
 
 export function resolveCreativeDirection(
   source?: Partial<CreativeDirectionSettings> | Partial<StyleSettings> | null
@@ -2255,6 +2257,9 @@ export function checkContextFor(treatment: Treatment | null | undefined): CheckC
         setting,
         story: [clip.narration, ...here.map((b) => b.text)].join(' '),
         facts: setting?.kind === 'story' ? storyFacts(treatment, setting.id, clip.lastCue) : [],
+        // The same people the storyboard gives this clip pictures of: those its prompt names, loosely when its
+        // images or scene expect them.
+        cast: charactersInClip(shotPrompt(clip), scene, treatment.characters, clipCast(beats, found?.id).shown),
       };
     },
   };
@@ -2381,7 +2386,7 @@ export function buildSceneUserMessage(params: {
   }
   if ([loc, ...otherSettings].some((l) => l?.kind === 'emblem')) {
     locationLines.push(
-      "An [emblem space] is a plain ground, not a room: no walls, floor plan or architecture. Stage its clip as one clear arrangement of one or two solid symbols (a sun and a moon face to face, a serpent ring, a balance, a vessel), or a character placed like a figure on an emblem plate, against that ground, framed flat-on or symmetrically, with slow deliberate motion (the balance settling, the ring turning, the vessel filling). Things may hang in the air there and take any scale, each named with its material and colour. Nothing else wanders into frame, and the ground stays as its entry describes it: no shore, waves, sand, reeds or weather it does not have."
+      "An [emblem space] is a plain ground, not a room: no walls, floor plan or architecture. Stage its clip as one clear arrangement of one or two solid symbols (a sun and a moon face to face, a serpent ring, a balance, a vessel), or a character placed like a figure on an emblem plate, against that ground, framed flat-on or symmetrically, with slow deliberate motion (the balance settling, the ring turning, the vessel filling). Things may hang in the air there and take any scale, each named with its material and colour. Nothing else wanders into frame, and the ground stays as its entry describes it: no shore, waves, sand, reeds or weather it does not have. Never write the word \"emblem\" in the shot or its frame: the models draw it as a crest or a laurel wreath."
     );
   }
   sections.push(locationLines.join('\n'));

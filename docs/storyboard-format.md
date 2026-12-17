@@ -190,9 +190,10 @@ still water | emblem | ...`): plain grounds with no architecture, such as a nigh
 still water, a gold ground like an illuminated page or a mist plain at dawn. They host the lines
 that state a principle outright, as one or two solid symbols set out as on an emblem plate, or a
 character placed there like a figure on one. An emblem space's picture is drawn once, empty: `An
-empty emblem ground, ... A flat-on view of the whole ground with nothing placed on it`. A frame
-there says `<Picture N> shows ..., a plain emblem ground: keep its ground, light and colors, and
-arrange this frame's symbols against it.` In a clip, its subject is `the plain ground shown in
+empty open ground, ... A flat-on view of the whole ground with nothing placed on it`. A frame
+there says `<Picture N> shows ..., a bare open ground: keep its ground, light and colors, and add
+only what this frame describes.` No prompt for the image or video model says "emblem": the models
+draw the word itself, as a crest or a laurel wreath on the ground. In a clip, its subject is `the plain ground shown in
 <Picture N>`, and the retention line keeps the ground, its light and colours while the symbols on
 it and the framing follow the shot. Emblem spaces get no layout or views. Like a symbolic place,
 an emblem space is outside the story's time: showing a story person there does not move them in the

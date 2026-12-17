@@ -116,6 +116,9 @@ import {
   parseTreatmentText,
   repairScenes,
   serializeTreatment,
+  nearDuplicateImages,
+  sceneStepOuts,
+  stepOutWarnings,
   buildCastBlock,
   normalizeCharacterWorld,
   charactersNamedIn,
@@ -2073,6 +2076,107 @@ test('More than two lines in a row of the same people in the same place get new 
   const failing = makeAsk(true);
   const kept = await runWriteTreatment({ run, clips: [], askJson: failing.askJson, onLog: () => {}, modelSettings: DEFAULT_MODEL_SETTINGS });
   assert.equal(kept.treatment.images[2], 'In L2, C1 waits (2).');
+});
+
+test('Two images worded alike are one picture twice, and the later one is planned again', () => {
+  // XEh0001 clips 51 and 52 came out as the same frame.
+  const hand = 'In L4, C1 places a gentle hand on the shoulder of young C2.';
+  const again = "In L4, C1 places a gentle hand on C2's shoulder beside the stone well.";
+  assert.equal(nearDuplicateImages(hand, again), true);
+  for (const other of [
+    'In L4, C1 kneels to draw water from the stone well while C2 watches.',
+    'In L4, C2 looks up at C1 beneath the arches.',
+  ]) assert.equal(nearDuplicateImages(hand, other), false, other);
+  // Too few words to judge.
+  assert.equal(nearDuplicateImages('In L4, C1 waits.', 'In L4, C1 waits.'), false);
+
+  const t = placesTreatment(
+    { 1: hand, 2: 'In L4, the well water ripples under the noon sun.', 3: again, 4: 'In L1, C1 grips the wheel.' },
+    [{ number: 1, first_cue: 1, last_cue: 4, location: 'L4', characters: ['C1', 'C2'], idea: 'x' }]
+  );
+  assert.deepEqual(repeatedImageRuns(t), [{ first: 1, last: 3, cues: [1, 3], characterIds: ['C1', 'C2'], locationId: 'L4', vary: [3] }]);
+  // Two different pictures of the same pair are left alone.
+  const fine = { ...t, images: { ...t.images, 3: 'In L4, C2 looks up at C1 beneath the arches.' } };
+  assert.deepEqual(repeatedImageRuns(fine), []);
+});
+
+test('A scene steps out of its place for about one line in four; the rest come home', async () => {
+  const t = idTreatment(
+    {
+      1: 'In L4, a brass bell hangs above the archway.',
+      2: 'In L5, frost creeps across a slate roof.',
+      3: 'In L4, morning light spills through the tall arch.',
+      4: 'In L5, a copper kettle sits on cold coals.',
+      5: 'In L4, ivy climbs the carved pillar.',
+      6: 'In L5, a woven basket rests by the gate.',
+      7: 'In L4, dust drifts in a sunbeam.',
+      8: 'In L4, the stone floor gleams after rain.',
+    },
+    [{ number: 1, first_cue: 1, last_cue: 8, location: 'L4', characters: [], idea: 'The arch.' }]
+  );
+  const [s] = sceneStepOuts(t);
+  assert.deepEqual([s.home, s.cues.length, s.stepOuts, s.cap], ['L4', 8, [2, 4, 6], 2]);
+  // The middle of the scene first: a step-out at its edge often carries on the scene beside it.
+  assert.deepEqual(s.bringHome, [4]);
+  assert.match(stepOutWarnings(t)[0], /^Scene 1 \(lines 1-8, L4\) sets 3 of its 8 images elsewhere \(lines 2, 4, 6\)/);
+
+  // A step-out to the story's own place or to an emblem space stays.
+  const story = { ...t, images: { ...t.images, 4: 'In L1, C1 grips the wheel.' } };
+  assert.deepEqual(sceneStepOuts(story)[0].bringHome, [6]);
+  // A scene labelled one place with most of its images in another is at home there.
+  const misnamed = { ...t, scenes: [{ ...t.scenes[0], location: 'L5', last_cue: 5 }] };
+  assert.deepEqual([sceneStepOuts(misnamed)[0].home, sceneStepOuts(misnamed)[0].stepOuts], ['L4', [2, 4]]);
+  // Within the share, nothing moves.
+  const calm = { ...t, images: { ...t.images, 2: 'In L4, a sparrow lands on the sill.' } };
+  assert.deepEqual(sceneStepOuts(calm)[0].bringHome, []);
+  assert.deepEqual(stepOutWarnings(calm), []);
+  assert.match(SYSTEM_SCENES, /at most about one line in four \(one in a scene of up to seven lines, two in a longer one\)/);
+
+  // In the pipeline: one call after the scenes, and a new image counts only when it is set in the scene's place.
+  const cues = Array.from({ length: 8 }, (_, i) => ({ number: i + 1, start: i * 3, end: i * 3 + 2.8, text: `Line ${i + 1}.` }));
+  const run = {
+    id: 'run-home', name: 'Home', cues, brandingApplied: false, introCueEnd: 0, outroCueStart: 0,
+    style: DEFAULT_STYLE_SETTINGS, cutSettings: DEFAULT_CUT_SETTINGS, branding: DEFAULT_BRANDING,
+  } as unknown as RunRecord;
+  const makeAsk = (answer: string) => {
+    const calls: Array<{ label: string; user: string }> = [];
+    const askJson: AskJsonFn = async <T,>(_sys: string, user: string, schema: string, opts: { label: string }) => {
+      calls.push({ label: opts.label, user });
+      if (schema === 'look') {
+        return {
+          look: { style: 'Shadow puppets.' },
+          characters: [{ id: 'C1', name: 'Lena', kind: 'recurring', tag: 'the woman in the trench coat' }],
+          locations: [
+            { id: 'L1', name: 'Car', kind: 'story', description: 'Car cabin.' },
+            { id: 'L2', name: 'Arch Hall', kind: 'symbolic', description: 'A tall stone arch.' },
+            { id: 'L3', name: 'Farmyard', kind: 'symbolic', description: 'A frosty farmyard.' },
+          ],
+        } as T;
+      }
+      if (opts.label === 'Line images (bringing step-outs home)') return { images: [{ cue: 4, image: answer }, { cue: 2, image: 'In L2, ignored.' }] } as T;
+      if (schema === 'images') {
+        return { images: Object.entries(t.images).map(([cue, image]) => ({ cue: Number(cue), image: image.replace('L4', 'L2').replace('L5', 'L3') })) } as T;
+      }
+      return { scenes: [{ first_cue: 1, last_cue: 8, location: 'L2', characters: [], idea: 'The arch.' }] } as T;
+    };
+    return { calls, askJson };
+  };
+  const logs: string[] = [];
+  const ok = makeAsk('In L2, a copper kettle sits in a stone niche beneath the arch.');
+  const res = await runWriteTreatment({ run, clips: [], askJson: ok.askJson, onLog: (level, m) => logs.push(`${level}: ${m}`), modelSettings: DEFAULT_MODEL_SETTINGS });
+  const call = ok.calls.find((c) => c.label === 'Line images (bringing step-outs home)')!;
+  assert.match(call.user, /Scene 1, lines 1 to 8, at home in L2 \(Arch Hall\) \[symbolic place\]; 3 of its 8 images are set elsewhere:/);
+  assert.match(call.user, /\[4\] Line 4\.\n {5}image \(new\): In L3, a copper kettle sits on cold coals\./);
+  assert.match(call.user, /\[2\] Line 2\.\n {5}image: In L3, frost creeps/);
+  assert.equal(res.treatment.images[4], 'In L2, a copper kettle sits in a stone niche beneath the arch.');
+  assert.equal(res.treatment.images[2], 'In L3, frost creeps across a slate roof.');
+  assert.ok(logs.includes('info: images: brought 1 of 1 step-out home in 1 scene (1)'));
+  const order = ok.calls.map((c) => c.label);
+  assert.ok(order.indexOf('Line images (bringing step-outs home)') > order.findIndex((l) => l.startsWith('Scenes')));
+  // An answer set somewhere else keeps the planned image.
+  const away = makeAsk('In L3, the kettle steams on fresh coals.');
+  const kept = await runWriteTreatment({ run, clips: [], askJson: away.askJson, onLog: () => {}, modelSettings: DEFAULT_MODEL_SETTINGS });
+  assert.equal(kept.treatment.images[4], 'In L3, a copper kettle sits on cold coals.');
 });
 
 // A treatment like EH001a: images write places as IDs, and leave an image placeless on purpose.

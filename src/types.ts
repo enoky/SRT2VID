@@ -288,6 +288,14 @@ export interface TreatmentLook {
 
 export type CharacterPronoun = 'he' | 'she' | 'they';
 
+/**
+ * Which world a character belongs to. "text": a figure the source text or its history names (its teacher and
+ * student, its author or translator), dressed for their own time. "present": a present-day person (the story's own
+ * people, a stand-in for the viewer, an everyday example). Kept apart so the old teacher's student is never also
+ * the viewer at a laptop.
+ */
+export type CharacterWorld = 'text' | 'present';
+
 export interface TreatmentCharacter {
   id: string;
   name: string;
@@ -297,6 +305,8 @@ export interface TreatmentCharacter {
   appearance: string;
   /** The pronoun every prompt uses for them, so parallel scenes never disagree. Missing on older treatments. */
   pronoun?: CharacterPronoun;
+  /** Which world they belong to. Missing on older treatments, which are then not checked for it. */
+  world?: CharacterWorld;
   /**
    * The first story line that says this character's proper name ("Tat", "Lena"), when it does. They are
    * never shown before it: a person the narration has not introduced yet would confuse the viewer.

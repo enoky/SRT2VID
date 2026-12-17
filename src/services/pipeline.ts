@@ -28,6 +28,7 @@ import {
   crowdedPlaces,
   cleanLocationName,
   withoutPassingStates,
+  normalizeCharacterWorld,
   fullPlacesBlock,
   minMysticalPlaces,
   mysticalPlaceCount,
@@ -116,6 +117,7 @@ interface LookResponse {
     kind?: string;
     lines?: string;
     pronoun?: string;
+    world?: string;
     tag?: string;
     appearance?: string;
   }>;
@@ -457,6 +459,7 @@ export async function runWriteTreatment(params: {
       kind,
       ...(kind === 'example' && c.lines ? { lines: String(c.lines).trim() } : {}),
       ...(normalizeCharacterPronoun(c.pronoun) ? { pronoun: normalizeCharacterPronoun(c.pronoun) } : {}),
+      ...(normalizeCharacterWorld(c.world) ? { world: normalizeCharacterWorld(c.world) } : {}),
       tag: (c.tag || c.name || `figure ${idx + 1}`).trim(),
       appearance: (c.appearance || '').trim(),
     };

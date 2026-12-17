@@ -9,6 +9,7 @@ import {
 } from '../constants';
 import type {
   CharacterPronoun,
+  CharacterWorld,
   ClipRecord,
   CreativeDirectionSettings,
   LocationKind,
@@ -430,6 +431,18 @@ export function withoutPassingStates(description: string): string {
     .trim();
 }
 
+export function normalizeCharacterWorld(world: string | undefined): CharacterWorld | undefined {
+  const w = (world || '').trim().toLowerCase();
+  if (/^(?:text|from the text|source)/.test(w)) return 'text';
+  if (/^present/.test(w)) return 'present';
+  return undefined;
+}
+
+/** How the treatment and the planners write a character's world: " [from the text]", " [present-day]" or ''. */
+export function characterWorldNote(c: TreatmentCharacter): string {
+  return c.world === 'text' ? ' [from the text]' : c.world === 'present' ? ' [present-day]' : '';
+}
+
 export function normalizeCharacterPronoun(pronoun: string | undefined): CharacterPronoun | undefined {
   const p = (pronoun || '').trim().toLowerCase();
   return p === 'he' || p === 'she' || p === 'they' ? p : undefined;
@@ -534,7 +547,7 @@ export function buildCastBlock(
           ? ` [first named in line ${c.firstNamedCue}: never shown before it]`
           : '';
       const pronoun = c.pronoun ? ` [${c.pronoun}]` : '';
-      return `${c.id}: ${c.name} (${c.tag})${pronoun}${exampleTag}${namedTag}: ${c.appearance}`;
+      return `${c.id}: ${c.name} (${c.tag})${pronoun}${characterWorldNote(c)}${exampleTag}${namedTag}: ${c.appearance}`;
     }),
   ].join('\n');
 
@@ -788,10 +801,10 @@ export function serializeTreatment(treatment: Treatment): string {
   lines.push(`Texture: ${treatment.look.texture}`);
   lines.push('');
   lines.push(
-    'CHARACTERS  (id | name | role: recurring, or example with its lines | pronoun | short tag | full appearance)'
+    'CHARACTERS  (id | name | role: recurring, or example with its lines, then [from the text] or [present-day] | pronoun | short tag | full appearance)'
   );
   for (const c of treatment.characters) {
-    const role = c.kind === 'example' ? `example ${c.lines || ''}`.trim() : 'recurring';
+    const role = `${c.kind === 'example' ? `example ${c.lines || ''}`.trim() : 'recurring'}${characterWorldNote(c)}`;
     const pronoun = c.pronoun ? ` | ${c.pronoun}` : '';
     lines.push(`${c.id} | ${c.name} | ${role}${pronoun} | ${c.tag} | ${c.appearance}`);
   }
@@ -909,7 +922,10 @@ export function parseTreatmentText(
       if (parts.length >= 4) {
         const id = parts[0];
         const name = parts[1];
-        const rolePart = parts[2];
+        // "recurring [from the text]", "example 63, 76-79 [present-day]"; older treatments have no world.
+        const worldMark = /\[\s*(from the text|present-day|text|present)\s*\]/i.exec(parts[2]);
+        const world = worldMark ? normalizeCharacterWorld(worldMark[1]) : undefined;
+        const rolePart = parts[2].replace(/\s*\[[^\]]*\]\s*/g, ' ').trim();
         const kind = normalizeCharacterKind(rolePart);
         const linesVal =
           kind === 'example'
@@ -925,6 +941,7 @@ export function parseTreatmentText(
           kind,
           ...(linesVal ? { lines: linesVal } : {}),
           ...(pronoun ? { pronoun } : {}),
+          ...(world ? { world } : {}),
           tag,
           appearance,
         });
@@ -1561,6 +1578,9 @@ const RE_LANDSCAPE =
 // Readable writing the video model cannot draw: numerals, lettering, a screen's text or an app's interface.
 const RE_WRITING =
   /\b(?:numerals?|digits|lettering|inscriptions?|inscribed (?:words|letters|text)|captions?|headlines?|subtitles?|spreadsheets?|(?:\w+ )?interfaces?|(?:on-?screen|screen|typed) (?:text|words)|text (?:on|across) (?:the |a )?(?:screen|page|display)|lines of text|open (?:book|volume|tome|manuscript|ledger|journal|notebook|codex|pages)|(?:book|volume|tome|manuscript|ledger|journal|notebook|codex)s? (?:(?:lies|rests|sits|lays|stands|falls|lying|resting|sitting|laid|standing) )?(?:wide )?open|pages? (?:flutter|turn|riffle|flip)\w*|(?:unrolls?|unfurls?|unrolling|unfurling) (?:a|an|the|his|her|their) (?:\w+ )?scroll)\b/i;
+// Present-day things a figure from an old text never has: devices, offices, trains, inboxes.
+const RE_PRESENT_DAY =
+  /\b(?:laptops?|computers?|keyboards?|monitors?|(?:smart|cell|mobile )?phones?|screens?|e-?mails?|inbox(?:es)?|notifications?|trains?|subway|metro|commuter|buses|cars?|office|cubicle|elevators?|stairwell|apartment|headphones|earbuds|calendars?|deadlines?|spreadsheets?|sweaters?|hoodies?|jeans|sneakers|t-shirts?)\b/i;
 // A line that walks the viewer through the practice: an instruction at the start of a sentence or clause.
 const RE_PRACTICE_LINE =
   /(?:^|[.!?;:]\s+|,\s+)(?:now\s+|then\s+|and\s+)?(?:take|name|give|rest|try|breathe|stand|notice|close|turn)\s/i;
@@ -1703,6 +1723,23 @@ export function imagesToRedo(
       reasons.push(
         `shows ${c.id}, a figure the narration never names, though the story has its own person (${storyPeople.map((p) => p.id).join(', ')}): show ${storyPeople[0].id} crossing into this place instead, or no person`
       );
+    }
+    // The two worlds stay apart: the text's figures never handle present-day things or sit in a present-day place,
+    // and a present-day person never steps into the text's own scenes beside its figures.
+    const textFigures = cast.filter((c) => c.world === 'text');
+    const presentPeople = cast.filter((c) => c.world === 'present');
+    if (textFigures.length > 0) {
+      const modern = images[cue].match(RE_PRESENT_DAY) ?? (place?.kind === 'story' ? place.description.match(RE_PRESENT_DAY) : null);
+      if (modern) {
+        reasons.push(
+          `shows ${textFigures.map((c) => c.id).join(' and ')}, from the text, with present-day things ("${modern[0]}"${place?.kind === 'story' && !images[cue].match(RE_PRESENT_DAY) ? ` in ${place.id}` : ''}): show ${presentPeople.length > 0 || characters.some((c) => c.world === 'present') ? 'the present-day character' : 'the figure in their own world'} instead`
+        );
+      }
+      if (presentPeople.length > 0) {
+        reasons.push(
+          `puts ${presentPeople.map((c) => c.id).join(' and ')}, present-day, into a scene with ${textFigures.map((c) => c.id).join(' and ')}, from the text: show the text's figures on their own, or the present-day person living the lesson in their own life`
+        );
+      }
     }
     if (place?.kind === 'emblem') {
       for (const c of cast.filter((x) => x.kind === 'example')) {
@@ -2403,9 +2440,10 @@ export function buildSceneUserMessage(params: {
   // With reference pictures, the picture carries the look: prompts name people and say what they do.
   const castLine = (c: TreatmentCharacter) => {
     const pronoun = c.pronoun ? ` | pronoun: ${c.pronoun}` : '';
+    const world = c.world === 'text' ? ' | from the text: of its own time, never with present-day things' : '';
     return appearanceFromReferences
-      ? `${c.name} | tag: ${characterPhrase(c)}${pronoun}`
-      : `${c.name} | tag: ${characterPhrase(c)}${pronoun} | full appearance: ${c.appearance}`;
+      ? `${c.name} | tag: ${characterPhrase(c)}${pronoun}${world}`
+      : `${c.name} | tag: ${characterPhrase(c)}${pronoun}${world} | full appearance: ${c.appearance}`;
   };
   const appearanceRule = appearanceFromReferences
     ? 'each person\'s look comes from their reference picture, so never describe their face, hair, build or clothes: say only what they do'

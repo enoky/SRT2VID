@@ -116,6 +116,8 @@ import {
   parseTreatmentText,
   repairScenes,
   serializeTreatment,
+  buildCastBlock,
+  normalizeCharacterWorld,
   charactersNamedIn,
   locationNamedIn,
   poseTagWarnings,
@@ -3660,6 +3662,74 @@ test('A screen is its glow, never what it shows: in shots, frames, images and pl
   assert.match(msg, /a matte-black laptop, a closed paper journal/);
   assert.doesNotMatch(msg, /unread message counts/);
   assert.match(SYSTEM_SHOTS, /A screen is its object and its light \(a matte-black laptop, a phone's cool glow on a face, a dark pane\), never what it shows/);
+});
+
+test('The text\'s figures and the present-day listener stay two characters in two worlds', () => {
+  // The treatment text keeps the world in the role column; older treatments without it still parse.
+  const base = idTreatment({ 1: 'In L4, C1 climbs the white stair.' }, [{ number: 1, first_cue: 1, last_cue: 1, location: 'L4', characters: ['C1'], idea: 'The stair.' }]);
+  base.characters = [
+    { id: 'C1', name: 'Hermes', kind: 'recurring', pronoun: 'he', world: 'text', tag: 'the student in the white linen chiton', appearance: 'Linen.' },
+    { id: 'C2', name: 'Tat', kind: 'example', lines: '63, 76-79', pronoun: 'he', world: 'text', tag: 'the youth in the cream tunic', appearance: 'Cream.' },
+    { id: 'C3', name: 'The listener', kind: 'recurring', pronoun: 'he', world: 'present', tag: 'the man in the ochre knit sweater', appearance: 'Ochre.' },
+    { id: 'C4', name: 'Lena', kind: 'recurring', pronoun: 'she', tag: 'the woman in the trench coat', appearance: 'Trench.' },
+  ];
+  const written = serializeTreatment(base);
+  assert.match(written, /CHARACTERS {2}\(id \| name \| role: recurring, or example with its lines, then \[from the text\] or \[present-day\] \|/);
+  const parsed = parseTreatmentText(written, 1, 100, '', false).treatment!;
+  assert.deepEqual(parsed.characters.map((c) => [c.id, c.kind, c.lines ?? '', c.world ?? '-', c.tag]), [
+    ['C1', 'recurring', '', 'text', 'the student in the white linen chiton'],
+    ['C2', 'example', '63, 76-79', 'text', 'the youth in the cream tunic'],
+    ['C3', 'recurring', '', 'present', 'the man in the ochre knit sweater'],
+    ['C4', 'recurring', '', '-', 'the woman in the trench coat'],
+  ]);
+  // A treatment written before worlds has no marker and parses as before.
+  const older = written.replace(/ \[(?:from the text|present-day)\]/g, '');
+  assert.deepEqual(parseTreatmentText(older, 1, 100, '', false).treatment!.characters.map((c) => [c.kind, c.lines ?? '', c.world ?? '-']), [
+    ['recurring', '', '-'], ['example', '63, 76-79', '-'], ['recurring', '', '-'], ['recurring', '', '-'],
+  ]);
+  const again = serializeTreatment(parsed);
+  assert.match(again, /\nC1 \| Hermes \| recurring \[from the text\] \| he \|/);
+  assert.match(again, /\nC2 \| Tat \| example 63, 76-79 \[from the text\] \| he \|/);
+  assert.match(again, /\nC4 \| Lena \| recurring \| she \|/);
+  assert.deepEqual(parseTreatmentText(again, 1, 100, '', false).treatment!.characters.map((c) => c.world ?? '-'), ['text', 'text', 'present', '-']);
+  assert.equal(normalizeCharacterWorld('from the text'), 'text');
+  assert.equal(normalizeCharacterWorld('present-day'), 'present');
+  assert.equal(normalizeCharacterWorld('ancient'), undefined);
+
+  // The planners see each character's world.
+  const block = buildCastBlock(parsed.look, parsed.characters, []);
+  assert.match(block, /C1: Hermes \(the student in the white linen chiton\) \[he\] \[from the text\]:/);
+  assert.match(block, /C3: The listener \(the man in the ochre knit sweater\) \[he\] \[present-day\]:/);
+
+  // Images: a figure of the text at the laptop, or beside the present-day listener, is planned again.
+  const t = idTreatment({}, []);
+  t.characters = [
+    { id: 'C1', name: 'Hermes', kind: 'recurring', pronoun: 'he', world: 'text', tag: 'the student in the white linen chiton', appearance: '' },
+    { id: 'C2', name: 'Mind', kind: 'recurring', pronoun: 'he', world: 'text', tag: 'the elder in the midnight-blue coat', appearance: '' },
+    { id: 'C3', name: 'The listener', kind: 'recurring', pronoun: 'he', world: 'present', tag: 'the man in the ochre knit sweater', appearance: '' },
+  ];
+  t.locations[0].description = 'a quiet apartment work corner with an oiled ash desk and a matte-black laptop';
+  const images: Record<number, string> = {
+    1: 'In L1, C1 rests his forehead on his hand at the ash desk.',
+    2: 'In L4, C1 holds a phone up to the pale sky.',
+    3: 'In L4, C2 looks down calmly at C3 seated on the limestone rim.',
+    4: 'In L4, C2 extends his arm toward C1 beside the reflecting pool.',
+    5: 'In L1, C3 rests his forehead on his hand before the glowing laptop.',
+    6: 'In L4, C3 climbs the white stair alone toward the clouds.',
+  };
+  const redo = new Map(imagesToRedo(images, t.locations, t.characters, 'mundane-mystical').map((r) => [r.cue, r.reasons.join(' | ')]));
+  assert.match(redo.get(1) ?? '', /shows C1, from the text, with present-day things \("apartment" in L1\): show the present-day character instead/);
+  assert.match(redo.get(2) ?? '', /shows C1, from the text, with present-day things \("phone"\)/);
+  assert.match(redo.get(3) ?? '', /puts C3, present-day, into a scene with C2, from the text/);
+  for (const ok of [4, 5, 6]) assert.equal(redo.get(ok), undefined, String(ok));
+  // A treatment written before worlds is not judged by them.
+  const old = { ...t, characters: t.characters.map(({ world: _w, ...c }) => c) };
+  assert.deepEqual(imagesToRedo(images, old.locations, old.characters, 'mundane-mystical'), []);
+
+  // The instructions: cast both worlds, never merge them, and keep them apart in the images.
+  assert.match(SYSTEM_LOOK, /Never merge the two worlds into one character\. A character named after a figure of the text is that figure/);
+  assert.match(SYSTEM_LOOK, /cast both: the text's figures, and one recurring present-day character for the viewer's lines, named by what they are \(the listener, the commuter\), never after a figure of the text/);
+  assert.match(SYSTEM_IMAGES, /Never put a \[present-day\] character into the text's own scene beside its figures/);
 });
 
 test('A place\'s name loses a kind written into it, and its description loses passing states', () => {

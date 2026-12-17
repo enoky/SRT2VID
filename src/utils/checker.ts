@@ -279,6 +279,16 @@ export function issues(prompt: string, seconds: number): ClipIssue[] {
     });
   }
 
+  // The models draw the word: an "emblem ground" or "a figure on an emblem plate" comes back as a crest.
+  const emblem = trimmed.match(/\bemblem(?:s|atic)?\b/i);
+  if (emblem) {
+    result.push({
+      rule: 'emblem_word',
+      severity: 'warning',
+      message: `says "${emblem[0]}", which the image and video models draw as a crest or laurel wreath; describe the symbols themselves on the bare ground.`,
+    });
+  }
+
   // Speech check with 5-word non-human subject lookback for sound-like verbs
   const speechHits: string[] = [];
   RE_SPEECH.lastIndex = 0;
@@ -785,6 +795,59 @@ export function strangerIssues(prompt: string, characters: TreatmentCharacter[])
   return [];
 }
 
+// Words that make a frame show a person rather than only their things: a person noun, or a pronoun.
+const RE_PERSON_WORD =
+  /\b(?:man|men|woman|women|boy|girl|child|kid|teen(?:ager)?|youth|guy|lady|gentleman|elder|person|figure|student|scholar|monk|priest|sage|teacher|worker|mother|father|grand(?:mother|father)|daughter|son)\b/i;
+const TAG_FILLER = new Set(['with', 'from', 'into', 'over', 'under', 'wearing', 'wears', 'their', 'that', 'this', 'young', 'older']);
+// Words before the person in a tag ("the young man in..."), skipped to find what the tag calls them.
+const TAG_LEAD = new Set(['the', 'a', 'an', 'young', 'old', 'older', 'elderly', 'tall', 'short', 'small', 'little', 'lanky', 'quiet', 'bearded']);
+
+/** What a tag calls its person ("the young man in the ochre knit sweater" -> "man", "the elder in..." -> "elder"). */
+function tagHead(tag: string): string | undefined {
+  return (tag.toLowerCase().match(/[a-z-]+/g) ?? []).find((w) => !TAG_LEAD.has(w));
+}
+
+/**
+ * Whether a first frame shows a character in person: by tag, name or ID, by the tag's own word for them ("the
+ * elder"), or by most of the tag's words together with a word for a person ("the young man's ochre sweater", "his shoulders"). The tag's clothes alone are not
+ * them: "a fold of ochre knit fabric caught on the rocks" draws the sweater lying there with nobody in it.
+ */
+export function frameShowsCharacter(frame: string, character: TreatmentCharacter): boolean {
+  if (namesCharacter(frame, [character])) return true;
+  // The tag cut short to its person: "the elder stands beside the water".
+  const head = tagHead(character.tag || '');
+  if (head && head.length >= 3 && new RegExp(`\\bthe (?:[a-z-]+ )?${escapeRegExp(head)}\\b`, 'i').test(frame)) return true;
+  const frameWords = new Set(frame.toLowerCase().match(/[a-z]+/g) ?? []);
+  const tagWords = Array.from(new Set((character.tag || '').toLowerCase().match(/[a-z]+/g) ?? [])).filter(
+    (w) => w.length >= 4 && !TAG_FILLER.has(w)
+  );
+  const share = tagWords.length > 0 ? tagWords.filter((w) => frameWords.has(w)).length / tagWords.length : 0;
+  if (share < 0.5) return false;
+  const pronoun = character.pronoun ? PRONOUN_FORMS[character.pronoun] : undefined;
+  return RE_PERSON_WORD.test(frame) || Boolean(pronoun?.test(frame));
+}
+
+/**
+ * A first frame that gets a character's reference picture but never places them in its still. The image model
+ * then draws them somewhere the still never put them, or draws only their clothes: a sweater lying empty on the
+ * rocks, and the clip starts on it.
+ */
+export function frameCastIssues(frame: string, cast: TreatmentCharacter[]): ClipIssue[] {
+  const text = (frame || '').trim();
+  if (!text) return [];
+  const missing = cast.filter((c) => !frameShowsCharacter(text, c));
+  if (missing.length === 0) return [];
+  const one = missing.length === 1;
+  const who = missing.map((c) => `${c.name} (${c.tag.trim()})`).join(' and ');
+  return [
+    {
+      rule: 'frame_cast_missing',
+      severity: 'error',
+      message: `first frame: the shot includes ${who}, but the still never places ${one ? 'them' : 'any of them'}; name ${one ? 'them' : 'each'} by tag where they stand in the frame, or leave ${one ? 'them' : 'them all'} out of the whole shot.`,
+    },
+  ];
+}
+
 // A first frame is one instant: a camera move, a "then" or a sound belongs to the motion prompt.
 const RE_FRAME_MOTION =
   /\b(?:push(?:es|ing)? in|pull(?:s|ing)? back|zoom(?:s|ing)?|dolly|dollies|cranes? up|camera (?:moves|glides|drifts|pushes|pulls|pans|tilts|tracks|holds|follows|rises|sweeps)|(?:slowly|gradually) (?:pans|tilts|tracks)|then|begins? to|starts? to|gradually|audio:)/i;
@@ -837,6 +900,8 @@ export interface ClipCheckContext {
   story: string;
   /** The facts the story has set in this setting so far ("cold coffee"). */
   facts: string[];
+  /** The characters the storyboard gives this clip a reference picture of, when a treatment says who is who. */
+  cast?: TreatmentCharacter[];
 }
 
 export interface CheckContext {
@@ -888,7 +953,8 @@ export function checkSceneClips(
             forReferences: clip.writtenForReferences,
             facts: ctx ? [ctx.story, ...ctx.facts].join('. ') : undefined,
             characters,
-          })
+          }),
+          ...(ctx?.cast ? frameCastIssues(clip.framePrompt || '', ctx.cast) : [])
         );
       }
       if (ctx) {

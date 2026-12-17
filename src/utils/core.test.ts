@@ -45,7 +45,9 @@ import {
   sameCompositionIssues,
   storyFactIssues,
   absentFigureIssues,
+  frameCastIssues,
   frameIssues,
+  frameShowsCharacter,
   strangerIssues,
   stripBuzzwords,
   targetWords,
@@ -3015,8 +3017,10 @@ test('Emblem spaces: a plain ground drawn once and empty, outside the story, and
 
   // Its picture is the empty ground, seen flat-on.
   const sheet = locationSheetPrompt(t.locations[5], DEFAULT_STYLE_SETTINGS.look);
-  assert.match(sheet, /^An empty emblem ground, [^:]*Night Water[^:]*: Black still water under a deep blue night sky/);
-  assert.match(sheet, /A flat-on view of the whole ground with nothing placed on it: no buildings, no objects, no people, no text\./);
+  assert.match(sheet, /^An empty open ground, [^:]*Night Water[^:]*: Black still water under a deep blue night sky/);
+  assert.match(sheet, /A flat-on view of the whole ground with nothing placed on it: no buildings, no objects, no carvings or ornaments, no people, no text\./);
+  // The image model draws the word: an "emblem ground" came back as a laurel crest.
+  assert.doesNotMatch(sheet, /emblem/i);
   assert.match(sheet, /no person, figure, face or object anywhere in the picture\.$/);
   assert.doesNotMatch(sheet, /\bcharacters?\b/);
 
@@ -3029,9 +3033,10 @@ test('Emblem spaces: a plain ground drawn once and empty, outside the story, and
   // The bundle: its frame arranges symbols on the ground, and the clip keeps the ground but not the framing.
   const run = { id: 'r', name: 'e', srtFileName: 'e.srt', treatment: t, cutSettings: { ...DEFAULT_CUT_SETTINGS, frameGrid: 'minimax_h3' as const } } as unknown as RunRecord;
   const { storyboard } = buildStoryboard(run, [sceneClip(2, 2, 2, 'The woman in the trench coat holds up a brass balance over black water as its pans settle level.')], DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS);
-  assert.ok(stageOf(storyboard, 'references').tasks.some((r) => r.key === 'loc_L6' && /^An empty emblem ground/.test(String(r.params.prompt))));
+  assert.ok(stageOf(storyboard, 'references').tasks.some((r) => r.key === 'loc_L6' && /^An empty open ground/.test(String(r.params.prompt))));
   const frame = stageOf(storyboard, 'frames').tasks[0];
-  assert.match(String(frame.params.prompt), /<Picture \d> shows [^\n]*Night Water[^\n]*, a plain emblem ground: keep its ground, light and colors, and arrange this frame's symbols against it\./);
+  assert.match(String(frame.params.prompt), /<Picture \d> shows [^\n]*Night Water[^\n]*, a bare open ground: keep its ground, light and colors, and add only what this frame describes\./);
+  assert.doesNotMatch(String(frame.params.prompt), /emblem/i);
   const clip = String(stageOf(storyboard, 'video').tasks[0].params.prompt);
   assert.match(clip, /<Subject \d> is the plain ground shown in <Picture \d>: Night Water\./);
   assert.match(clip, /partially_preserved - the ground, its light and colours carry over; the symbols on it and the framing follow the shot\./);
@@ -3564,6 +3569,46 @@ test('Shots bring in no strangers, frames with no cast show no people, and small
   assert.match(SYSTEM_SHOTS, /never become a subject or start moving unless this clip's beats name them/);
   assert.match(SYSTEM_SHOTS, /never add a hand reaching in, a distant figure, a silhouette, a stranger walking through or an unseen presence/);
   assert.match(SYSTEM_SHOTS, /never open with their pages or turning in a draught/);
+});
+
+test('A first frame places everyone whose picture it gets, not only their clothes', () => {
+  const seeker = { id: 'C1', name: 'Hermes the seeker', kind: 'recurring', tag: 'the young man in the ochre knit sweater', appearance: '', pronoun: 'he' } as unknown as Treatment['characters'][number];
+  const elder = { id: 'C2', name: 'Mind the teacher', kind: 'recurring', tag: 'the elder in the midnight-blue linen coat', appearance: '' } as unknown as Treatment['characters'][number];
+  // The XEh0001 frame that came back as an empty sweater on the rocks.
+  const sweater = 'A low eye-level close shot rests on a fold of ochre knit fabric caught on a jagged dark basalt outcrop in the foreground.';
+  assert.equal(frameShowsCharacter(sweater, seeker), false);
+  assert.deepEqual(frameCastIssues(sweater, [seeker]).map((i) => [i.rule, i.severity]), [['frame_cast_missing', 'error']]);
+  assert.match(frameCastIssues(sweater, [seeker])[0].message, /Hermes the seeker \(the young man in the ochre knit sweater\)/);
+  // By tag, by name, by the tag's own word for them, or by the tag's clothes on a person.
+  for (const ok of [
+    'The young man in the ochre knit sweater stands at the cliff edge.',
+    'Hermes the seeker stands at the cliff edge.',
+    'The young man stands at the cliff edge, the sea behind him.',
+    'Wind tugs at his ochre knit sweater as he leans over the rail.',
+  ]) assert.equal(frameShowsCharacter(ok, seeker), true, ok);
+  assert.equal(frameShowsCharacter('The elder stands beside the water, looking down calmly.', elder), true);
+  assert.deepEqual(frameCastIssues('The elder looks down at the young man in the ochre knit sweater.', [elder, seeker]), []);
+  assert.deepEqual(frameCastIssues('The elder looks down into the still basin.', [elder, seeker]).map((i) => i.rule), ['frame_cast_missing']);
+
+  // Wired through the checker: the cast is who the storyboard gives the frame pictures of.
+  const scenes: Treatment['scenes'] = [{ number: 1, first_cue: 1, last_cue: 2, location: 'L1', characters: ['C1'], idea: 'Lena at the rail.' }];
+  const t = idTreatment({ 1: "In L1, C1's trench coat flutters at the rail.", 2: 'In L1, C1 sighs.' }, scenes);
+  const still = (who: string) =>
+    `A low eye-level close shot frames ${who} caught against the iron railing of the cabin deck in the foreground. Grey water fills the midground under a pale sky, and soft morning light from the left rims the wet metal. Rain beads on the rail and on the planks beneath it.`;
+  const framed = (frame: string) =>
+    ({ ...sceneClip(1, 1, 1, 'The fabric flutters harder in the wind as rain streaks across the deck.'), writtenForFirstFrame: true, framePrompt: frame }) as ClipRecord;
+  const rules = (frame: string) => checkSceneClips([framed(frame)], '', t.characters, t.locations, checkContextFor(t)).get(1)!.map((i) => i.rule);
+  assert.ok(rules(still('a fold of trench coat fabric')).includes('frame_cast_missing'));
+  assert.ok(!rules(still('the woman in the trench coat')).includes('frame_cast_missing'));
+  // Without a treatment nothing is known of the cast, so nothing is flagged.
+  assert.ok(!checkSceneClips([framed(still('a fold of trench coat fabric'))], '', t.characters, t.locations).get(1)!.some((i) => i.rule === 'frame_cast_missing'));
+});
+
+test('The image prompts never say "emblem", and the checker warns when a prompt does', () => {
+  const rule = (p: string) => issues(p, 6).find((i) => i.rule === 'emblem_word');
+  assert.equal(rule('The elder stands like a figure on an emblem plate over the black water.')?.severity, 'warning');
+  assert.equal(rule('A brass balance rests level on the bare marble ground.'), undefined);
+  assert.ok(frameIssues('The youth kneels on the gold emblem ground as light gathers.', 6).some((i) => i.rule === 'frame_emblem_word'));
 });
 
 test('A place\'s name loses a kind written into it, and its description loses passing states', () => {

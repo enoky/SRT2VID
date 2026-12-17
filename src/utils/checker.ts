@@ -36,6 +36,38 @@ const RE_CUT =
 const RE_ON_SCREEN_TEXT =
   /\b(captions?|subtitles?|title card|title page|on-screen text|text reads|which reads|that reads|the words|legible|lettering|printed (?:text|words|title|details|page|letters?)|lines? of (?:text|writing|script)|(?:the|its) text\b|writing notes|writes? (?:a|the|notes)|publication page|book title|signs? reading|letters?|typeset\w*|type case|movable type|lead type|inscri\w+|diagrams?|glyphs?|hieroglyph\w*|calligraph\w*|handwrit\w*|reads? the|reading the|columns? of print)\b/i;
 
+// What a screen shows: messages, notifications, an inbox, numbers or an app. The video model draws it as garbled
+// text and icons, so a screen is only its glow or a dark pane.
+const SCREEN_DEVICE = String.raw`(?:laptops?|computers?|monitors?|screens?|displays?|phones?|smartphones?|tablets?|televisions?|tvs?)(?:'s)?(?:\s+screens?)?`;
+const SCREEN_VERB = String.raw`(?:displaying|displays|showing|shows|that shows|which shows|lit (?:up )?with|lights up with|filled with|full of|crowded with|flashing|flashes|blinking with|scrolling (?:with|through))`;
+const SCREEN_CONTENT = String.raw`(?:messages?|e-?mails?|mail|notifications?|alerts?|calls|counts?|numbers?|figures|inbox(?:es)?|texts?|chats?|news|headlines?|feeds?|posts?|icons?|apps?|tabs?|windows?|charts?|graphs?|data|code|spreadsheets?|documents?|words|text|lists?|calendars?|reminders?|deadlines?|photos?|pictures?|videos?|maps?|badges?|banners?|pop-?ups?|cursors?|search(?:es)?|results|timelines?|schedules?|emojis?|likes|comments|web ?pages?|websites?|browsers?|wallpapers?)`;
+const RE_SCREEN_SHOWS = new RegExp(String.raw`\b${SCREEN_DEVICE}\s+${SCREEN_VERB}\s+(?:[\w'-]+\s+){0,5}?${SCREEN_CONTENT}\b`, 'i');
+const RE_SCREEN_ONLY_CONTENT =
+  /\b(?:(?:unread|new|incoming|missed)\s+(?:messages?|e-?mails?|mail|notifications?|texts?|calls?|alerts?)|notifications?(?!\s+(?:chimes?|sounds?|tones?|buzz\w*|pings?|vibrations?))|inbox(?:es)?|(?:message|e-?mail|unread|badge|notification) counts?|(?:app|desktop) icons?|(?:chat|message|text) bubbles?|(?:news|social(?: media)?) feeds?|browser tabs?|(?:home|lock) ?screens?|e-?mails?)\b/i;
+const RE_CONTENT_ON_SCREEN = new RegExp(
+  String.raw`\b${SCREEN_CONTENT}\s+(?:(?:scroll|scrolls|scrolling|flash|flashes|flashing|blink|blinks|blinking|pile up|piling up|stack up|light up|pop up|pops up)\s+)?(?:on|across|filling|crowding|over|up)\s+(?:the|his|her|their|a|an|its)\s+(?:[\w'-]+\s+){0,2}?(?:screens?|displays?|monitors?|phones?|laptops?|tablets?)\b`,
+  'i'
+);
+
+/** The words that put content on a screen ("laptop displaying unread message counts", "the notification dot"). */
+export function screenContentIn(text: string): string | undefined {
+  const m = (text || '').match(RE_SCREEN_SHOWS) || (text || '').match(RE_CONTENT_ON_SCREEN) || (text || '').match(RE_SCREEN_ONLY_CONTENT);
+  return m ? m[0] : undefined;
+}
+
+/**
+ * A description with what its screens show taken out: "a matte-black laptop displaying unread message counts, a
+ * closed journal" keeps "a matte-black laptop, a closed journal". The place's picture is drawn from it, and every
+ * shot there would copy the counts.
+ */
+export function withoutScreenContent(description: string): string {
+  const clause = new RegExp(String.raw`(\b${SCREEN_DEVICE})\s+${SCREEN_VERB}\s+[^,;.]*`, 'gi');
+  return (description || '')
+    .replace(clause, (whole, device: string) => (screenContentIn(whole) ? device : whole))
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 const RE_SPEECH =
   /\b(says|said|speaks|speaking|whispers|whispering|shouts|chants|chanting|sings|singing|narrates|mouths|recites|reciting|murmurs|murmuring|lips (?:move|moving|part)|mouth (?:moves|moving|opens))\b/gi;
 
@@ -276,6 +308,15 @@ export function issues(prompt: string, seconds: number): ClipIssue[] {
       rule: 'buzzwords',
       severity: 'error',
       message: `Remove AI quality buzzword ("${buzzMatch[0]}"); describe concrete light and motion instead.`,
+    });
+  }
+
+  const screen = screenContentIn(trimmed);
+  if (screen) {
+    result.push({
+      rule: 'screen_content',
+      severity: 'error',
+      message: `puts content on a screen ("${screen}"), which the video model draws as garbled text and icons; show the screen only as light (a cool glow, a dark pane) and let the person's face and hands carry the feeling.`,
     });
   }
 

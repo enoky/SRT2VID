@@ -596,7 +596,7 @@ Rules:
 - When the narration speaks to the viewer directly ("you've had a morning like this", "try it now", "take three breaths") or walks them through a practice, those lines are shown lived in present-day daily life: plan one or two everyday story places for them (a train carriage at dawn, a kitchen table, a city bench) and an example character to live them there, unless the story's own person can do it where the story has them. When the narration walks the viewer through a practice for the situation of a recurring character, let that recurring character do it instead of inventing a new person, in the place and moment where the story has them at those lines.
 - Light comes from the sun, the moon, the sky, windows, a hearth or furnace, or a place's own fixtures (a desk lamp, a streetlight, the dashboard glow): never candles or lanterns, in look.light or in any description, since the images keep away from them as clichés.
 - Never use AI quality buzzwords anywhere, the look included: cinematic, stunning, epic, breathtaking, masterpiece, 4k, 8k, hyperrealistic, photorealistic, award-winning. Describe the look in concrete terms instead.
-- No on-screen text anywhere: no titles, captions, or legible writing.
+- No on-screen text anywhere: no titles, captions, or legible writing. A screen is its object and its light (a matte-black laptop, a phone's cool glow on a face, a dark pane), never what it shows: no messages, notifications, counts, an inbox or an app.
 - Plain JSON only: no markdown, no comments, no trailing commas.`;
 
 export const SYSTEM_PLACE_KINDS = `You sort the locations of a narrated video essay into three kinds, for the people planning its images.
@@ -622,7 +622,7 @@ Rules:
 - Vary them against the places listed: indoor and outdoor, warm and cool light, intimate and expansive scale. Keep to THE LOOK given, and honor the CREATIVE DIRECTION.
 - A description holds only what stays there: architecture, fixtures, materials, lasting props and its light. Describe each thing as it is, never in a passing state (motionless, swinging, open, steaming). Never people, animals, vehicles or passing events, and never weather. An emblem space's description holds only its ground, its light and its colours.
 - Light comes from the sun, the moon, the sky, windows, a hearth or furnace, or the place's own fixtures, and each description says which and from where: never candles or lanterns, and never a glow from nowhere.
-- No legible writing anywhere: no inscriptions, lettering or numerals.
+- No legible writing anywhere: no inscriptions, lettering or numerals. A screen is its object and its light (a matte-black laptop, a phone's cool glow on a face, a dark pane), never what it shows: no messages, notifications, counts, an inbox or an app.
 - Never use AI quality buzzwords: cinematic, stunning, epic, breathtaking, masterpiece, 4k, 8k, hyperrealistic, photorealistic, award-winning.
 - Plain JSON only: no markdown, no comments, no trailing commas.`;
 
@@ -661,7 +661,7 @@ Rules:
     - Never use unfilmable buzzwords or generic AI tropes: no glowing energy fields, floating neon geometry, astral auras, chakras, or vague cosmic voids.
     - ${LIGHT_RULE}
 - Anti-cliché variety: do NOT fall back on candles, lanterns, dust motes, hourglasses, hooded cloaks, or someone staring blankly out a window on repeated lines. Vary scale (macro texture, human hands, architectural wide, weather/water, reflection, sky) from line to line.
-- Never make readable writing the subject: no letters, numerals, captions, a title on a book's cover, lines of text on a screen, an app's interface, diagrams, an open book, an unrolled scroll, or pages being read. Show a book closed or from afar, a dial by its pointer and engraved marks, and a phone by its glow or from behind.
+- Never make readable writing the subject: no letters, numerals, captions, a title on a book's cover, lines of text on a screen, a screen's messages, notifications or inbox, an app's interface, diagrams, an open book, an unrolled scroll, or pages being read. Show a book closed or from afar, a dial by its pointer and engraved marks, a phone or laptop by its glow or from behind, and the worry it brings by the person's face and hands.
 - People act in silence: nobody speaks, whispers, shouts, sings or chants, since the voiceover is the only voice. Show what the words do instead (a hand on a shoulder, a listener's face, a smile with the window down).
 - Show what a line means, never a pun on its words or numbers: the two steps of a practice are not two stone steps, three breaths are not three reeds.
 - Never call hands, arms or bodies "articulated", "jointed" or "hinged", even when the style is made of jointed puppets: the video model draws a mechanical hand. Write "a hand", "a silhouette hand", "C1's hands".
@@ -753,7 +753,7 @@ Unify merged beats & align with narration:
 - Grounded surrealism is welcome when the beat calls for it—describe impossible physics with calm, concrete physical precision (how shadows fall, how water ripples, how reflections move). Never use unfilmable buzzwords (vibrational energy, astral aura, planes of consciousness, mystical frequencies).
 - ${LIGHT_RULE}
 - A setting marked [emblem space] is a plain ground, not a room: stage one clear arrangement of the clip's one or two symbols, or its person placed like a figure on an emblem plate, framed flat-on or symmetrically, with slow deliberate motion (a balance settling, a ring turning, a vessel filling). Things may hang in the air there and take any scale, each named with its material and colour. Add no walls, floor plan or other objects, and keep the ground as its entry describes it: no shore, waves, sand, reeds or weather it does not have. Never write the word "emblem" in the shot or its frame: the models draw it as a crest or a laurel wreath.
-- No readable text, letters, numerals, diagrams, captions, or legible pages. Books, notebooks and scrolls appear closed or from afar, never open with their pages or turning in a draught.
+- No readable text, letters, numerals, diagrams, captions, or legible pages. Books, notebooks and scrolls appear closed or from afar, never open with their pages or turning in a draught. A screen is its object and its light (a matte-black laptop, a phone's cool glow on a face, a dark pane), never what it shows: no messages, notifications, counts, an inbox or an app.
 
 Style, motion, and silence hygiene:
 - Every clip MUST contain clearly visible physical movement: hands working, water rippling, cloth or hair catching a draft, reflections shifting, rain streaking, prisms sweeping across a surface, doors opening, steam rising. Never a frozen scene or a person standing motionless.

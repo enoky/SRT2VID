@@ -22,7 +22,7 @@ import type {
   TreatmentLook,
   TreatmentScene,
 } from '../types';
-import { actionBudget, exactCountIn, screenContentIn, targetWords, withoutScreenContent, type CheckContext } from './checker';
+import { actionBudget, exactCountIn, screenContentIn, targetWords, withoutDoubledWords, withoutScreenContent, type CheckContext } from './checker';
 import { charactersInClip } from './clipCharacters';
 import { shotPrompt } from './exporter';
 
@@ -501,7 +501,7 @@ export function cleanLocationName(name: string): string {
  * screen shows goes too: "a laptop displaying unread message counts" is a laptop.
  */
 export function withoutPassingStates(description: string): string {
-  return withoutScreenContent(description)
+  return withoutDoubledWords(withoutScreenContent(description))
     .replace(/\b(?:swinging|swaying|dangling)\s+(from|on|beneath|under|below)\b/gi, 'hanging $1')
     .replace(/,?\s*\b(?:motionless|unmoving)\b/gi, '')
     .replace(/\s{2,}/g, ' ')

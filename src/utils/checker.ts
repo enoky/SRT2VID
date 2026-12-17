@@ -55,6 +55,15 @@ export function screenContentIn(text: string): string | undefined {
   return m ? m[0] : undefined;
 }
 
+// A word written twice in a row ("sheer sheer cotton drapes"), except the pairs English allows.
+const RE_DOUBLED_WORD = /\b([A-Za-z]+)(\s+)\1\b/gi;
+const DOUBLED_ALLOWED = new Set(['that', 'had']);
+
+/** A text with a word written twice in a row said once: "sheer sheer cotton drapes" -> "sheer cotton drapes". */
+export function withoutDoubledWords(text: string): string {
+  return (text || '').replace(RE_DOUBLED_WORD, (pair: string, word: string) => (DOUBLED_ALLOWED.has(word.toLowerCase()) ? pair : word));
+}
+
 /**
  * A description with what its screens show taken out: "a matte-black laptop displaying unread message counts, a
  * closed journal" keeps "a matte-black laptop, a closed journal". The place's picture is drawn from it, and every

@@ -18,7 +18,9 @@ import {
   checkSceneClips,
   overlayRunVarietyIssues,
   targetWords,
+  withoutDoubledWords,
 } from '../utils/checker';
+import { withExactTags } from '../utils/clipCharacters';
 import { buildClipRecordsFromCut, paragraphStarts, planCut } from '../utils/cut';
 import {
   buildCastBlock,
@@ -153,9 +155,12 @@ interface WrittenShot {
   view: string;
 }
 
-/** The shots of a response for the clips asked, by clip number, with whitespace tidied. */
-function readShots(res: ShotsResponse, wanted: (clip: number) => boolean): Map<number, WrittenShot> {
-  const tidy = (text?: string) => (text || '').replace(/\s+/g, ' ').trim();
+/**
+ * The shots of a response for the clips asked, by clip number, with whitespace tidied, a word written twice said
+ * once, and each paraphrased tag ("the elder in the dark-blue linen coat") put back word for word.
+ */
+function readShots(res: ShotsResponse, wanted: (clip: number) => boolean, characters: TreatmentCharacter[] = []): Map<number, WrittenShot> {
+  const tidy = (text?: string) => withoutDoubledWords(withExactTags((text || '').replace(/\s+/g, ' ').trim(), characters));
   const shots = new Map<number, WrittenShot>();
   for (const item of res.shots || []) {
     const num = typeof item.clip === 'number' ? Math.trunc(item.clip) : parseInt(String(item.clip), 10);
@@ -464,7 +469,7 @@ export async function runWriteTreatment(params: {
       ...(normalizeCharacterPronoun(c.pronoun) ? { pronoun: normalizeCharacterPronoun(c.pronoun) } : {}),
       ...(normalizeCharacterWorld(c.world) ? { world: normalizeCharacterWorld(c.world) } : {}),
       tag: (c.tag || c.name || `figure ${idx + 1}`).trim(),
-      appearance: (c.appearance || '').trim(),
+      appearance: withoutDoubledWords((c.appearance || '').trim()),
     };
   });
   // Characters the narration introduces by name stay off screen until that line.
@@ -1222,7 +1227,7 @@ export async function runWritePrompts(params: {
           signal,
         });
 
-        const returnedMap = readShots(shotsRes, (num) => askedSet.has(num));
+        const returnedMap = readShots(shotsRes, (num) => askedSet.has(num), treatment.characters);
 
         for (const clip of currentSceneClips) {
           if (!askedSet.has(clip.index)) continue;
@@ -1289,7 +1294,7 @@ export async function runWritePrompts(params: {
               signal,
             });
 
-            const rewriteMap = readShots(rewriteRes, (num) => rewriteProblems.has(num));
+            const rewriteMap = readShots(rewriteRes, (num) => rewriteProblems.has(num), treatment.characters);
 
             for (const clip of currentSceneClips) {
               if (!rewriteProblems.has(clip.index)) continue;
@@ -1464,7 +1469,7 @@ export async function runRegenerateSingleClip(params: {
     signal,
   });
 
-  const shot = readShots(res, (num) => num === target.index).get(target.index) ?? { prompt: '', frame: '', view: '' };
+  const shot = readShots(res, (num) => num === target.index, treatment.characters).get(target.index) ?? { prompt: '', frame: '', view: '' };
   const newPrompt = shot.prompt;
   if (!newPrompt) {
     throw new Error(`Gemini did not return a prompt for clip ${target.index}.`);

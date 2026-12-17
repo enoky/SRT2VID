@@ -37,8 +37,8 @@ import {
   locationPhrase,
   type ClipBeat,
 } from './treatment';
-import { stripBuzzwords, withoutScreenContent } from './checker';
-import { TAG_STOPWORDS, charactersInClip, containsPhrase, escapeRegExp, words } from './clipCharacters';
+import { stripBuzzwords, withoutDoubledWords, withoutScreenContent } from './checker';
+import { TAG_STOPWORDS, charactersInClip, containsPhrase, escapeRegExp, withExactTags, words } from './clipCharacters';
 import { getFrameGrid } from './frameGrid';
 
 export const STORYBOARD_FORMAT = 'srt2vid-storyboard';
@@ -457,7 +457,7 @@ export function locationSheetPrompt(location: TreatmentLocation, visualStyle: st
     // word and paints a crest or a laurel wreath onto the ground.
     const style = emptyPlaceStyle(visualStyle);
     return [
-      `An empty open ground, ${locationPhrase(location)}: ${endWithPeriod(withoutScreenContent(location.description))}`,
+      `An empty open ground, ${locationPhrase(location)}: ${endWithPeriod(withoutDoubledWords(withoutScreenContent(location.description)))}`,
       'A flat-on view of the whole ground with nothing placed on it: no buildings, no objects, no carvings or ornaments, no people, no text.',
       style ? `Visual style: ${endWithPeriod(style)}` : '',
       'The ground is empty: no person, figure, face or object anywhere in the picture.',
@@ -466,7 +466,7 @@ export function locationSheetPrompt(location: TreatmentLocation, visualStyle: st
       .join(' ');
   }
   return [
-    `An empty view of ${locationPhrase(location)}: ${endWithPeriod(withoutScreenContent(location.description))}`,
+    `An empty view of ${locationPhrase(location)}: ${endWithPeriod(withoutDoubledWords(withoutScreenContent(location.description)))}`,
     location.layout?.trim() ? `Layout: ${endWithPeriod(location.layout)}` : '',
     'A wide eye-level view that shows the whole space, no people, no text.',
     emptyPlaceStyle(visualStyle) ? `Visual style: ${endWithPeriod(emptyPlaceStyle(visualStyle))}` : '',
@@ -483,7 +483,7 @@ export function locationSheetPrompt(location: TreatmentLocation, visualStyle: st
 export function samePlaceSheetPrompt(location: TreatmentLocation, original: TreatmentLocation, visualStyle: string): string {
   const style = emptyPlaceStyle(visualStyle);
   return [
-    `<Picture 1> shows ${locationPhrase(original)}. Draw the same place on another visit, as ${locationPhrase(location)}: ${endWithPeriod(withoutScreenContent(location.description))}`,
+    `<Picture 1> shows ${locationPhrase(original)}. Draw the same place on another visit, as ${locationPhrase(location)}: ${endWithPeriod(withoutDoubledWords(withoutScreenContent(location.description)))}`,
     `Keep the place itself: its design, every fixed thing in the same spot${location.layout?.trim() ? ` (${location.layout.trim().replace(/[.\s]+$/, '')})` : ''}, with the same materials and colors as in <Picture 1>. The light, the weather and the state of things follow this description, not <Picture 1>.`,
     'A wide eye-level view that shows the whole space, no people, no text.',
     style ? `Visual style: ${endWithPeriod(style)}` : '',
@@ -644,6 +644,7 @@ export function buildStoryboard(
   const settingsVersion = Number(exportSettings.settingsVersion) || 2.83;
   const visualStyle = treatmentStyle(treatment, style);
   const locationsById = new Map(treatment.locations.map((l) => [l.id, l]));
+  const exactText = (text: string) => withoutDoubledWords(withExactTags(text, treatment.characters));
 
   const usedCharacters = new Map<string, TreatmentCharacter>();
   const usedLocations = new Map<string, TreatmentLocation>();
@@ -660,7 +661,7 @@ export function buildStoryboard(
     // People whose lines are set in another place are not expected in this clip.
     const named = clipCast(beats, setting?.id).shown;
     // A clip written as a first frame names its cast and place in the frame as much as in the motion.
-    const whole = shotPrompt(clip);
+    const whole = exactText(shotPrompt(clip));
     const characters = isBrand ? [] : charactersInClip(whole, scene, treatment.characters, named);
     // A clip whose images belong to no place is drawn on a plain backdrop: no location picture to pull it in.
     // Unless the prompt stages it in that place after all (glass vessels in the alchemy workshop): then the
@@ -716,7 +717,8 @@ export function buildStoryboard(
     // An intro or outro clip keeps its own plain prompt; every story clip opens on a frame drawn for it.
     const startFrame = settings.firstFrames && !isBrand && Boolean(clip.prompt.trim());
     // Starting on its frame, a clip written as frame + motion needs only the motion; otherwise the whole shot.
-    const videoText = startFrame ? clip.prompt : shotPrompt(clip);
+    // A tag Gemini paraphrased goes back to its exact words, so it binds to its picture as <Subject N>.
+    const videoText = exactText(startFrame ? clip.prompt : shotPrompt(clip));
     // A clip with nobody in it gets the style line without its people ("realistic characters").
     const clipStyle = characters.length > 0 || isBrand ? style : { ...style, line: emptyPlaceStyle(style.line) };
     const finalPrompt = assembleFinalPrompt(videoText, clipStyle, loras);
@@ -762,7 +764,7 @@ export function buildStoryboard(
       const after = settings.continuityFrames && placeKey ? lastFrameIn.get(placeKey) : undefined;
       const refs = [...subjects.map(refOf), ...(after ? [`@${after}`] : [])];
       const frameParams: Record<string, unknown> = {
-        ...imageParams(buildFramePrompt(frameStill(clip), subjects, visualStyle, Boolean(after)), exportSettings.resolution),
+        ...imageParams(buildFramePrompt(exactText(frameStill(clip)), subjects, visualStyle, Boolean(after)), exportSettings.resolution),
         // Edit on the exact output size: the frame must match the video it starts.
         video_prompt_type: refs.length > 0 ? 'I' : '',
       };

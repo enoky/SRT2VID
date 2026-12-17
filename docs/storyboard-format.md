@@ -227,7 +227,9 @@ does each frame.
 A clip with references gets the six-section prompt Ref2VA expects: `subject_definitions`,
 `summary`, `retention_analysis`, `detailed_description`, `overall_soundscape` and
 `non_diegetic_music`. `<Picture N>` is the Nth entry of `image_refs`, and `<Subject N>` is bound
-to it. Sections are separated by single line breaks, never blank lines, because WanGP reads a
+to it. A character's exact tag in the shot becomes their `<Subject N>`; a tag Gemini paraphrased (the
+elder in the dark-blue linen coat, for the midnight-blue one) is first put back word for word, in the
+clip and in its frame, so it binds too. Sections are separated by single line breaks, never blank lines, because WanGP reads a
 blank line as the start of a new sliding window.
 
 Characters come first in `image_refs`, at most four per clip, then the clip's location. A character

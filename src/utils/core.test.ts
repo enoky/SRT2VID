@@ -48,6 +48,7 @@ import {
   frameCastIssues,
   frameIssues,
   frameShowsCharacter,
+  withoutDoubledWords,
   screenContentIn,
   strangerIssues,
   withoutScreenContent,
@@ -73,6 +74,7 @@ import {
   nearestLegalFrames,
 } from './frameGrid';
 import { parseSrt } from './srt';
+import { withExactTags } from './clipCharacters';
 import {
   buildStoryboard,
   charactersInClip,
@@ -2177,6 +2179,76 @@ test('A scene steps out of its place for about one line in four; the rest come h
   const away = makeAsk('In L3, the kettle steams on fresh coals.');
   const kept = await runWriteTreatment({ run, clips: [], askJson: away.askJson, onLog: () => {}, modelSettings: DEFAULT_MODEL_SETTINGS });
   assert.equal(kept.treatment.images[4], 'In L3, a copper kettle sits on cold coals.');
+});
+
+test('A paraphrased tag goes back to its exact words, and a word written twice is said once', async () => {
+  const cast = [
+    { id: 'C1', name: 'Hermes the seeker', kind: 'recurring', tag: 'the young man in the ochre knit sweater', appearance: '' },
+    { id: 'C2', name: 'Mind the teacher', kind: 'recurring', tag: 'the elder in the midnight-blue linen coat', appearance: '' },
+    { id: 'C4', name: 'Mead', kind: 'example', tag: 'the scholar in round spectacles', appearance: '' },
+  ] as unknown as Treatment['characters'];
+  // XEh0001 clip 2, frame and motion.
+  assert.equal(
+    withExactTags('On the left side of the frame, the elder in the dark-blue linen coat stands straight.', cast),
+    'On the left side of the frame, the elder in the midnight-blue linen coat stands straight.'
+  );
+  assert.equal(withExactTags('The elder in the dark-blue linen coat holds his gaze.', cast), 'The elder in the midnight-blue linen coat holds his gaze.');
+  assert.equal(withExactTags('Beside him, the elder in his midnight-blue coat raises a hand.', cast), 'Beside him, the elder in the midnight-blue linen coat raises a hand.');
+  assert.equal(withExactTags('The young man in the ochre sweater climbs.', cast), 'The young man in the ochre knit sweater climbs.');
+  // The exact tag, someone else, and a near-tag that could be either of two people are left alone.
+  for (const same of [
+    'The young man in the ochre knit sweater climbs.',
+    'A man in a grey coat walks past the gate.',
+    'The elder in a straw hat waters the olive trees.',
+  ]) assert.equal(withExactTags(same, cast), same);
+  const twins = [
+    { id: 'C1', name: 'A', kind: 'recurring', tag: 'the woman in the red wool coat', appearance: '' },
+    { id: 'C2', name: 'B', kind: 'recurring', tag: 'the woman in the grey wool coat', appearance: '' },
+  ] as unknown as Treatment['characters'];
+  assert.equal(withExactTags('The woman in the wool coat waits.', twins), 'The woman in the wool coat waits.');
+  assert.equal(withExactTags('The woman in the red coat waits.', twins), 'The woman in the red wool coat waits.');
+
+  assert.equal(withoutDoubledWords('soft sun filtering through sheer sheer cotton drapes'), 'soft sun filtering through sheer cotton drapes');
+  assert.equal(withoutDoubledWords('He knew that that path had had its day.'), 'He knew that that path had had its day.');
+  assert.equal(withoutPassingStates('a bed under sheer sheer cotton drapes'), 'a bed under sheer cotton drapes');
+
+  // The storyboard binds a paraphrased tag to its picture, and draws places without the doubled word.
+  const t = idTreatment({ 2: 'In L4, C1 holds up a brass balance.' }, [{ number: 1, first_cue: 1, last_cue: 3, location: 'L4', characters: ['C1'], idea: 'x' }]);
+  t.locations[3].description = 'A hall hung with sheer sheer cotton drapes.';
+  const run = { id: 'r', name: 'p', srtFileName: 'p.srt', treatment: t, cutSettings: { ...DEFAULT_CUT_SETTINGS, frameGrid: 'minimax_h3' as const } } as unknown as RunRecord;
+  const clip = { ...sceneClip(2, 2, 2, 'She lifts the balance higher as its pans settle level.'), writtenForFirstFrame: true, framePrompt: 'The woman in her beige trench coat holds a brass balance at chest height in the hall.' } as ClipRecord;
+  const { storyboard } = buildStoryboard(run, [clip], DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS);
+  const frame = String(stageOf(storyboard, 'frames').tasks[0].params.prompt);
+  assert.match(frame, /The woman in the trench coat holds a brass balance/);
+  assert.doesNotMatch(frame, /beige/);
+  const loc = stageOf(storyboard, 'references').tasks.find((r) => r.key === 'loc_L4')!;
+  assert.match(String(loc.params.prompt), /sheer cotton drapes/);
+  assert.doesNotMatch(String(loc.params.prompt), /sheer sheer/);
+
+  // Shots Gemini writes are stored with the exact tag.
+  const parsed = parseSrt(SAMPLE_SRT_20);
+  const treatment: Treatment = {
+    title: 'Test',
+    look: { style: 'fixed look', palette: 'x', camera: 'x', light: 'x', texture: 'x' },
+    characters: [cast[1]],
+    locations: [{ id: 'L1', name: 'Courtyard', description: 'A stone courtyard.' }],
+    scenes: [{ number: 1, first_cue: 5, last_cue: 16, location: 'L1', characters: ['C2'], idea: 'Idea' }],
+    images: {},
+    styleFixed: 'fixed look',
+    sound: false,
+  };
+  const clips = buildClipRecordsFromCut('run-tags', planCut(parsed.cues, DEFAULT_CUT_SETTINGS, DEFAULT_BRANDING, [5]));
+  const ask: AskJsonFn = async <T,>(_s: string, user: string) =>
+    ({
+      shots: Array.from(user.matchAll(/^clip (\d+) \|/gm)).map((m) => ({
+        clip: Number(m[1]),
+        prompt: 'The elder in the dark-blue linen coat slowly raises one open hand toward the pale sky while warm morning light rakes across the worn stone flags of the quiet courtyard behind him.',
+      })),
+    }) as T;
+  const res = await runWritePrompts({ clips, treatment, modelSettings: { ...DEFAULT_MODEL_SETTINGS, concurrency: 1 }, askJson: ask, onSceneComplete: () => {}, onLog: () => {} });
+  const written = res.clips.filter((c) => c.source !== 'brand' && c.prompt);
+  assert.ok(written.length > 0);
+  for (const c of written) assert.match(c.prompt, /^The elder in the midnight-blue linen coat slowly raises/);
 });
 
 // A treatment like EH001a: images write places as IDs, and leave an image placeless on purpose.

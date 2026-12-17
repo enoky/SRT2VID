@@ -73,3 +73,59 @@ export function charactersInClip(
     .map(({ c }) => c)
     .slice(0, MAX_CHARACTERS_PER_CLIP);
 }
+
+// Words a tag starts with before its person ("the young man"), and the words that join the person to their look.
+const TAG_LINKS = new Set(['in', 'with', 'wearing']);
+const TAG_FILLER_WORDS = new Set(['the', 'a', 'an', 'and', 'in', 'with', 'wearing', 'his', 'her', 'their', 'its', 'of']);
+
+function tagWords(text: string): Set<string> {
+  return new Set((text.toLowerCase().match(/[a-z]+/g) ?? []).filter((w) => w.length >= 3 && !TAG_FILLER_WORDS.has(w)));
+}
+
+/** The parts of a tag a paraphrase keeps: who they are ("elder", "man") and the thing they always wear ("coat"). */
+function tagShape(tag: string): { core: string; head: string; link: string; last: string; after: number } | undefined {
+  const core = tag.trim().replace(/^(?:the|a|an)\s+/i, '');
+  const parts = core.split(/\s+/);
+  const linkAt = parts.findIndex((w, i) => i > 0 && TAG_LINKS.has(w.toLowerCase()));
+  if (linkAt < 1 || linkAt >= parts.length - 1) return undefined;
+  const last = parts[parts.length - 1].replace(/[^A-Za-z-]/g, '');
+  if (last.length < 3) return undefined;
+  return { core, head: parts[linkAt - 1], link: parts[linkAt], last, after: parts.length - linkAt - 1 };
+}
+
+/**
+ * A prompt with each near-copy of a character's tag put back word for word: "the elder in the dark-blue linen coat"
+ * for "the elder in the midnight-blue linen coat". A paraphrase keeps who they are and what they wear but changes
+ * a colour or a word, and then no longer binds to their reference picture (the storyboard swaps only the exact tag
+ * for <Subject N>), nor names them to the checker. A phrase counts when it has the tag's person word and its last
+ * noun, and half of the tag's words or more; between two characters it goes to the one it matches best.
+ */
+export function withExactTags(text: string, characters: TreatmentCharacter[]): string {
+  const shapes = characters
+    .map((c) => ({ c, shape: tagShape(c.tag || '') }))
+    .filter((x): x is { c: TreatmentCharacter; shape: NonNullable<ReturnType<typeof tagShape>> } => Boolean(x.shape));
+  let out = text || '';
+  for (const { shape } of shapes) {
+    const pattern = new RegExp(
+      `\\b(the|a|an)\\s+((?:[A-Za-z-]+\\s+){0,2}?)${escapeRegExp(shape.head)}\\s+(?:in|with|wearing)\\s+((?:[A-Za-z'-]+\\s+){0,${shape.after + 1}}?)${escapeRegExp(shape.last)}\\b`,
+      'gi'
+    );
+    out = out.replace(pattern, (found: string, article: string) => {
+      const said = found.replace(/^(?:the|a|an)\s+/i, '');
+      if (said.toLowerCase() === shape.core.toLowerCase()) return found;
+      const words = tagWords(said);
+      const share = (core: string) => {
+        const own = tagWords(core);
+        return own.size > 0 ? [...own].filter((w) => words.has(w)).length / own.size : 0;
+      };
+      const scored = shapes
+        .filter((x) => new RegExp(`\\b${escapeRegExp(x.shape.head)}\\b`, 'i').test(said) && new RegExp(`\\b${escapeRegExp(x.shape.last)}$`, 'i').test(said))
+        .map((x) => ({ core: x.shape.core, score: share(x.shape.core) }))
+        .sort((a, b) => b.score - a.score);
+      const best = scored[0];
+      if (!best || best.core !== shape.core || best.score < 0.5 || (scored[1] && scored[1].score === best.score)) return found;
+      return `${/^[A-Z]/.test(article) ? 'The' : 'the'} ${shape.core}`;
+    });
+  }
+  return out;
+}

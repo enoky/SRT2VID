@@ -459,6 +459,24 @@ export function characterSheetStyle(style: string): string {
 }
 
 /** Hands a still with no cast may show ("a hand turns the dial"), not a clock's. */
+// A body of water in a frame, and a frame that puts a person in it. "Pool" of light is no pool, and a reflection in
+// the water puts nobody there; a word that might mean a person in the water counts, so the guard is never added to
+// a shot of a swimmer.
+const RE_BODY_OF_WATER =
+  /(?<!\b(?:light|shadow|sunlight|lamplight|moonlight)\s)\bpool\b(?!\s+of\b)|\b(?:ponds?|lakes?|rivers?|streams?|sea|ocean|surf|shallows|fountains?|basins?|canals?|marsh(?:es)?|lagoons?|(?:still|black|dark|open|calm|deep|clear|mirror-still) water)\b/i;
+const RE_IN_WATER =
+  /\b(?:wad(?:e|es|ing)|swim(?:s|ming)?|bath(?:e|es|ing)|div(?:e|es|ing)|dives?|(?:knee|waist|chest|ankle|shoulder|thigh)-deep|immersed|submerged|soak(?:s|ing)?|dangl(?:e|es|ing))\b|\b(?:in|into|through) the (?:water|shallows|pool|pond|lake|river|stream|sea|surf|waves|fountain|basin)\b/i;
+
+/**
+ * The line that keeps people out of the water beside them: told a person "sits on the stone edge facing the water",
+ * the image model sat him in the reflecting pool (XEh0001b).
+ */
+export function outOfWaterLine(still: string, place?: Pick<TreatmentLocation, 'description'>): string {
+  const text = `${still} ${place?.description || ''}`;
+  if (!RE_BODY_OF_WATER.test(text) || RE_IN_WATER.test(still)) return '';
+  return 'Nobody is in the water: each person stays on dry ground, stone or a deck beside it, with their legs and feet out of the water.';
+}
+
 const RE_STILL_HANDS = /(?<!\b(?:clock'?s?|watch'?s?|hour|minute|second)\s)\b(?:hands?|fingers?|fingertips?|palms?)\b/i;
 
 /**
@@ -710,7 +728,7 @@ export function buildFramePrompt(
         : `Layout of the place: ${endWithPeriod(place.layout)}`
       : '',
     hasCast
-      ? 'Every object sits where it belongs in the space and the camera angle is physically possible; people are posed naturally, mid-action.'
+      ? `Every object sits where it belongs in the space and the camera angle is physically possible; people are posed naturally, mid-action.${outOfWaterLine(still, place) ? ` ${outOfWaterLine(still, place)}` : ''}`
       : hands
         ? 'Every object sits where it belongs in the space and the camera angle is physically possible; the hands are posed naturally, mid-action.'
         : 'Every object sits where it belongs in the space and the camera angle is physically possible.',

@@ -49,6 +49,7 @@ import {
   normalizeLocationKind,
   isMysticalKind,
   normalizeViewKey,
+  needsLayout,
   normalizeViews,
   fixedThingsOnly,
   clipSettingViews,
@@ -230,8 +231,9 @@ interface PlaceLayoutsResponse {
 }
 
 /**
- * Gives each story place without one a layout (where its fixed things are) and two or three fixed camera views,
- * in place. One small call; if it fails, the places keep their descriptions alone.
+ * Gives each story place without one a layout (where its fixed things are) and two or three fixed camera views, and
+ * each symbolic place without one a layout alone, in place. One small call; if it fails, the places keep their
+ * descriptions alone.
  */
 export async function withPlaceLayouts(params: {
   locations: TreatmentLocation[];
@@ -242,21 +244,33 @@ export async function withPlaceLayouts(params: {
   signal?: AbortSignal;
 }): Promise<void> {
   const { locations, characters, numberedNarration, askJson, onLog, signal } = params;
-  const places = locations.filter((l) => l.kind === 'story' && !(l.layout || '').trim());
+  const places = locations.filter(needsLayout);
   if (places.length === 0) return;
   const byIdAll = new Map(locations.map((l) => [l.id.toUpperCase(), l]));
-  const list = places
-    .map((l) => `${l.id}: ${l.name}: ${l.description}${l.sameAs ? ` (the same place as ${l.sameAs}: give it the same layout, which holds no weather or light)` : ''}`)
-    .join('\n');
+  const listOf = (kind: 'story' | 'symbolic') =>
+    places
+      .filter((l) => l.kind === kind)
+      .map((l) => `${l.id}: ${l.name}: ${l.description}${l.sameAs ? ` (the same place as ${l.sameAs}: give it the same layout, which holds no weather or light)` : ''}`)
+      .join('\n');
+  const story = listOf('story');
+  const symbolic = listOf('symbolic');
   const cast = characters.map((c) => `${c.id}: ${c.name} (${c.tag})`).join('\n');
-  const user = `STORY PLACES\n${list}\n\nCAST\n${cast || 'none'}\n\nTHE NARRATION:\n${numberedNarration}\n\nGive every story place its layout and views now.`;
+  const user = [
+    story ? `STORY PLACES (a layout and views each)\n${story}` : '',
+    symbolic ? `SYMBOLIC PLACES (a layout each, no views)\n${symbolic}` : '',
+    `CAST\n${cast || 'none'}`,
+    `THE NARRATION:\n${numberedNarration}`,
+    `Give every ${story && symbolic ? 'place' : story ? 'story place' : 'symbolic place'} its layout${story ? ' (and every story place its views)' : ''} now.`,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
   let res: PlaceLayoutsResponse;
   try {
     res = await askJson<PlaceLayoutsResponse>(SYSTEM_PLACE_LAYOUTS, user, 'layouts', {
       maxOutputTokens: 6000,
       temperature: 0.3,
       thinking: 'minimal',
-      label: 'Story place layouts',
+      label: 'Place layouts',
       signal,
     });
   } catch (err: unknown) {
@@ -269,7 +283,8 @@ export async function withPlaceLayouts(params: {
   for (const place of places) {
     const answer = byId.get(place.id.toUpperCase());
     const layout = fixedThingsOnly(String(answer?.layout || ''));
-    const views = normalizeViews(answer?.views).map((v) => ({ ...v, camera: fixedThingsOnly(v.camera) }));
+    // A symbolic place has no views: its one picture is the only camera the image model keeps.
+    const views = place.kind === 'story' ? normalizeViews(answer?.views).map((v) => ({ ...v, camera: fixedThingsOnly(v.camera) })) : [];
     if (layout) place.layout = layout;
     if (views.length > 0) place.views = views;
     if (layout || views.length > 0) done.push(`${place.id} (${views.map((v) => v.key).join(', ') || 'no views'})`);
@@ -279,7 +294,7 @@ export async function withPlaceLayouts(params: {
     const original = place.sameAs ? byIdAll.get(place.sameAs.toUpperCase()) : undefined;
     if (original?.layout?.trim()) place.layout = original.layout;
   }
-  onLog('info', `story place layouts: ${done.join('; ') || 'none given'}`);
+  onLog('info', `place layouts: ${done.join('; ') || 'none given'}`);
 }
 
 /**

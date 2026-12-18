@@ -95,6 +95,7 @@ import {
   characterSheetStyle,
   characterSheetPrompt,
   buildFramePrompt,
+  outOfWaterLine,
   showsThePlace,
   sideConflicts,
 } from './storyboard';
@@ -152,6 +153,7 @@ import {
   placeShareGuard,
   fullPlacesBlock,
   fixedThingsOnly,
+  needsLayout,
   storyWhereabouts,
   storyPlaceOf,
   tagPoseWords,
@@ -1886,11 +1888,11 @@ test('Treatment chunks are balanced, and later chunks carry the story on', async
       } as T;
     }
     if (schema === 'layouts') {
-      // Only the story place is laid out.
-      assert.match(user, /^STORY PLACES\nL1: Parked Car Interior: Car cabin, dashboard\.\n\nCAST\nC1: Lena/);
-      assert.doesNotMatch(user, /L2:/);
+      // The story place gets a layout and views, the symbolic places a layout; the emblem ground nothing.
+      assert.match(user, /^STORY PLACES \(a layout and views each\)\nL1: Parked Car Interior: Car cabin, dashboard\.\n\nSYMBOLIC PLACES \(a layout each, no views\)\nL2: Hall of the Pendulum: [^\n]*\nL4: Walled Rose Garden: [^\n]*\n\nCAST\nC1: Lena/);
+      assert.doesNotMatch(user, /L3:/);
       return {
-        places: [{
+        places: [{ id: 'L2', layout: 'The pendulum hangs from the centre of the dome over a round stone floor.', views: [{ key: 'floor', name: 'from the floor', camera: 'On the floor, looking up.' }] }, {
           id: 'L1',
           layout: "The driver's seat on the left with the steering wheel directly in front of it",
           views: [
@@ -1926,7 +1928,7 @@ test('Treatment chunks are balanced, and later chunks carry the story on', async
   // The look is told how many symbolic places the narration needs.
   assert.match(calls[0].user, /THE PLACES NEEDED: the narration has 130 lines, and each symbolic place or emblem space hosts at most about 16 of their images \(one in eight\), so make at least 11 symbolic places and emblem spaces together, each with its own landmark\./);
   // The look gave no kinds, so one small call sorts the places; it made too few symbolic ones, so one more adds them.
-  assert.deepEqual(labels.slice(1, 6), ['Story and symbolic places', 'More symbolic places', 'Story place layouts', 'Line images (chunk 1/2)', 'Line images (chunk 2/2)']);
+  assert.deepEqual(labels.slice(1, 6), ['Story and symbolic places', 'More symbolic places', 'Place layouts', 'Line images (chunk 1/2)', 'Line images (chunk 2/2)']);
   // Added places are numbered on from the last, a story kind becomes symbolic, and one without a description is dropped.
   assert.deepEqual(res.treatment.locations.map((l) => `${l.id} ${l.kind} ${l.name}`), [
     'L1 story Parked Car Interior', 'L2 symbolic Hall of the Pendulum', 'L3 emblem Night Water', 'L4 symbolic Walled Rose Garden',
@@ -1936,7 +1938,9 @@ test('Treatment chunks are balanced, and later chunks carry the story on', async
   const car = res.treatment.locations[0];
   assert.equal(car.layout, "The driver's seat on the left with the steering wheel directly in front of it");
   assert.deepEqual(car.views?.map((v) => v.key), ['passenger', 'windshield']);
-  assert.equal(res.treatment.locations[1].layout, undefined);
+  assert.equal(res.treatment.locations[1].layout, 'The pendulum hangs from the centre of the dome over a round stone floor.');
+  assert.equal(res.treatment.locations[1].views, undefined, 'a symbolic place has no views');
+  assert.equal(res.treatment.locations[3].layout, undefined, 'not answered: it keeps its description alone');
   assert.match(calls[4].user, /L1: Parked Car Interior \[story place\]: Car cabin, dashboard\. Layout: The driver's seat on the left with the steering wheel directly in front of it\./);
   assert.equal(labels.filter((l) => l.startsWith('Scenes')).length, 2);
   const [firstImages, secondImages] = calls.filter((c) => c.label.startsWith('Line images'));
@@ -3546,6 +3550,60 @@ test('Layouts name fixed things only, so another visit to a place does not inher
     assert.equal(l.layout, "The driver's seat is on the left; the windshield rises ahead with the charm at its top.", l.id);
     assert.equal(l.views![0].camera, "Just outside the windshield, looking in at the driver's seat.", l.id);
   }
+});
+
+test('Symbolic places get a layout too, which names what each of its differing parts shows', async () => {
+  // XEh0001b: a hall whose three archways frame hills, sea and sky had no layout; a frame looking out at the sea put
+  // the sea in every archway.
+  const locations: Treatment['locations'] = [
+    { id: 'L1', name: 'Office', kind: 'story', description: 'A desk by a tall window.' },
+    { id: 'L12', name: 'Hall of Earth, Sea, and Sky', kind: 'symbolic', description: 'A circular pavilion with three open archways framing green terraced hills, blue sea waves, and cloud-filled sky.' },
+    { id: 'L16', name: 'Still Black Water', kind: 'emblem', description: 'Black water under a night sky.' },
+    { id: 'L13', name: 'Walled Garden', kind: 'symbolic', description: 'A walled garden with a pool.', layout: 'The pool in the centre.' },
+  ];
+  assert.deepEqual(locations.filter(needsLayout).map((l) => l.id), ['L1', 'L12']);
+  assert.match(SYSTEM_PLACE_LAYOUTS, /For each symbolic place given[^\n]*answer "layout" alone, with "views": \[\]/);
+  assert.match(SYSTEM_PLACE_LAYOUTS, /when a place has several of one thing that differ \(three archways that frame hills, sea and sky; [^)]*\), say which is which and where, one by one/);
+  let asked = '';
+  const archways = 'Three open archways stand across the far side of the round mosaic floor: the left one frames the green terraced hills, the middle one the blue sea, the right one open cloud-filled sky.';
+  const askJson: AskJsonFn = async <T,>(_sys: string, user: string) => {
+    asked = user;
+    const views = [{ key: 'door', name: 'from the door', camera: 'At the door, looking in at the desk and the window.' }];
+    return { places: [{ id: 'L1', layout: 'The desk faces the window.', views }, { id: 'L12', layout: archways, views }] } as T;
+  };
+  await withPlaceLayouts({ locations, characters: [], numberedNarration: '1: x', askJson, onLog: () => {} });
+  assert.match(asked, /^STORY PLACES \(a layout and views each\)\nL1: Office: [^\n]*\n\nSYMBOLIC PLACES \(a layout each, no views\)\nL12: Hall of Earth, Sea, and Sky: [^\n]*\n\nCAST/);
+  assert.doesNotMatch(asked, /L13|L16/);
+  assert.match(asked, /Give every place its layout \(and every story place its views\) now\.$/);
+  assert.equal(locations[1].layout, archways);
+  assert.equal(locations[1].views, undefined, 'a symbolic place keeps one picture');
+  assert.equal(locations[0].views?.[0].key, 'door');
+  // The layout reaches the place's picture and its frames.
+  assert.match(locationSheetPrompt(locations[1], DEFAULT_STYLE_SETTINGS.look), /Layout: Three open archways [^.]*the middle one the blue sea/);
+  assert.match(
+    buildFramePrompt('A wide frame from the centre of the pavilion looks out through the middle archway at the sea.', [{ kind: 'location', location: locations[1] }], DEFAULT_STYLE_SETTINGS.look),
+    /Layout of the place: Three open archways/
+  );
+  // The writer is told to say what each archway in view shows, and never to turn round.
+  assert.match(SHOTS_FIRST_FRAME_RULES, /a frame that shows more than one of them says what each one in view shows, as the layout places them/);
+  assert.match(SHOTS_FIRST_FRAME_RULES, /A setting with neither "views" nor "seen from" also has one picture[^\n]*never a reverse angle/);
+});
+
+test('People beside water stay out of it unless the frame puts them in', () => {
+  // XEh0001b: "He sits upright on the stone edge facing the water" sat Hermes in the reflecting pool.
+  const still = 'A wide eye-level shot from across the stone garden frames the student in the saffron tunic beside the dark reflecting pool. He sits upright on the stone edge facing the water, his hands resting open on his knees.';
+  const line = 'Nobody is in the water: each person stays on dry ground, stone or a deck beside it, with their legs and feet out of the water.';
+  assert.equal(outOfWaterLine(still), line);
+  assert.equal(outOfWaterLine('He kneels on the paving, hands on his knees.', { description: 'A walled garden with a central reflecting pool.' }), line, 'the place has the water');
+  for (const wet of ['She wades knee-deep into the shallows.', 'He swims across the lake.', 'She stands in the water up to her waist beside the pool.']) assert.equal(outOfWaterLine(wet), '', wet);
+  for (const dry of ['Warm light pools on the oak desk beside her.', 'A pool of lamplight falls on the table.', 'She sits at the kitchen table with a glass carafe of water.']) assert.equal(outOfWaterLine(dry), '', dry);
+  assert.match(SHOTS_FIRST_FRAME_RULES, /Never "sits on the edge facing the water", which the image model draws with the legs in the water/);
+
+  const garden = { id: 'L13', name: 'Walled Garden', kind: 'symbolic' as const, description: 'A walled garden with a central reflecting pool.' };
+  const hermes = { id: 'C2', name: 'Hermes', tag: 'the student in the saffron tunic', appearance: 'A young man.', kind: 'recurring' } as unknown as Treatment['characters'][number];
+  const withCast = buildFramePrompt(still, [{ kind: 'character', character: hermes }, { kind: 'location', location: garden }], DEFAULT_STYLE_SETTINGS.look);
+  assert.ok(withCast.includes(`people are posed naturally, mid-action. ${line}`), withCast);
+  assert.doesNotMatch(buildFramePrompt('White lilies float on the dark reflecting pool.', [{ kind: 'location', location: garden }], DEFAULT_STYLE_SETTINGS.look), /Nobody is in the water/);
 });
 
 test('A last check after every pass plans again the strangers and speech the later passes wrote, and logs what is left', async () => {

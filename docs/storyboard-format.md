@@ -231,8 +231,13 @@ story, and each one hosts at most about one image in eight.
 ## Camera views
 
 A story place can have a layout (where its fixed things are) and two or three fixed camera views,
-from the treatment's `LAYOUTS` and `VIEWS` sections. The layout always goes into the place's picture
-and every frame there. The views are drawn only with the "camera views" option, off by default: in
+from the treatment's `LAYOUTS` and `VIEWS` sections. A symbolic place can have a layout too, but no
+views. When a place has several of one thing that differ, its layout says which is which: in the
+XEh0001b run, a hall whose "three open archways framing green terraced hills, blue sea waves, and
+cloud-filled sky" had no layout was drawn with hills in every archway, and a frame looking out at the
+sea put the sea in every one. The layout ("the left archway frames the green terraced hills, the
+middle one the blue sea, the right one open cloud-filled sky") goes into the place's picture and
+every frame, and the shot writer is told to say what each opening in view shows. The views are drawn only with the "camera views" option, off by default: in
 the first run, H3-Image kept the place picture's camera in every view, so the views added no angle
 and contradicted the frames that named them. Without it, a place with views has one picture, drawn
 from its first view (`Seen from the passenger seat: ... A wide view from there that shows as much of
@@ -244,7 +249,15 @@ side put the woman behind her desk facing the camera, though the desk faces the 
 prompt says the place picture is `from this frame's side ... with the camera on the same side of the
 place, only closer, wider, higher or lower as this frame needs`, and the export summary names the
 frames written from another view, to reset and rewrite. A place without views keeps "seen from the
-angle this frame needs".
+angle this frame needs", and the shot writer is told it has one wide picture too: never a reverse
+angle or a view from the far side looking back.
+
+A frame with people beside a pool, lake, sea, fountain or basin (in its still or in its place's
+description) adds `Nobody is in the water: each person stays on dry ground, stone or a deck beside
+it, with their legs and feet out of the water.`, unless its still puts someone in the water (wading,
+swimming, knee-deep, in the water). Told a man "sits upright on the stone edge facing the water", the
+image model sat him in the reflecting pool. The shot writer is also told to say what each person
+sits or stands on and where their legs are ("sits cross-legged on the paving beside the pool").
 
 With camera views on, when a clip's first frame is seen from one of them (the view the shot writer
 picked, else the one the frame's words name), the bundle:

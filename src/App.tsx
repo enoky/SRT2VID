@@ -598,14 +598,14 @@ export default function App() {
     };
   };
 
-  /** Gives the treatment's story places without one a layout and camera views, keeping everything else. */
+  /** Gives the treatment's story and symbolic places without one a layout (story places camera views too), keeping everything else. */
   const handleLayOutPlaces = async () => {
     const curRun = activeRunRef.current;
     if (!curRun?.treatment) return;
     const controller = new AbortController();
     abortRef.current = controller;
     setIsRunning(true);
-    setRunningLabel('Laying out the story places…');
+    setRunningLabel('Laying out the places…');
     try {
       const storyCues = getStoryCues(curRun.cues, curRun.brandingApplied, curRun.introCueEnd, curRun.outroCueStart);
       const locations = curRun.treatment.locations.map((l) => ({ ...l }));
@@ -622,7 +622,7 @@ export default function App() {
         await persistRunState({ ...latest, treatment: { ...latest.treatment, locations } }, activeClipsRef.current);
       }
     } catch (err: unknown) {
-      if (isAbortError(err)) appendLog('warn', 'Laying out the story places stopped.');
+      if (isAbortError(err)) appendLog('warn', 'Laying out the places stopped.');
       else appendLog('error', err instanceof Error ? err.message : String(err));
     } finally {
       abortRef.current = null;

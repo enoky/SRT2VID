@@ -2719,7 +2719,7 @@ export function buildSceneUserMessage(params: {
     // A first frame is seen from one of its story place's fixed views, so it matches that view's picture.
     const viewsField =
       firstFrames && setting && !open && (setting.views || []).length > 0
-        ? ` | views (give the key of the one the frame is seen from): ${setting.views!.map((v) => `${v.key} = ${v.name}`).join('; ')}`
+        ? ` | views (give the key of the one the frame is seen from): ${setting.views!.map((v) => `${v.key} = ${v.name}: ${fixedThingsOnly(v.camera)}`).join('; ')}`
         : '';
     // Who the planned images show. With images planned and nobody named, nobody is on screen.
     // A character the narration only names later stays off screen until then.

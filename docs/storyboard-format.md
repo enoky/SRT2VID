@@ -174,11 +174,18 @@ bundle is version 2.
 With place continuity on (the default), the first frame a scene draws in a place does not start
 afresh when an earlier scene already drew that place: it also gets the first frame the film made in
 that location (the same location ID, so not another visit to it), last in `image_refs`, with the
-line `<Picture N> is an earlier shot in this same place: the place and the things in it look
-exactly as they do there (the same fixtures, furniture, materials and colors, each where it is);
-keep its light unless this frame describes another; the people, their poses and the framing follow
-this frame, not that shot.` The first frame of a place is drawn from the reference pictures alone,
-so this adds at most one wave. A frame is never given both lines. The clips keep their own pictures: only the frames chain. Setting a frame aside in the
+line `<Picture N> is an earlier shot in this same place: the parts of the place this frame also
+shows look as they do there ...` (the exact wording is `SAME_PLACE_LINE` in `src/utils/storyboard.ts`: only the place
+carries over, never that shot's people or loose objects). The anchor is the first frame in the
+place that shows the place itself: a close-up, macro or overhead frame of a detail is passed over,
+and a bare emblem ground is never anchored. The anchor is drawn from the reference pictures alone,
+so this adds at most one wave. A frame is never given both lines.
+
+A place's layout tells left and right as a person in it sees them. When the writer chose one of the
+place's views for a frame, the frame prompt also carries that view's camera sentence (`This frame's
+camera: ...`), which says what the camera sees on each side, so a camera that faces the person does
+not mirror the room. The export summary names frames whose text puts a fixed thing on the other
+side than their view does. The clips keep their own pictures: only the frames chain. Setting a frame aside in the
 runner also sets aside the later frames drawn from it, unless that is unticked.
 
 ## Another visit to a place

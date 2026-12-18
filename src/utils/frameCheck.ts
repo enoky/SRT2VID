@@ -200,7 +200,7 @@ export const FRAME_CHECK_SYSTEM = [
   'poses or framing are not.',
   'For a reference picture: a place picture with any person or figure in it, or with things its prompt does not',
   'describe (trees, grass or a building on a bare ground, a meadow round water, plants or ivy in a room that has',
-  'none), is a remake prompt problem; a character sheet in clothes, accessories or props its prompt does not name',
+  'none, portholes, windows or gaps to the sky in a closed hold or cellar), is a remake prompt problem; a character sheet in clothes, accessories or props its prompt does not name',
   '(a sash, a cape, a hat, a bag), or with a second figure, is a remake identity problem; a sheet on a background',
   'that is not plain is a prompt problem.',
   'Describe each problem in one short sentence that says where in the frame it is.',

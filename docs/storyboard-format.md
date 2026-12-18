@@ -280,8 +280,17 @@ skin tones and golden light)" and "lush" grew trees on a bare plain, a meadow ro
 ivy in an office stairwell (XEh0001b), so every place picture and every frame drops the colour
 examples in brackets and the word "lush" (`placeStyle` in `src/utils/storyboard.ts`). A place
 picture or frame with nobody in it also drops the style's people, and a bare emblem ground its
-backgrounds. A picture whose own words set it at night (a frame's still, or a place's description)
-drops "but never dim or grey" (`styleForHour`), which lit night water like an afternoon. A
+backgrounds. A picture whose own words set it at night or in a dim, closed space (a frame's still,
+or a place's name and description) drops "but never dim or grey" (`styleForLight`), which lit night
+water like an afternoon and opened a battened ship's hold to the sky to light it.
+
+A closed place (a ship's hold, a cellar, a crypt, a cave) whose description names no window gets
+`The place has no windows, portholes or skylights, and no gaps to the sky in its walls or ceiling:
+its only daylight is the light described here.` in its picture and every frame there
+(`sealedPlaceLine`). In the XEh0001b run, a hold lit only by "a narrow seam of bright daylight
+slipping beneath a heavy timber hatch" came back with portholes down both sides and the sky between
+the deck planks, and every frame there copied them. New treatments are also told to name a closed
+place's openings and say it has no others. A
 character sheet says `They wear only the clothes and accessories named here, nothing added (no
 sash, scarf, cape, ...)`, listing the common ones its description does not name: the image model
 gave a plain tunic a blue sash and a teal cape, which then came and went between shots.

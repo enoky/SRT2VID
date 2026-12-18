@@ -87,7 +87,8 @@ import {
   isRef2vaModelType,
   locationSheetPrompt,
   placeStyle,
-  styleForHour,
+  sealedPlaceLine,
+  styleForLight,
   openingStill,
   writesFirstFrames,
   splitAudioSentence,
@@ -3351,8 +3352,8 @@ test('Emblem spaces: a plain ground drawn once and empty, outside the story, and
   assert.match(placeStyle(look, 'story', true), /realistic adult characters/);
   // "Never dim or grey" lit a night pond like an afternoon: a picture set at night loses it, and only then.
   assert.match(placeStyle(look, 'story'), /each scene keeps its own light, but never dim or grey$/);
-  assert.match(styleForHour(placeStyle(look, 'story'), 'A quiet street at night under one streetlamp.'), /warm rim light; each scene keeps its own light$/);
-  assert.equal(styleForHour(look, 'A dark oak desk by a sunny window.'), look);
+  assert.match(styleForLight(placeStyle(look, 'story'), 'A quiet street at night under one streetlamp.'), /warm rim light; each scene keeps its own light$/);
+  assert.equal(styleForLight(look, 'A dark oak desk by a sunny window.'), look);
   assert.doesNotMatch(sheet, /never dim/, 'black water under a night sky');
   // The image model draws the word: an "emblem ground" came back as a laurel crest.
   assert.doesNotMatch(sheet, /emblem/i);
@@ -3587,6 +3588,47 @@ test('Symbolic places get a layout too, which names what each of its differing p
   // The writer is told to say what each archway in view shows, and never to turn round.
   assert.match(SHOTS_FIRST_FRAME_RULES, /a frame that shows more than one of them says what each one in view shows, as the layout places them/);
   assert.match(SHOTS_FIRST_FRAME_RULES, /A setting with neither "views" nor "seen from" also has one picture[^\n]*never a reverse angle/);
+});
+
+test('A closed place with no window named stays closed, and its pictures may be dim', () => {
+  // XEh0001b: the battened hold came back with portholes down both sides and the sky between the deck planks, and
+  // every frame there copied them.
+  const hold = {
+    id: 'L11', name: "The Battened Ship's Hold", kind: 'symbolic' as const,
+    description: 'The timber-ribbed interior below deck of an old wooden sailing vessel with heavy oak beams, coiled hemp rope, and a narrow seam of bright daylight slipping beneath a heavy timber hatch overhead.',
+  };
+  const closed = 'The place has no windows, portholes or skylights, and no gaps to the sky in its walls or ceiling: its only daylight is the light described here.';
+  assert.equal(sealedPlaceLine(hold), closed);
+  const look = DEFAULT_STYLE_SETTINGS.look;
+  const sheet = locationSheetPrompt(hold, look);
+  assert.ok(sheet.includes(`overhead. ${closed} A wide eye-level view`), sheet);
+  assert.doesNotMatch(sheet, /never dim|sky blues/, 'nothing asks for a bright hold');
+  assert.match(sheet, /each scene keeps its own light\./);
+  // A closed place that names its windows keeps them; an open one gets nothing.
+  for (const open of [
+    { ...hold, description: 'A ship\'s hold below deck with a row of small portholes along the hull.' },
+    { ...hold, name: 'Vault of Poemandres', description: 'A domed stone chamber under the hill with tall arched windows.' },
+    { ...hold, name: 'Office', description: 'A light oak desk by a tall window.' },
+    { ...hold, name: 'Stair', kind: 'emblem' as const, description: 'A cave of black water.' },
+  ]) assert.equal(sealedPlaceLine(open), '', open.description);
+  assert.equal(sealedPlaceLine({ ...hold, name: 'Wine Cellar', description: 'A brick-vaulted wine cellar lit by one bare bulb.' }), closed);
+  // Its frames say so too, and drop "never dim".
+  const hermes = { id: 'C2', name: 'Hermes', tag: 'the student in the saffron tunic', appearance: 'A young man.', kind: 'recurring' } as unknown as Treatment['characters'][number];
+  const frame = buildFramePrompt(
+    'An establishing wide frame at eye level from the far end of the hold. The student in the saffron tunic sits on a coil of hemp rope, head bowed.',
+    [{ kind: 'character', character: hermes }, { kind: 'location', location: hold }],
+    look
+  );
+  assert.ok(frame.includes(closed), frame);
+  assert.doesNotMatch(frame, /never dim/);
+  assert.match(frame, /realistic adult characters/);
+  // A dim or night still drops it anywhere; a sunny one keeps it.
+  assert.doesNotMatch(styleForLight(look, 'A dim corridor with one lamp.'), /never dim/);
+  assert.equal(styleForLight(look, 'A bright kitchen at noon.'), look);
+  // New treatments describe a closed place's openings.
+  for (const system of [SYSTEM_LOOK, SYSTEM_MORE_PLACES]) {
+    assert.match(system, /A closed place \(a ship's hold, a cellar, a crypt, a cave\) names every opening it has and says it has no others/);
+  }
 });
 
 test('People beside water stay out of it unless the frame puts them in', () => {

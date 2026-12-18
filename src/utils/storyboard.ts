@@ -434,20 +434,41 @@ export function placeStyle(style: string, kind?: LocationKind, withPeople = fals
   return text.replace(/\s{2,}/g, ' ').replace(/\s+([,;.])/g, '$1').trim();
 }
 
-// A picture set at night or in the dark.
-const RE_DARK_HOUR = /\b(?:night(?:time|fall)?|midnight|moonlit|moonlight|starlit|starry|dusk|twilight|darkness|after dark|in the dark)\b/i;
+// A picture set at night, in the dark or in a dim, closed space.
+const RE_LOW_LIGHT =
+  /\b(?:night(?:time|fall)?|midnight|moonlit|moonlight|starlit|starry|dusk|twilight|darkness|after dark|in the dark|dim(?:ly)?|dim-lit|shadowy|windowless|unlit|below ?decks?|belowdecks|battened)\b/i;
 
 /**
- * The style for a picture whose own words set it at night: a style's "but never dim or grey" lit black water under
- * a night sky like an afternoon. The text is the frame's still, or a place's description.
+ * The style for a picture whose own words set it at night or in a dim, closed space: a style's "but never dim or
+ * grey" lit black water under a night sky like an afternoon, and gave a battened ship's hold rows of portholes and
+ * a ceiling open to the sky, to light it (XEh0001b). The text is the frame's still, or a place's name and description.
  */
-export function styleForHour(style: string, text: string): string {
-  if (!RE_DARK_HOUR.test(text || '')) return style;
+export function styleForLight(style: string, text: string): string {
+  if (!RE_LOW_LIGHT.test(text || '')) return style;
   return style
     .replace(/,?\s*(?:but\s+)?never\s+[^;,.]*?\b(?:dim|dark|grey|gray|gloomy|murky)\b[^;,.]*/gi, '')
     .replace(/\s{2,}/g, ' ')
     .replace(/\s+([,;.])/g, '$1')
     .trim();
+}
+
+// A closed space an image model opens to the sky unless told (a ship's hold gets portholes, a cellar windows), and
+// the words that say a place does have windows, which then stay.
+const RE_ENCLOSED =
+  /\b(?:below ?decks?|belowdecks|(?:ship'?s|cargo) hold|battened|windowless|sealed (?:room|chamber|hold|vault|cellar|cabin)|cellars?|crypts?|caves?|caverns?|tunnels?|bunkers?|dungeons?|catacombs?|underground)\b/i;
+const RE_WINDOWS =
+  /\b(?:windows?|windowpanes?|portholes?|skylights?|oculus|oculi|clerestor(?:y|ies)|glass (?:roof|ceiling|walls?|panels?)|panes?|shutters?|lattices?|grilles?)\b/i;
+
+/**
+ * For a closed space whose description names no window: the line that keeps it closed. The battened ship's hold,
+ * lit only by "a narrow seam of bright daylight slipping beneath a heavy timber hatch", was drawn with portholes down
+ * both sides and gaps to the sky between the deck planks, and every frame there copied them (XEh0001b).
+ */
+export function sealedPlaceLine(location?: Pick<TreatmentLocation, 'name' | 'description' | 'layout' | 'kind'>): string {
+  if (!location || location.kind === 'emblem') return '';
+  const text = `${location.name} ${location.description} ${location.layout || ''}`;
+  if (!RE_ENCLOSED.test(text) || RE_WINDOWS.test(text)) return '';
+  return 'The place has no windows, portholes or skylights, and no gaps to the sky in its walls or ceiling: its only daylight is the light described here.';
 }
 
 // Things that grow: kept off a bare emblem ground unless its description has them.
@@ -524,7 +545,7 @@ export function locationSheetPrompt(location: TreatmentLocation, visualStyle: st
   if (location.kind === 'emblem') {
     // A plain ground, drawn bare: the symbols arrive with each shot. Never "emblem" here: an image model reads the
     // word and paints a crest or a laurel wreath onto the ground.
-    const style = styleForHour(placeStyle(visualStyle, 'emblem'), location.description);
+    const style = styleForLight(placeStyle(visualStyle, 'emblem'), location.description);
     const bare = RE_GREENERY.test(location.description) ? '' : ' Nothing grows on it: no trees, grass or plants anywhere.';
     return [
       `A bare open ground, ${locationPhrase(location)}: ${endWithPeriod(withoutDoubledWords(withoutScreenContent(location.description)))}`,
@@ -535,10 +556,11 @@ export function locationSheetPrompt(location: TreatmentLocation, visualStyle: st
       .filter(Boolean)
       .join(' ');
   }
-  const style = styleForHour(placeStyle(visualStyle, location.kind), location.description);
+  const style = styleForLight(placeStyle(visualStyle, location.kind), `${location.name} ${location.description}`);
   return [
     `An empty view of ${locationPhrase(location)}: ${endWithPeriod(withoutDoubledWords(withoutScreenContent(location.description)))}`,
     location.layout?.trim() ? `Layout: ${endWithPeriod(location.layout)}` : '',
+    sealedPlaceLine(location),
     from
       ? `Seen ${from.name}: ${endWithPeriod(fixedThingsOnly(from.camera))} A wide view from there that shows as much of the place as that camera can, every seat empty, no people, no text.`
       : 'A wide eye-level view that shows the whole space, no people, no text.',
@@ -554,10 +576,11 @@ export function locationSheetPrompt(location: TreatmentLocation, visualStyle: st
  * the car driving home yesterday are one car: the design stays, the light and state follow this description.
  */
 export function samePlaceSheetPrompt(location: TreatmentLocation, original: TreatmentLocation, visualStyle: string): string {
-  const style = styleForHour(placeStyle(visualStyle, location.kind), location.description);
+  const style = styleForLight(placeStyle(visualStyle, location.kind), `${location.name} ${location.description}`);
   return [
     `<Picture 1> shows ${locationPhrase(original)}. Draw the same place on another visit, as ${locationPhrase(location)}: ${endWithPeriod(withoutDoubledWords(withoutScreenContent(location.description)))}`,
     `Keep the place itself: its design, every fixed thing in the same spot${location.layout?.trim() ? ` (${location.layout.trim().replace(/[.\s]+$/, '')})` : ''}, with the same materials and colors as in <Picture 1>. The light, the weather and the state of things follow this description, not <Picture 1>.`,
+    sealedPlaceLine(location),
     'A wide eye-level view that shows the whole space, no people, no text.',
     style ? `Visual style: ${endWithPeriod(style)}` : '',
     'The place is empty: no person, figure or face anywhere in the picture.',
@@ -597,12 +620,13 @@ export function viewSheetPrompt(
   visualStyle: string,
   characters: Pick<TreatmentCharacter, 'name' | 'tag'>[] = []
 ): string {
-  const style = styleForHour(placeStyle(visualStyle, location.kind), location.description);
+  const style = styleForLight(placeStyle(visualStyle, location.kind), `${location.name} ${location.description}`);
   return [
     `<Picture 1> is an overview of ${locationPhrase(location)} from one camera position.`,
     `Redraw the same place from a different camera position, seen ${view.name}: ${endWithPeriod(emptyViewCamera(view.camera, characters))}`,
     "The camera has moved and turned: do not keep <Picture 1>'s camera position, angle or framing. Things that were ahead of the old camera may now be beside or behind the new one, some of the place is out of view, and the things near the new camera are large in the frame.",
     `Keep the place itself: every fixed thing in the same spot${location.layout?.trim() ? ` (${location.layout.trim().replace(/[.\s]+$/, '')})` : ''}, with the same design, materials and colors as in <Picture 1>.`,
+    sealedPlaceLine(location),
     'Every seat empty, no people, no text.',
     style ? `Visual style: ${endWithPeriod(style)}` : '',
     'The place is empty: no person, figure or face anywhere in the picture.',
@@ -716,7 +740,7 @@ export function buildFramePrompt(
   const hands = !hasCast && RE_STILL_HANDS.test(still);
   // A place with nobody in it gets the place's style; people keep theirs, without the colour examples and "lush" that
   // would grow plants round them, and on a bare emblem ground without the backgrounds too.
-  const style = styleForHour(placeStyle(visualStyle, place?.kind, hasCast), still);
+  const style = styleForLight(placeStyle(visualStyle, place?.kind, hasCast), `${still} ${sealedPlaceLine(place) ? 'windowless' : ''}`);
   return [
     ...pictures,
     `${pictures.length > 0 ? 'A new picture made from these' : 'A picture'}: a single still frame, the opening moment of a film shot. ${endWithPeriod(still)}`,
@@ -727,6 +751,7 @@ export function buildFramePrompt(
         ? `Layout of the place, with left and right as a person in it sees them: ${endWithPeriod(place.layout)} This frame's camera: ${endWithPeriod(fixedThingsOnly(camera.camera))} Left and right in the picture are the camera's.`
         : `Layout of the place: ${endWithPeriod(place.layout)}`
       : '',
+    sealedPlaceLine(place),
     hasCast
       ? `Every object sits where it belongs in the space and the camera angle is physically possible; people are posed naturally, mid-action.${outOfWaterLine(still, place) ? ` ${outOfWaterLine(still, place)}` : ''}`
       : hands

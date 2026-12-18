@@ -63,6 +63,8 @@ export interface FrameGridSpec {
   modelFamilyPrefix: string;
   /** Video width and height must be multiples of this */
   resolutionStep: number;
+  /** The video model's name as the planners and the shot writer are told it ("LTX 2.5", "MiniMax H3"). */
+  promptName: string;
 }
 
 export interface CutSettings {

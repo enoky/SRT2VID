@@ -11,9 +11,11 @@ import {
   Square,
   Trash2,
   MapPin,
+  Wrench,
 } from 'lucide-react';
 import type { ClipRecord, RunRecord } from '../types';
 import { placeShareWarnings, poseTagWarnings, serializeTreatment, standInWarnings } from '../utils/treatment';
+import { promptReadiness } from '../utils/repair';
 import { HelpPopover } from './HelpPopover';
 
 interface WriteTabProps {
@@ -27,6 +29,8 @@ interface WriteTabProps {
   onStop: () => void;
   onResetUnedited: () => void;
   onRecheckAll: () => void;
+  /** Writes every AI-written clip a rule still blocks again, keeping the better version. */
+  onRepairFlagged: () => void;
   onSaveTreatmentText: (text: string) => { ok: boolean; message: string };
   onClearTreatment: () => void;
   /** Gives the story places without one a layout and camera views, keeping the rest of the treatment. */
@@ -44,6 +48,7 @@ export function WriteTab({
   onStop,
   onResetUnedited,
   onRecheckAll,
+  onRepairFlagged,
   onSaveTreatmentText,
   onClearTreatment,
   onLayOutPlaces,
@@ -71,6 +76,8 @@ export function WriteTab({
   useEffect(() => {
     setTreatmentFeedback({ kind: 'idle', message: '' });
   }, [run?.id]);
+
+  const readiness = useMemo(() => promptReadiness(clips), [clips]);
 
   if (!run) {
     return (
@@ -197,6 +204,19 @@ export function WriteTab({
             Re-check every prompt
           </button>
 
+          {readiness.repairable > 0 && (
+            <button
+              type="button"
+              disabled={isRunning || !run.treatment}
+              onClick={onRepairFlagged}
+              title="Writes each AI-written clip that a rule still blocks again, showing the writer its text and its problems, and keeps the new version only when it is better. Hand-edited clips are never touched."
+              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-lg border border-[#C5A059]/60 bg-[#C5A059]/10 hover:bg-[#C5A059]/20 disabled:opacity-50 px-4 py-2.5 text-sm font-medium text-[#7A5B1F] dark:text-[#DFC180] transition-colors whitespace-nowrap shrink-0"
+            >
+              <Wrench className="h-4 w-4" aria-hidden="true" />
+              Repair {readiness.repairable} flagged clip{readiness.repairable === 1 ? '' : 's'}
+            </button>
+          )}
+
           {placesToLayOut > 0 && (
             <button
               type="button"
@@ -252,6 +272,44 @@ export function WriteTab({
             />
           </div>
         </div>
+
+        {/* Readiness: how close the prompts are to a clean export, and what stands in the way */}
+        {readiness.total > 0 && readiness.unwritten < readiness.total && (
+          <div
+            role="status"
+            className={`mt-4 flex items-start gap-2 rounded-lg px-3.5 py-2.5 text-sm ${
+              readiness.ready === readiness.total
+                ? 'border border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
+                : 'border border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+            }`}
+          >
+            {readiness.ready === readiness.total ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+            ) : (
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+            )}
+            <span>
+              {readiness.ready === readiness.total
+                ? `Every story clip is ready to render (${readiness.clean} of ${readiness.total} without a warning).`
+                : `${readiness.ready} of ${readiness.total} story clips are ready to render (${readiness.percent}%). ${[
+                    readiness.unwritten > 0 ? `${readiness.unwritten} not written yet` : '',
+                    readiness.failed > 0 ? `${readiness.failed} failed (Write the prompts tries them again)` : '',
+                    readiness.withErrors > 0
+                      ? `${readiness.withErrors} blocked by a rule (${readiness.topErrors
+                          .slice(0, 3)
+                          .map((e) => `${e.rule} ×${e.count}`)
+                          .join(', ')})${
+                          readiness.withErrors > readiness.repairable
+                            ? `, ${readiness.withErrors - readiness.repairable} of them hand-edited, to fix on the Clips tab`
+                            : ''
+                        }`
+                      : '',
+                  ]
+                    .filter(Boolean)
+                    .join('; ')}.`}
+            </span>
+          </div>
+        )}
 
         {/* Usage line */}
         <div className="mt-4 pt-3.5 border-t border-[#EAE5DA] dark:border-[#26232C] flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm font-mono-tabular text-[#57534E] dark:text-[#B8B0A3]">

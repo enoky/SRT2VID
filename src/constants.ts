@@ -38,6 +38,7 @@ export const FRAME_GRIDS: Record<FrameGridId, FrameGridSpec> = {
     defaultModelType: 'ltx2_25_22B_distilled',
     modelFamilyPrefix: 'ltx2',
     resolutionStep: 64,
+    promptName: 'LTX 2.5',
   },
   minimax_h3: {
     id: 'minimax_h3',
@@ -49,10 +50,22 @@ export const FRAME_GRIDS: Record<FrameGridId, FrameGridSpec> = {
     defaultModelType: 'minimax_h3_fl2va',
     modelFamilyPrefix: 'minimax_h3',
     resolutionStep: 32,
+    promptName: 'MiniMax H3',
   },
 };
 
 export const DEFAULT_FRAME_GRID: FrameGridId = 'ltx2';
+
+/**
+ * The planners' and the shot writer's instructions name the video model that renders the clips. They are written
+ * for the default grid's model; a run on another grid gets the same instructions naming its own model, so a
+ * MiniMax H3 run is never told it writes for LTX.
+ */
+export function forVideoModel(system: string, frameGrid?: FrameGridId): string {
+  const base = FRAME_GRIDS[DEFAULT_FRAME_GRID].promptName;
+  const name = (FRAME_GRIDS[frameGrid ?? DEFAULT_FRAME_GRID] ?? FRAME_GRIDS[DEFAULT_FRAME_GRID]).promptName;
+  return name === base ? system : system.split(base).join(name);
+}
 
 export const MIN_FRAMES = FRAME_GRIDS.ltx2.minFrames;
 export const MAX_FRAMES = FRAME_GRIDS.ltx2.maxFrames;
@@ -793,8 +806,8 @@ Answer with one JSON object and nothing else:
 with exactly one entry per clip listed, in the order listed; leave "view" out when the clip lists no views.`;
 
 /** The shot writer's instructions: with first frames, the answer carries a frame and a motion prompt per clip. */
-export function shotsSystemPrompt(firstFrames = false): string {
-  return firstFrames ? `${SYSTEM_SHOTS.slice(0, -SHOTS_ANSWER.length)}${SHOTS_FIRST_FRAME_RULES}` : SYSTEM_SHOTS;
+export function shotsSystemPrompt(firstFrames = false, frameGrid?: FrameGridId): string {
+  return forVideoModel(firstFrames ? `${SYSTEM_SHOTS.slice(0, -SHOTS_ANSWER.length)}${SHOTS_FIRST_FRAME_RULES}` : SYSTEM_SHOTS, frameGrid);
 }
 
 export const SAMPLE_SRT_20 = `1

@@ -307,7 +307,7 @@ export function issues(prompt: string, seconds: number): ClipIssue[] {
     result.push({
       rule: 'tag_format',
       severity: 'error',
-      message: `Write LTX 2.5 prompts as flowing prose without label headers ("${tagMatch[1]}:").`,
+      message: `Write the prompt as flowing prose without label headers ("${tagMatch[1]}:").`,
     });
   }
 

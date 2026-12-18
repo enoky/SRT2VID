@@ -2789,11 +2789,17 @@ export function buildSceneUserMessage(params: {
   });
   sections.push(clipLines.join('\n'));
 
-  // 11. Rewrite section
+  // 11. Rewrite section: each clip's problems with the text that has them, since the writer keeps no memory of it.
   if (rewriteProblems && rewriteProblems.size > 0) {
-    const rewriteLines = ['REWRITE ONLY THESE CLIPS, fixing the problems listed, and return only them:'];
+    const rewriteLines = [
+      'REWRITE ONLY THESE CLIPS, fixing the problems listed, and return only them. Each is shown as it was written: keep what works in it, change what the problems name, and introduce no new problem.',
+    ];
+    const written = new Map(sceneClips.map((c) => [c.index, c]));
     for (const [clipIdx, problems] of rewriteProblems.entries()) {
       rewriteLines.push(`clip ${clipIdx}: ${problems.join('; ')}`);
+      const was = written.get(clipIdx);
+      if (was?.writtenForFirstFrame && was.framePrompt?.trim()) rewriteLines.push(`  its frame as written: ${was.framePrompt.trim()}`);
+      if (was?.prompt.trim()) rewriteLines.push(`  its prompt as written: ${was.prompt.trim()}`);
     }
     sections.push(rewriteLines.join('\n'));
   }

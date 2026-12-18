@@ -683,6 +683,25 @@ export function showsThePlace(still: string): boolean {
   return !RE_CLOSE_FRAME.test(opening);
 }
 
+/**
+ * A close or overhead still without "establishing", which the image model reads as a wide shot: "An establishing
+ * close-up at the water's edge" came out as the whole beach (XEh0001b). A wide still keeps the word.
+ */
+export function withoutEstablishingClose(still: string): string {
+  if (showsThePlace(still)) return still;
+  const [opening, ...rest] = still.split(/(?<=[.!?])\s+/);
+  if (!/\bestablishing\b/i.test(opening)) return still;
+  const fixed = opening
+    .replace(/\b(an?)\s+establishing\s+(\S)/i, (_m, article: string, next: string) => {
+      const a = /^[aeiou]/i.test(next) ? 'an' : 'a';
+      return `${article[0] === 'A' ? a.charAt(0).toUpperCase() + a.slice(1) : a} ${next}`;
+    })
+    .replace(/^establishing\s+(\S)/i, (_m, next: string) => next.toUpperCase())
+    .replace(/\bestablishing\s+(?=(?:[\w'-]+\s+){0,3}?(?:close-?up|close shot|macro|insert|detail|overhead|top-down|bird's-eye|shot|frame|view)\b)/gi, '')
+    .replace(/\s{2,}/g, ' ');
+  return [fixed, ...rest].join(' ');
+}
+
 const SIDE_STOP = new Set(['looking', 'toward', 'towards', 'straight', 'stands', 'camera', 'height', 'across', 'along', 'beside', 'behind', 'under', 'above', 'below', 'right', 'there', 'their', 'where', 'which']);
 
 /**
@@ -704,12 +723,13 @@ export function sideConflicts(still: string, view: Pick<LocationView, 'camera'>)
 }
 
 export function buildFramePrompt(
-  still: string,
+  rawStill: string,
   subjects: Subject[],
   visualStyle: string,
   previousFrame: boolean | 'place' = false,
   camera?: Pick<LocationView, 'camera'>
 ): string {
+  const still = withoutEstablishingClose(rawStill);
   const pictures = subjects.map((subject, i) => {
     const picture = `<Picture ${i + 1}>`;
     if (subject.character) {

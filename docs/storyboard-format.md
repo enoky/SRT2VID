@@ -259,6 +259,13 @@ swimming, knee-deep, in the water). Told a man "sits upright on the stone edge f
 image model sat him in the reflecting pool. The shot writer is also told to say what each person
 sits or stands on and where their legs are ("sits cross-legged on the paving beside the pool").
 
+A close, macro or overhead still loses the word "establishing" from its opening
+(`withoutEstablishingClose`): the image model reads it as a wide shot, and "An establishing close-up
+at the water's edge" came out as the whole beach. The shot writer is told to call only a wide frame
+establishing, and to size each small thing in a close frame against a hand ("a toy boat the length
+of a hand"): told only "a small carved wooden boat beside a chair", the model drew the boat as big as
+the chair.
+
 With camera views on, when a clip's first frame is seen from one of them (the view the shot writer
 picked, else the one the frame's words name), the bundle:
 

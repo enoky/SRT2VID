@@ -2758,7 +2758,7 @@ export function buildSceneUserMessage(params: {
   if (recentOpenings && recentOpenings.length > 0) {
     sections.push(
       [
-        'HOW THE LAST PROMPTS BEGAN (begin each prompt here differently from these and from each other; only a scene\'s first clip may call its frame "establishing")',
+        'HOW THE LAST PROMPTS BEGAN (begin each prompt here differently from these and from each other; only a scene\'s first clip may call its frame "establishing", and only a wide frame: never an "establishing close-up")',
         ...recentOpenings.map((line) => `- ${line}`),
       ].join('\n')
     );

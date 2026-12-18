@@ -32,6 +32,7 @@ import {
   clipCast,
   clipSettingFor,
   expandIdsInImage,
+  fixedThingsOnly,
   isOpenSetting,
   locationNamedIn,
   locationPhrase,
@@ -575,11 +576,47 @@ export function frameStill(clip: Pick<ClipRecord, 'prompt' | 'framePrompt' | 'wr
  * is who and where, what stays of each, then the whole still described as it should look.
  */
 /** The line of a frame's earlier-frame picture: the previous shot of its scene, or an earlier scene's shot in its place. */
-export const PREVIOUS_SHOT_LINE = 'is the previous shot of this scene: carry over clothes, props and their state; keep its light unless this frame describes another; not its framing.';
+export const PREVIOUS_SHOT_LINE =
+  'is the previous shot of this scene: carry over clothes, props and their state; keep its light unless this frame describes another; not its framing. A person or loose object of that shot that this frame does not describe stays out of it.';
 export const SAME_PLACE_LINE =
-  'is an earlier shot in this same place: the place and the things in it look exactly as they do there (the same fixtures, furniture, materials and colors, each where it is); keep its light unless this frame describes another; the people, their poses and the framing follow this frame, not that shot.';
+  'is an earlier shot in this same place: the parts of the place this frame also shows look as they do there (the same walls, fixtures, furniture, materials and colors, each where it is); keep its light unless this frame describes another. Only the place carries over: its people and loose objects appear here only if this frame describes them, and the poses and framing follow this frame.';
 
-export function buildFramePrompt(still: string, subjects: Subject[], visualStyle: string, previousFrame: boolean | 'place' = false): string {
+// A frame that shows a detail, not the place: no anchor for how the place looks on a later visit.
+const RE_CLOSE_FRAME = /\b(?:close-?up|close shot|macro|insert|detail shot|overhead|top-down|bird's-eye)\b/i;
+
+/** Whether a still shows enough of its place to stand for it later: its opening names no close or overhead framing. */
+export function showsThePlace(still: string): boolean {
+  const opening = still.split(/(?<=[.!?])\s+/)[0] || '';
+  return !RE_CLOSE_FRAME.test(opening);
+}
+
+const SIDE_STOP = new Set(['looking', 'toward', 'towards', 'straight', 'stands', 'camera', 'height', 'across', 'along', 'beside', 'behind', 'under', 'above', 'below', 'right', 'there', 'their', 'where', 'which']);
+
+/**
+ * The fixed things a frame puts on the other side than its camera view does ("the window on the left" in a frame seen
+ * from a view that has the window on its right): the writer took the side from the layout, which is told as a
+ * person in the place sees it, though the camera faces that person. Empty when the frame agrees or names no side.
+ */
+export function sideConflicts(still: string, view: Pick<LocationView, 'camera'>): string[] {
+  const found: string[] = [];
+  const clauses = still.toLowerCase().split(/[.;,]|\bwhile\b|\bwith\b(?! slatted)/);
+  for (const m of view.camera.toLowerCase().matchAll(/((?:[a-z'-]+ ){1,6})(?:on|at|to|along) the (left|right)\b/g)) {
+    const side = m[2];
+    const other = side === 'left' ? 'right' : 'left';
+    const words = m[1].split(/\s+/).filter((w) => w.length >= 5 && !SIDE_STOP.has(w));
+    const thing = words.find((w) => clauses.some((c) => new RegExp(`\\b${w}\\b`).test(c) && new RegExp(`\\b${other}\\b`).test(c) && !new RegExp(`\\b${side}\\b`).test(c)));
+    if (thing && !found.includes(thing)) found.push(thing);
+  }
+  return found;
+}
+
+export function buildFramePrompt(
+  still: string,
+  subjects: Subject[],
+  visualStyle: string,
+  previousFrame: boolean | 'place' = false,
+  camera?: Pick<LocationView, 'camera'>
+): string {
   const pictures = subjects.map((subject, i) => {
     const picture = `<Picture ${i + 1}>`;
     if (subject.character) {
@@ -608,7 +645,13 @@ export function buildFramePrompt(still: string, subjects: Subject[], visualStyle
   return [
     ...pictures,
     `${pictures.length > 0 ? 'A new picture made from these' : 'A picture'}: a single still frame, the opening moment of a film shot. ${endWithPeriod(still)}`,
-    place?.layout?.trim() ? `Layout of the place: ${endWithPeriod(place.layout)}` : '',
+    // The layout tells left and right as a person in the place sees them. A camera that faces that person sees the
+    // sides swapped, so with a view chosen the frame is also told what this camera sees, which settles the sides.
+    place?.layout?.trim()
+      ? camera?.camera.trim()
+        ? `Layout of the place, with left and right as a person in it sees them: ${endWithPeriod(place.layout)} This frame's camera: ${endWithPeriod(fixedThingsOnly(camera.camera))} Left and right in the picture are the camera's.`
+        : `Layout of the place: ${endWithPeriod(place.layout)}`
+      : '',
     hasCast
       ? 'Every object sits where it belongs in the space and the camera angle is physically possible; people are posed naturally, mid-action.'
       : hands
@@ -629,6 +672,16 @@ export function buildFramePrompt(still: string, subjects: Subject[], visualStyle
  * spent: prompts that describe a person in words beside their picture, shots not written as a frame and a motion,
  * and options that are off.
  */
+function swappedSideNotes(swapped: Array<{ clip: ClipRecord; things: string[] }>): string[] {
+  if (swapped.length === 0) return [];
+  const ids = swapped.map((x) => x.clip.index);
+  const shown = ids.length > 8 ? `${ids.slice(0, 8).join(', ')} and ${ids.length - 8} more` : ids.join(', ');
+  const things = [...new Set(swapped.flatMap((x) => x.things))].slice(0, 3).join(', ');
+  return [
+    `${ids.length} first frame${ids.length === 1 ? '' : 's'} (clip${ids.length === 1 ? '' : 's'} ${shown}) put${ids.length === 1 ? 's' : ''} a fixed thing (${things}) on the other side than the camera view chosen for ${ids.length === 1 ? 'it' : 'them'} sees it, so the place can come out mirrored between shots. Regenerate ${ids.length === 1 ? 'that clip' : 'those clips'} on the Write tab.`,
+  ];
+}
+
 function consistencyNotes(
   clips: ClipRecord[],
   plans: Array<{ characters: TreatmentCharacter[]; location?: TreatmentLocation }>,
@@ -761,6 +814,7 @@ export function buildStoryboard(
   // The first frame the film draws in each place: a later scene's first frame there is drawn from it too, so the
   // place looks the same on every return. One step deep, so it adds at most one wave to the frames stage.
   const firstFrameIn = new Map<string, string>();
+  const swappedSides: Array<{ clip: ClipRecord; things: string[] }> = [];
 
   const videoTasks: StoryboardTask[] = clips.map((clip, i) => {
     const queueId = startId + i;
@@ -816,11 +870,17 @@ export function buildStoryboard(
       const after = settings.continuityFrames && placeKey ? lastFrameIn.get(placeKey) : undefined;
       // With no earlier shot of this scene here, the film's first shot in this place (not another visit to it,
       // which has its own light and state).
-      const earlier = !after && settings.placeContinuity && placeKey && location ? firstFrameIn.get(location.id) : undefined;
+      // Not on a bare emblem ground, which has nothing to keep but what each frame puts on it.
+      const earlier =
+        !after && settings.placeContinuity && placeKey && location && location.kind !== 'emblem' ? firstFrameIn.get(location.id) : undefined;
+      const still = frameStill(clip);
+      // The view the writer chose for the frame, when the place still has it: it says what the camera sees on each side.
+      const camera = location && clip.view ? (location.views || []).find((v) => v.key === clip.view) : undefined;
+      if (camera && sideConflicts(still, camera).length > 0) swappedSides.push({ clip, things: sideConflicts(still, camera) });
       const carried = after ?? earlier;
       const refs = [...subjects.map(refOf), ...(carried ? [`@${carried}`] : [])];
       const frameParams: Record<string, unknown> = {
-        ...imageParams(buildFramePrompt(exactText(frameStill(clip)), subjects, visualStyle, after ? true : earlier ? 'place' : false), exportSettings.resolution),
+        ...imageParams(buildFramePrompt(exactText(still), subjects, visualStyle, after ? true : earlier ? 'place' : false, camera), exportSettings.resolution),
         // Edit on the exact output size: the frame must match the video it starts.
         video_prompt_type: refs.length > 0 ? 'I' : '',
       };
@@ -828,7 +888,9 @@ export function buildStoryboard(
       if (after) continuityFrames += 1;
       if (earlier) placeFrames += 1;
       if (placeKey) lastFrameIn.set(placeKey, key);
-      if (placeKey && location && !firstFrameIn.has(location.id)) firstFrameIn.set(location.id, key);
+      // The first frame that shows the place itself: a close-up of a cup on its table says little of the room, and
+      // its loose things are not the place's.
+      if (placeKey && location && !firstFrameIn.has(location.id) && showsThePlace(still)) firstFrameIn.set(location.id, key);
       frameTasks.push({
         key,
         label: `First frame of clip ${clip.index} (cues ${clip.firstCue}-${clip.lastCue})`,
@@ -918,7 +980,7 @@ export function buildStoryboard(
       firstFrames: frameTasks.length,
       continuityFrames,
       placeFrames,
-      consistencyNotes: consistencyNotes(clips, plans, settings),
+      consistencyNotes: [...consistencyNotes(clips, plans, settings), ...swappedSideNotes(swappedSides)],
       viewReferences: viewTasks.length,
     },
   };

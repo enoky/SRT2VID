@@ -26,6 +26,7 @@ import {
   SYSTEM_PLACE_LAYOUTS,
   SYSTEM_SCENES,
   SYSTEM_SHOTS,
+  SHOTS_FIRST_FRAME_RULES,
   shotsSystemPrompt,
 } from '../constants';
 import type { AskJsonFn, ClipRecord, RunRecord, Treatment } from '../types';
@@ -92,6 +93,8 @@ import {
   characterSheetStyle,
   characterSheetPrompt,
   buildFramePrompt,
+  showsThePlace,
+  sideConflicts,
 } from './storyboard';
 import {
   buildSceneUserMessage,
@@ -2924,7 +2927,7 @@ test('Continuity: each frame is also drawn from the previous frame of its scene,
   );
   assert.equal(summary.placeFrames, 1);
   const returned = String(frames[3].params.prompt);
-  assert.match(returned, /<Picture 3> is an earlier shot in this same place: the place and the things in it look exactly as they do there/);
+  assert.match(returned, /<Picture 3> is an earlier shot in this same place: the parts of the place this frame also shows look as they do there .*Only the place carries over: its people and loose objects appear here only if this frame describes them/);
   assert.doesNotMatch(returned, /previous shot of this scene/);
   const noPlace = buildStoryboard(
     run,
@@ -2943,7 +2946,7 @@ test('Continuity: each frame is also drawn from the previous frame of its scene,
   assert.deepEqual(buildStoryboard(run, tight, DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS).summary.consistencyNotes, []);
   assert.ok(noPlace.summary.consistencyNotes.some((n) => /returns to a place/.test(n)));
   const second = String(frames[1].params.prompt);
-  assert.match(second, /<Picture 3> is the previous shot of this scene: carry over clothes, props and their state; keep its light unless this frame describes another; not its framing\./);
+  assert.match(second, /<Picture 3> is the previous shot of this scene: carry over clothes, props and their state; keep its light unless this frame describes another; not its framing\. A person or loose object of that shot that this frame does not describe stays out of it\./);
   assert.doesNotMatch(String(frames[0].params.prompt), /previous shot/);
   // The clips keep their own pictures: only the frames chain.
   assert.deepEqual(stageOf(storyboard, 'video').tasks[1].params.image_refs, ['@char_C1', '@loc_L1']);
@@ -3075,7 +3078,8 @@ test('Camera views: a story place keeps one layout, its views are drawn from its
   const clip1 = sceneClip(1, 1, 1, 'The woman in the trench coat grips the wheel.');
   const msg = buildSceneUserMessage({ treatment: t, scene: scenes[0], sceneClips: [clip1], firstFrames: true });
   assert.match(msg, /LOCATION\nParked Car Interior \[story place\]: Cutout car cabin[^\n]*Layout: The driver's seat on the left with the steering wheel directly in front of it\./);
-  assert.match(msg, /\| views \(give the key of the one the frame is seen from\): passenger = from the passenger seat; windshield = through the windshield \|/);
+  assert.match(msg, /\| views \(give the key of the one the frame is seen from\): passenger = from the passenger seat: [^;|]+; windshield = through the windshield: [^;|]+ \|/);
+  assert.match(SHOTS_FIRST_FRAME_RULES, /a camera that faces that person sees the two sides swapped/);
   assert.doesNotMatch(buildSceneUserMessage({ treatment: t, scene: scenes[0], sceneClips: [clip1] }), /\| views/);
   assert.deepEqual(clipSettingViews(clip1, t).map((v) => v.key), ['passenger', 'windshield']);
 
@@ -3116,7 +3120,7 @@ test('Camera views: a story place keeps one layout, its views are drawn from its
   const [frame] = stageOf(storyboard, 'frames').tasks;
   assert.deepEqual(frame.params.image_refs, ['@char_C1', '@loc_L1_windshield']);
   assert.match(String(frame.params.prompt), /<Picture 2> shows the Parked Car Interior seen through the windshield: keep its layout, fixtures, materials and colors, and frame the picture from this same viewpoint\./);
-  assert.match(String(frame.params.prompt), /Layout of the place: The driver's seat on the left with the steering wheel directly in front of it\./);
+  assert.match(String(frame.params.prompt), /Layout of the place, with left and right as a person in it sees them: The driver's seat on the left with the steering wheel directly in front of it\. This frame's camera: .*Left and right in the picture are the camera's\./);
   assert.deepEqual(stageOf(storyboard, 'video').tasks[0].params.image_refs, ['@char_C1', '@loc_L1_windshield']);
 
   // Without the writer's pick, the frame's words choose the view, else the place's own picture is used.
@@ -4017,3 +4021,34 @@ test('A place\'s name loses a kind written into it, and its description loses pa
   assert.equal(withoutPassingStates('A bronze bob swinging from the vault above the unmoving pool.'), 'A bronze bob hanging from the vault above the pool.');
 });
 
+
+test('Place continuity: a close-up or a bare emblem ground is no anchor, and a frame is told what its camera sees on each side', () => {
+  assert.equal(showsThePlace('High-angle overhead shot looking down onto a stone bench. A cloth and a toy rest on it.'), false);
+  assert.equal(showsThePlace('Tight macro close-up of a teacup.'), false);
+  assert.equal(showsThePlace('A distant eye-level establishing frame looks across the garden. A close-up would miss it.'), true);
+
+  const garden = { id: 'L1', name: 'The Walled Garden', kind: 'symbolic' as const, description: 'A stone-walled garden with a fountain.' };
+  const mist = { id: 'L2', name: 'The Mist Plain', kind: 'emblem' as const, description: 'Pale mist over grey ground.' };
+  const scenes: Treatment['scenes'] = [1, 2, 3, 4, 5, 6].map((n) => ({ number: n, first_cue: n, last_cue: n, location: n % 2 ? 'L1' : 'L2', characters: [], idea: 'x' }));
+  const base = idTreatment({ 1: 'In L1, a toy on a bench.', 2: 'In L2, a cradle in mist.', 3: 'In L1, the garden.', 4: 'In L2, a leaf in mist.', 5: 'In L1, the fountain.', 6: 'In L2, a balance.' }, scenes);
+  const t = { ...base, locations: [garden, mist] };
+  const run = { id: 'r', name: 'g', srtFileName: 'g.srt', treatment: t, cutSettings: { ...DEFAULT_CUT_SETTINGS, frameGrid: 'minimax_h3' as const } } as unknown as RunRecord;
+  const stills = ['Overhead shot of a toy on a stone bench.', 'Wide frame of a cradle in pale mist.', 'A wide establishing frame of the walled garden.', 'Wide frame of a leaf in mist.', 'An eye-level medium shot of the fountain.', 'Wide frame of a brass balance.'];
+  const clips = stills.map((still, i) => ({ ...sceneClip(i + 1, i + 1, i + 1, 'Light shifts slowly.'), framePrompt: still, writtenForFirstFrame: true }));
+  const { storyboard, summary } = buildStoryboard(run, clips, DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS);
+  assert.deepEqual(
+    stageOf(storyboard, 'frames').tasks.map((task) => task.params.image_refs),
+    [['@loc_L1'], ['@loc_L2'], ['@loc_L1'], ['@loc_L2'], ['@loc_L1', '@frame_clip0003'], ['@loc_L2']],
+    'the overhead toy shot anchors nothing, the wide garden frame does, and the emblem ground is never anchored'
+  );
+  assert.equal(summary.placeFrames, 1);
+
+  // A camera facing the desk sees the window on its right; a frame that copies the layout's left is named.
+  const front = { camera: 'The camera stands across the desk, looking toward the desk chair and the tall window with slatted blinds on the right.' };
+  assert.deepEqual(sideConflicts('A wide shot faces the desk. A fern sits at the far left corner beside a tall window with slatted blinds.', front), ['window']);
+  assert.deepEqual(sideConflicts('A wide shot faces the desk, the tall window on the right.', front), []);
+  assert.deepEqual(sideConflicts('A wide shot faces the desk.', front), []);
+  const desk = { id: 'L1', name: 'The Desk', kind: 'story' as const, description: 'A desk.', layout: 'A window along the left wall.' };
+  const prompt = buildFramePrompt('A wide shot faces the desk.', [{ kind: 'location', location: desk }], '', false, front);
+  assert.match(prompt, /Layout of the place, with left and right as a person in it sees them: A window along the left wall\. This frame's camera: The camera stands across the desk.* on the right\. Left and right in the picture are the camera's\./);
+});

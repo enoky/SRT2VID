@@ -12,7 +12,7 @@ import {
   resultKey,
   type FrameVerdict,
 } from './frameCheck';
-import type { Storyboard } from './storyboard';
+import { SAME_PLACE_LINE, type Storyboard } from './storyboard';
 
 const storyboard: Storyboard = {
   format: 'srt2vid-storyboard',
@@ -94,6 +94,10 @@ test('frames carry their pictures in prompt order, labelled from their tasks', (
   ]);
   assert.match(frames[1].pictures[2].label, /^the previous shot of this scene \(First frame of clip 1/);
   assert.deepEqual(frames[2].pictures, []);
+  // A frame of a later scene drawn from the first frame made in its place is labelled as that, not as a previous shot.
+  const back: Storyboard = JSON.parse(JSON.stringify(storyboard));
+  back.stages[1].tasks[1].params.prompt = `<Picture 3> ${SAME_PLACE_LINE}\nLena turns.`;
+  assert.match(framesToCheck(back)[1].pictures[2].label, /^an earlier shot in this same place \(First frame of clip 1/);
   assert.equal(frames[0].narration, 'She waited.');
 });
 

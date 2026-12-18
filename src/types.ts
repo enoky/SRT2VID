@@ -168,6 +168,11 @@ export interface StoryboardSettings {
    */
   continuityFrames: boolean;
   /**
+   * Give the first frame a scene draws in a place the first frame the film drew in that place (an earlier scene's),
+   * so the place and its things look the same each time the film returns to it. Missing on older settings: on.
+   */
+  placeContinuity: boolean;
+  /**
    * Draw each story place from its fixed camera views (a views stage, edited from the place's picture with the
    * camera moved), and give a frame the view it is seen from. Off: a frame gets the place's own picture and its
    * own words set the camera. Off by default: H3-Image kept the place picture's angle in every view.

@@ -1,4 +1,4 @@
-import { STORYBOARD_FILE, STORYBOARD_FORMAT, type Storyboard, type StoryboardTask } from './storyboard';
+import { SAME_PLACE_LINE, STORYBOARD_FILE, STORYBOARD_FORMAT, type Storyboard, type StoryboardTask } from './storyboard';
 
 /**
  * Checking the first frames before the video stage. The runner pauses after the frames; each frame takes seconds to
@@ -93,7 +93,7 @@ export function framesToCheck(storyboard: Storyboard): FrameToCheck[] {
     pictures: placeholderKeys(task.params.image_refs).map((key) => ({
       key,
       label: key.startsWith('frame_')
-        ? `the previous shot of this scene (${tasks.get(key)?.label ?? key})`
+        ? `${String(task.params.prompt ?? '').includes(SAME_PLACE_LINE) ? 'an earlier shot in this same place' : 'the previous shot of this scene'} (${tasks.get(key)?.label ?? key})`
         : tasks.get(key)?.label ?? key,
     })),
   }));
@@ -163,6 +163,9 @@ export const FRAME_CHECK_SYSTEM = [
   'a viewer would not notice in motion. Ignore what a shot description cannot settle, such as an exact shade.',
   'A picture named as the previous shot of the scene is there to carry over clothes, props and light: a change in',
   'those is a problem (identity for clothes, prompt for props), a different framing from it is not.',
+  'A picture named as an earlier shot in this same place is there to keep the place looking the same: a fixture,',
+  'piece of furniture, material or colour of the place that differs from it is a layout problem; different people,',
+  'poses or framing are not.',
   'Describe each problem in one short sentence that says where in the frame it is.',
   'Verdict: remake if any problem is remake, minor if there are only minor problems, ok if there are none.',
 ].join('\n');

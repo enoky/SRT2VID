@@ -607,7 +607,16 @@ export function normalizeViews(raw: unknown): LocationView[] {
   return views;
 }
 
-/** " Layout: ..." after a story place's description, or '' when it has none. */
+/**
+ * Whether a place still needs a layout: a story place, for its geography, or a symbolic place, so that its parts
+ * that differ stay apart (XEh0001b: a hall whose three archways frame hills, sea and sky showed the sea through every
+ * arch once a frame looked out at the sea). An emblem ground has nothing to place.
+ */
+export function needsLayout(location: TreatmentLocation): boolean {
+  return (location.kind === 'story' || location.kind === 'symbolic') && !(location.layout || '').trim();
+}
+
+/** " Layout: ..." after a place's description, or '' when it has none. */
 export function locationLayoutNote(location: TreatmentLocation): string {
   const layout = (location.layout || '').trim();
   return layout ? ` Layout: ${/[.!?]$/.test(layout) ? layout : `${layout}.`}` : '';

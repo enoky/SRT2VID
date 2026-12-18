@@ -161,30 +161,40 @@ a start image before the general references, so the frame is `<Picture 1>` of th
 `pause_after` lists `frames` by default, so the frames can be checked, set aside for regeneration or
 replaced in the runner before the video stage.
 
-With continuity on (the default), a frame also gets the latest earlier frame of the same scene in
-the same place, when the planned images of both clips name that place themselves (by ID or in
-words). A clip that only took the scene's place by default, such as a flashback, is no
-continuation and is not chained; object shots with no place are never chained; and a car frame
-after a cutaway still follows the car frame before it. The placeholder goes last in `image_refs`,
-so the other pictures keep their numbers, and the prompt says `<Picture N> is the previous shot of
-this scene: carry over clothes, props and their state; keep its light unless this frame describes
-another; not its framing.` The frames then run in waves, one per shot of the longest scene, and the
+With continuity on (the default), a frame that shows the place and has people in it also gets the
+latest earlier frame of the same scene in the same place that also shows the place and shares one
+of its people, when the planned images of both clips name that place themselves (by ID or in
+words). H3-Image copies a frame it is given whole: its framing, and its people where they stood,
+facing the way they faced. In the XEh0001b run a close-up drawn from a wide frame came out as that
+wide frame, a woman asked to walk up the stairs walked down them as in the earlier shot, and a
+frame without the woman came out as the one before it. So a close-up, macro or overhead frame, a
+frame with nobody in it, and a frame with none of the earlier frame's people are not chained. A
+clip that only took the scene's place by default, such as a flashback, is no continuation and is
+not chained; object shots with no place are never chained; and a car frame after a cutaway still
+follows the car frame before it. The placeholder goes last in `image_refs`, so the other pictures
+keep their numbers, and the prompt says `<Picture N> is an earlier shot of this scene with the same
+people: carry over their clothes, what they hold and its state; keep its light unless this frame
+describes another. Take nothing else from it: not its framing, not anyone's pose or place in it,
+and no person or loose object this frame does not describe.` The frames then run in waves, and the
 bundle is version 2.
 
-With place continuity on (the default), the first frame a scene draws in a place does not start
-afresh when an earlier scene already drew that place: it also gets the first frame the film made in
-that location (the same location ID, so not another visit to it), last in `image_refs`, with the
+With place continuity on (the default), a frame that shows the place and has no earlier frame of
+its scene to follow does not start afresh when the film already drew that place: it also gets the
+first frame the film made in that location (the same location ID, so not another visit to it),
+last in `image_refs`, with the
 line `<Picture N> is an earlier shot in this same place: the parts of the place this frame also
 shows look as they do there ...` (the exact wording is `SAME_PLACE_LINE` in `src/utils/storyboard.ts`: only the place
 carries over, never that shot's people or loose objects). The anchor is the first frame in the
-place that shows the place itself: a close-up, macro or overhead frame of a detail is passed over,
-and a bare emblem ground is never anchored. The anchor is drawn from the reference pictures alone,
-so this adds at most one wave. A frame is never given both lines.
+place that shows the place itself with nobody in it: a close-up, macro or overhead frame of a
+detail is passed over, and so is a frame with people, which brought them back in the same pose. A
+close-up is never given an anchor, and a bare emblem ground is never anchored. The anchor is drawn
+from the reference pictures alone, so this adds at most one wave. A frame is never given both lines.
 
-A place's layout tells left and right as a person in it sees them. When the writer chose one of the
-place's views for a frame, the frame prompt also carries that view's camera sentence (`This frame's
-camera: ...`), which says what the camera sees on each side, so a camera that faces the person does
-not mirror the room. The export summary names frames whose text puts a fixed thing on the other
+A place's layout tells left and right as a person in it sees them. The frame prompt also carries
+the camera sentence of the view the frame is seen from (`This frame's camera: ...`), which says what
+the camera sees on each side, so a camera that faces the person does not mirror the room. With
+camera views off, that is always the place's first view, the one its picture is drawn from (see
+Camera views). The export summary names frames whose text puts a fixed thing on the other
 side than their view does. The clips keep their own pictures: only the frames chain. Setting a frame aside in the
 runner also sets aside the later frames drawn from it, unless that is unticked.
 
@@ -205,8 +215,11 @@ Besides story places and symbolic places, a treatment can have emblem spaces (`L
 still water | emblem | ...`): plain grounds with no architecture, such as a night sky over black
 still water, a gold ground like an illuminated page or a mist plain at dawn. They host the lines
 that state a principle outright, as one or two solid symbols set out as on an emblem plate, or a
-character placed there like a figure on one. An emblem space's picture is drawn once, empty: `An
-empty open ground, ... A flat-on view of the whole ground with nothing placed on it`. A frame
+character placed there like a figure on one. An emblem space's picture is drawn once, empty: `A
+bare open ground, ... The whole picture is this one ground and its sky or light, edge to edge, with
+nothing standing on it: ...`, and `Nothing grows on it: no trees, grass or plants anywhere.` unless
+its description names plants. In the XEh0001b run, "a flat-on view of the whole ground" came back as
+a girl in a forest on a gold floor, and black water as a night meadow with a pagoda. A frame
 there says `<Picture N> shows ..., a bare open ground: keep its ground, light and colors, and add
 only what this frame describes.` No prompt for the image or video model says "emblem": the models
 draw the word itself, as a crest or a laurel wreath on the ground. In a clip, its subject is `the plain ground shown in
@@ -221,8 +234,17 @@ A story place can have a layout (where its fixed things are) and two or three fi
 from the treatment's `LAYOUTS` and `VIEWS` sections. The layout always goes into the place's picture
 and every frame there. The views are drawn only with the "camera views" option, off by default: in
 the first run, H3-Image kept the place picture's camera in every view, so the views added no angle
-and contradicted the frames that named them. Without it, a frame gets the place's own picture
-("seen from the angle this frame needs") and its own words set the camera.
+and contradicted the frames that named them. Without it, a place with views has one picture, drawn
+from its first view (`Seen from the passenger seat: ... A wide view from there that shows as much of
+the place as that camera can`). H3-Image keeps a place picture's side of the room in every frame, so
+the shot writer is given only that camera (`seen from (...): passenger = ...`) and told to write each
+frame from that side: closer or wider, higher or lower, but never from the opposite side, and with
+people facing the way the layout faces them. In the XEh0001b run, frames written from the window
+side put the woman behind her desk facing the camera, though the desk faces the window. The frame
+prompt says the place picture is `from this frame's side ... with the camera on the same side of the
+place, only closer, wider, higher or lower as this frame needs`, and the export summary names the
+frames written from another view, to reset and rewrite. A place without views keeps "seen from the
+angle this frame needs".
 
 With camera views on, when a clip's first frame is seen from one of them (the view the shot writer
 picked, else the one the frame's words name), the bundle:
@@ -237,6 +259,19 @@ picked, else the one the frame's words name), the bundle:
 `pause_after` names `views` rather than `references` when there are views, so the check before the
 frames covers them too. A place's own picture and its views carry its layout in their prompts, as
 does each frame.
+
+## Styles in pictures
+
+The image model draws the words of a style line as content. "(deep greens, clear sky blues, warm
+skin tones and golden light)" and "lush" grew trees on a bare plain, a meadow round black water and
+ivy in an office stairwell (XEh0001b), so every place picture and every frame drops the colour
+examples in brackets and the word "lush" (`placeStyle` in `src/utils/storyboard.ts`). A place
+picture or frame with nobody in it also drops the style's people, and a bare emblem ground its
+backgrounds. A picture whose own words set it at night (a frame's still, or a place's description)
+drops "but never dim or grey" (`styleForHour`), which lit night water like an afternoon. A
+character sheet says `They wear only the clothes and accessories named here, nothing added (no
+sash, scarf, cape, ...)`, listing the common ones its description does not name: the image model
+gave a plain tunic a blue sash and a teal cape, which then came and went between shots.
 
 ## Video prompts
 

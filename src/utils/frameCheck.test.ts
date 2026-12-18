@@ -2,8 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   fileName,
+  FRAME_CHECK_SYSTEM,
   frameCheckPrompt,
+  framesDrawnFrom,
   framesToCheck,
+  picturesToCheck,
   isStoryboardFile,
   newestResults,
   normalizeVerdict,
@@ -92,7 +95,7 @@ test('frames carry their pictures in prompt order, labelled from their tasks', (
     { key: 'char_C1', label: 'Lena (C1)' },
     { key: 'loc_L1', label: 'The car (L1)' },
   ]);
-  assert.match(frames[1].pictures[2].label, /^the previous shot of this scene \(First frame of clip 1/);
+  assert.match(frames[1].pictures[2].label, /^an earlier shot of this scene with the same people \(First frame of clip 1/);
   assert.deepEqual(frames[2].pictures, []);
   // A frame of a later scene drawn from the first frame made in its place is labelled as that, not as a previous shot.
   const back: Storyboard = JSON.parse(JSON.stringify(storyboard));
@@ -117,6 +120,26 @@ test('the prompt maps each <Picture N> to the image sent, and says which are mis
   const textOnly = frameCheckPrompt(third, new Set());
   assert.match(textOnly, /drawn from text alone/);
   assert.match(textOnly, /image 1, the last/);
+});
+
+test('reference pictures are checked first, against their own prompt, and name the frames drawn from them', () => {
+  const all = picturesToCheck(storyboard);
+  assert.deepEqual(
+    all.map((p) => [p.key, p.stage]),
+    [['char_C1', 'references'], ['loc_L1', 'references'], ['frame_clip0001', 'frames'], ['frame_clip0002', 'frames'], ['frame_clip0003', 'frames']]
+  );
+  const sheet = frameCheckPrompt(all[0], new Set());
+  assert.match(sheet, /^This is a reference picture, not a frame: a character sheet \(Lena \(C1\)\)\. Every frame of this person copies it/);
+  assert.match(sheet, /The character sheet to check is image 1, the last image above\./);
+  assert.match(frameCheckPrompt(all[1], new Set()), /a place picture \(The car \(L1\)\)\. Every frame of this place copies it/);
+  assert.doesNotMatch(frameCheckPrompt(all[2], new Set()), /reference picture/);
+  // A sash the sheet's prompt never named, and trees on a bare ground, are remakes (XEh0001b).
+  assert.match(FRAME_CHECK_SYSTEM, /a character sheet in clothes, accessories or props its prompt does not name\s+\(a sash, a cape, a hat, a bag\)[^.]*is a remake identity problem/);
+  assert.match(FRAME_CHECK_SYSTEM, /trees, grass or a building on a bare ground/);
+  // A frame that repeats the earlier shot's pose where another was asked is flagged.
+  assert.match(FRAME_CHECK_SYSTEM, /walking up asked,\s+'?\s*walking down drawn as in the earlier shot/);
+  assert.deepEqual(framesDrawnFrom(storyboard).get('char_C1'), ['frame_clip0001', 'frame_clip0002']);
+  assert.deepEqual(framesDrawnFrom(storyboard).get('frame_clip0001'), ['frame_clip0002']);
 });
 
 test('verdicts are made consistent with their problems', () => {

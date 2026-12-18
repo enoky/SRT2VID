@@ -2583,6 +2583,11 @@ export function buildSceneUserMessage(params: {
   recentOpenings?: string[];
   /** Each clip starts on a first frame: the writer gives a still frame and a motion from it. */
   firstFrames?: boolean;
+  /**
+   * Each story place has a picture per camera view. Without them (the default), a place has one picture, drawn from
+   * its first view, and every frame there is drawn from that picture: the writer is given that camera alone.
+   */
+  cameraViews?: boolean;
 }): string {
   const {
     treatment,
@@ -2598,6 +2603,7 @@ export function buildSceneUserMessage(params: {
     appearanceFromReferences,
     recentOpenings,
     firstFrames,
+    cameraViews,
   } = params;
   const sections: string[] = [];
 
@@ -2796,10 +2802,13 @@ export function buildSceneUserMessage(params: {
         ? ` | setting: open (${setting.name}${locationKindNote(setting)} only if what the images show belongs there; otherwise a plain backdrop in the film's light and colours, holding only what the images show)`
         : ` | setting: ${setting.name}${locationKindNote(setting)}`;
     // A first frame is seen from one of its story place's fixed views, so it matches that view's picture.
+    const views = firstFrames && setting && !open ? setting.views || [] : [];
     const viewsField =
-      firstFrames && setting && !open && (setting.views || []).length > 0
-        ? ` | views (give the key of the one the frame is seen from): ${setting.views!.map((v) => `${v.key} = ${v.name}: ${fixedThingsOnly(v.camera)}`).join('; ')}`
-        : '';
+      views.length === 0
+        ? ''
+        : cameraViews
+          ? ` | views (give the key of the one the frame is seen from): ${views.map((v) => `${v.key} = ${v.name}: ${fixedThingsOnly(v.camera)}`).join('; ')}`
+          : ` | seen from (the place's one picture is drawn from this camera; give its key as the view): ${views[0].key} = ${views[0].name}: ${fixedThingsOnly(views[0].camera)}`;
     // Who the planned images show. With images planned and nobody named, nobody is on screen.
     // A character the narration only names later stays off screen until then.
     const { shown: castIds, elsewhere: awayIds } = clipCast(beats, setting?.id);

@@ -188,8 +188,8 @@ export function StoryboardCard({
               ['firstFrames', 'Draw a first frame for each clip from its reference images, and start the clip on it (prompts written from now on get a still frame and a motion from it)'],
               ...(settings.firstFrames
                 ? ([
-                    ['continuityFrames', 'Draw each first frame from the previous frame of its scene too, so clothes, props and light carry over (the runner makes the frames in waves)'],
-                    ['placeContinuity', 'When a later scene returns to a place, draw its first frame from the first frame made there too, so the place and its things look the same every time'],
+                    ['continuityFrames', 'Draw a wide first frame from the last wide frame of its scene with the same people too, so their clothes, props and light carry over (the runner makes the frames in waves)'],
+                    ['placeContinuity', 'When a wide frame has no earlier frame of its scene to follow, draw it from the first empty wide frame made in its place too, so the place and its things look the same every time'],
                     ['cameraViews', "Draw each story place from its fixed camera views and start frames from them (experimental: check the views stage, the image model may keep the place picture's angle)"],
                     ['pauseAfterFrames', 'Pause after the first frames, so I can check, remake or replace them before the video'],
                   ] as const)
@@ -237,8 +237,8 @@ export function StoryboardCard({
                 ? `${summary.firstFrames} first frame${summary.firstFrames === 1 ? '' : 's'}${
                     summary.continuityFrames + summary.placeFrames > 0
                       ? ` (${[
-                          summary.continuityFrames > 0 ? `${summary.continuityFrames} drawn from the previous frame of their scene` : '',
-                          summary.placeFrames > 0 ? `${summary.placeFrames} from an earlier scene's frame in the same place` : '',
+                          summary.continuityFrames > 0 ? `${summary.continuityFrames} drawn from an earlier frame of their scene` : '',
+                          summary.placeFrames > 0 ? `${summary.placeFrames} from the first empty frame of their place` : '',
                         ]
                           .filter(Boolean)
                           .join(', ')})`

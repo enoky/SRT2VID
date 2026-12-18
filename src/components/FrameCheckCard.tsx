@@ -7,11 +7,12 @@ import {
   PROBLEM_LABELS,
   fileName,
   frameCheckPrompt,
-  framesToCheck,
+  framesDrawnFrom,
   isStoryboardFile,
   newestResults,
   normalizeVerdict,
   parseStoryboard,
+  picturesToCheck,
   remakeKeys,
   resultKey,
   type FrameVerdict,
@@ -70,8 +71,9 @@ async function readChosenFiles(list: FileList): Promise<{ files: ResultFile<Sour
 }
 
 /**
- * Gemini checks the first frames the runner drew, before the video stage: each frame beside the pictures it was drawn
- * from and its prompt. The frames it flags become the keys for the runner's "Make these again" box.
+ * Gemini checks the pictures the runner drew, before the video stage: each reference picture against its prompt, and
+ * each frame beside the pictures it was drawn from and its prompt. The ones it flags become the keys for the runner's
+ * "Make these again" box, with the frames already drawn from a reference that is made again.
  */
 export function FrameCheckCard({ run, clips, exportSettings, styleSettings, makeAskJson, onLog }: FrameCheckCardProps) {
   const folderInputRef = useRef<HTMLInputElement>(null);
@@ -84,6 +86,7 @@ export function FrameCheckCard({ run, clips, exportSettings, styleSettings, make
   const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [includeMinor, setIncludeMinor] = useState(false);
+  const [withFrames, setWithFrames] = useState(true);
   const [thumbs, setThumbs] = useState<Map<string, string>>(new Map());
 
   useEffect(() => {
@@ -101,7 +104,8 @@ export function FrameCheckCard({ run, clips, exportSettings, styleSettings, make
       (run.treatment && clips.length ? buildStoryboard(run, clips, exportSettings, styleSettings).storyboard : null),
     [givenStoryboard, run, clips, exportSettings, styleSettings]
   );
-  const frames = useMemo(() => (storyboard ? framesToCheck(storyboard) : []), [storyboard]);
+  const frames = useMemo(() => (storyboard ? picturesToCheck(storyboard) : []), [storyboard]);
+  const drawnFrom = useMemo(() => (storyboard ? framesDrawnFrom(storyboard) : new Map<string, string[]>()), [storyboard]);
   const results = useMemo(() => newestResults(files), [files]);
   const found = frames.filter((f) => results.has(f.key));
   const missing = frames.filter((f) => !results.has(f.key));
@@ -148,7 +152,7 @@ export function FrameCheckCard({ run, clips, exportSettings, styleSettings, make
     setRunning(true);
     setMessage(null);
     setProgress({ done: 0, total: queue.length });
-    onLog('info', `Checking ${queue.length} first frame${queue.length === 1 ? '' : 's'} with Gemini.`);
+    onLog('info', `Checking ${queue.length} picture${queue.length === 1 ? '' : 's'} with Gemini.`);
 
     const checkOne = async (frame: (typeof queue)[number]) => {
       const result = results.get(frame.key)!;
@@ -207,8 +211,8 @@ export function FrameCheckCard({ run, clips, exportSettings, styleSettings, make
     if (!stopped) {
       setMessage(
         failed
-          ? { kind: 'error', text: `${failed} frame${failed === 1 ? '' : 's'} could not be checked; see the log. Check again to retry them.` }
-          : { kind: 'ok', text: 'All frames checked.' }
+          ? { kind: 'error', text: `${failed} picture${failed === 1 ? '' : 's'} could not be checked; see the log. Check again to retry them.` }
+          : { kind: 'ok', text: 'All pictures checked.' }
       );
     }
   };
@@ -216,7 +220,13 @@ export function FrameCheckCard({ run, clips, exportSettings, styleSettings, make
   const current = new Map([...checked].filter(([key]) => results.has(key)));
   const counts = { ok: 0, minor: 0, remake: 0 };
   current.forEach((v) => counts[v.verdict]++);
-  const keys = remakeKeys(current, includeMinor);
+  const remade = remakeKeys(current, includeMinor).split(' ').filter(Boolean);
+  // A reference made again after its frames were drawn leaves them drawn from the old one: they go too. The runner
+  // adds the later frames of the same stage drawn from those.
+  const staleFrames = [
+    ...new Set(remade.filter((k) => !k.startsWith('frame_')).flatMap((k) => (drawnFrom.get(k) || []).filter((f) => results.has(f)))),
+  ].filter((f) => !remade.includes(f));
+  const keys = [...remade, ...(withFrames ? staleFrames : [])].join(' ');
   const flagged = frames.filter((f) => {
     const v = current.get(f.key);
     return v && v.verdict !== 'ok';
@@ -235,15 +245,15 @@ export function FrameCheckCard({ run, clips, exportSettings, styleSettings, make
     <section className="rounded-xl border border-[#DDD7CB] dark:border-[#2A2730] bg-white dark:bg-[#19171D] p-5 sm:p-6 space-y-4">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h2 className="text-xl font-semibold text-[#1C1917] dark:text-[#F2EDE4]">Check the first frames</h2>
+          <h2 className="text-xl font-semibold text-[#1C1917] dark:text-[#F2EDE4]">Check the pictures</h2>
           <p className="text-sm text-[#6B655E] dark:text-[#A69F93] mt-0.5">
-            While the runner waits after the frames, Gemini looks at each one beside the pictures it was drawn from and
-            lists the ones to make again.
+            While the runner waits after the references, and again after the frames, Gemini looks at each picture
+            against its prompt, and each frame beside the pictures it was drawn from, and lists the ones to make again.
           </p>
         </div>
         <HelpPopover
-          title="Checking the first frames"
-          text="Choose the storyboard's output folder (outputs/<storyboard> on the pod, or its copy in Google Drive), or a zip of it downloaded from Drive. The frames are found by their keys, using the newest take of each and skipping the 'replaced' folder. Add the storyboard zip or storyboard.json if this run's clips or settings have changed since you exported it; otherwise the run's own storyboard is used. Gemini flags wrong people, impossible layouts, extra hands, readable text, a missing subject and a different look. A frame you remake is checked again when you choose the folder again. Each frame is one Gemini call with its pictures, counted in the run's usage and spending cap."
+          title="Checking the pictures"
+          text="Choose the storyboard's output folder (outputs/<storyboard> on the pod, or its copy in Google Drive), or a zip of it downloaded from Drive. The pictures are found by their keys, using the newest take of each and skipping the 'replaced' folder. Add the storyboard zip or storyboard.json if this run's clips or settings have changed since you exported it; otherwise the run's own storyboard is used. Check the references while the runner waits after them, before it draws the frames: every frame of a person or place copies its reference, so a character sheet with a sash its description lacks, or a bare ground drawn with trees, spoils every frame drawn from it. Gemini flags those, and in the frames wrong people, impossible layouts, extra hands, readable text, a missing subject, a copied pose or framing, and a different look. A reference made again after its frames were drawn adds those frames to the keys. A picture you remake is checked again when you choose the folder again. Each picture is one Gemini call with its pictures, counted in the run's usage and spending cap."
         />
       </div>
 
@@ -275,13 +285,13 @@ export function FrameCheckCard({ run, clips, exportSettings, styleSettings, make
         <p className="text-sm text-[#6B655E] dark:text-[#A69F93]">Write the run's clips first, or add its storyboard zip.</p>
       ) : frames.length === 0 ? (
         <p className="text-sm text-[#6B655E] dark:text-[#A69F93]">
-          This storyboard has no first frames: turn on "first frames" in the storyboard options.
+          This storyboard draws no pictures: turn on "first frames" or reference pictures in the storyboard options.
         </p>
       ) : (
         files.length > 0 && (
           <div className="text-sm text-[#3F3A35] dark:text-[#D9D3C7] space-y-1">
             <p>
-              Found {found.length} of {frames.length} frames
+              Found {found.length} of {frames.length} pictures
               {givenStoryboard ? ' (from the storyboard you added)' : ''}.
               {missing.length > 0 &&
                 ` Not found: ${missing
@@ -304,9 +314,9 @@ export function FrameCheckCard({ run, clips, exportSettings, styleSettings, make
           <ScanEye className="h-4 w-4" aria-hidden="true" />
           {toCheck.length === 0
             ? current.size
-              ? 'Every frame found is checked'
-              : 'Check the frames'
-            : `Check ${toCheck.length}${current.size ? ' new' : ''} frame${toCheck.length === 1 ? '' : 's'}`}
+              ? 'Every picture found is checked'
+              : 'Check the pictures'
+            : `Check ${toCheck.length}${current.size ? ' new' : ''} picture${toCheck.length === 1 ? '' : 's'}`}
         </button>
         {running && (
           <>
@@ -354,8 +364,17 @@ export function FrameCheckCard({ run, clips, exportSettings, styleSettings, make
             </div>
             <label className="inline-flex items-center gap-2 text-sm text-[#3F3A35] dark:text-[#D9D3C7]">
               <input type="checkbox" checked={includeMinor} onChange={(e) => setIncludeMinor(e.target.checked)} />
-              Include frames with small problems
+              Include pictures with small problems
             </label>
+            {staleFrames.length > 0 && (
+              <label className="flex items-start gap-2 text-sm text-[#3F3A35] dark:text-[#D9D3C7]">
+                <input type="checkbox" className="mt-1" checked={withFrames} onChange={(e) => setWithFrames(e.target.checked)} />
+                <span>
+                  Also the {staleFrames.length} frame{staleFrames.length === 1 ? '' : 's'} already drawn from a reference made
+                  again, which would keep the old one
+                </span>
+              </label>
+            )}
           </div>
 
           <ul className="space-y-3">
@@ -367,7 +386,7 @@ export function FrameCheckCard({ run, clips, exportSettings, styleSettings, make
                   key={frame.key}
                   className="flex gap-3 rounded-lg border border-[#EAE5DA] dark:border-[#2C2834] bg-[#FAF8F4] dark:bg-[#131217] p-3"
                 >
-                  {thumb && <img src={thumb} alt={`First frame ${frame.key}`} className="w-40 h-auto rounded shrink-0 self-start" />}
+                  {thumb && <img src={thumb} alt={`Picture ${frame.key}`} className="w-40 h-auto rounded shrink-0 self-start" />}
                   <div className="min-w-0 space-y-1">
                     <p className="text-sm font-medium text-[#1C1917] dark:text-[#EDE8DF]">
                       <span className="font-mono-tabular">{frame.key}</span>{' '}

@@ -97,6 +97,7 @@ import {
   characterSheetPrompt,
   buildFramePrompt,
   outOfWaterLine,
+  withoutEstablishingClose,
   showsThePlace,
   sideConflicts,
 } from './storyboard';
@@ -2744,6 +2745,7 @@ test('The shot message keeps absent people\'s actions out, story facts true, loo
   assert.doesNotMatch(msg, /Light: strong backlighting/);
   assert.match(msg, /Light and texture: carried by the reference pictures/);
   assert.match(msg, /HOW THE LAST PROMPTS BEGAN[^\n]*\n- A wide establishing frame …/);
+  assert.match(msg, /HOW THE LAST PROMPTS BEGAN \([^\n]*may call its frame "establishing", and only a wide frame: never an "establishing close-up"\)/);
   assert.match(buildSceneUserMessage({ treatment: t, scene: scenes[1], sceneClips: [clip] }), /Light: strong backlighting/);
   // Each scene opens with another suggestion.
   assert.notEqual(getSuggestedShot(0, 1, 8), getSuggestedShot(0, 2, 8));
@@ -3629,6 +3631,26 @@ test('A closed place with no window named stays closed, and its pictures may be 
   for (const system of [SYSTEM_LOOK, SYSTEM_MORE_PLACES]) {
     assert.match(system, /A closed place \(a ship's hold, a cellar, a crypt, a cave\) names every opening it has and says it has no others/);
   }
+});
+
+test('A close frame is never called establishing, and small things in it are sized', () => {
+  // XEh0001b: "An establishing close-up at the water's edge" came out as the whole beach.
+  assert.equal(
+    withoutEstablishingClose("An establishing close-up at the water's edge, pale sand in the foreground. Waves roll in."),
+    "A close-up at the water's edge, pale sand in the foreground. Waves roll in."
+  );
+  assert.equal(withoutEstablishingClose('Establishing macro shot of a seed on stone.'), 'Macro shot of a seed on stone.');
+  assert.equal(withoutEstablishingClose('Overhead view, an establishing top-down frame of the desk.'), 'Overhead view, a top-down frame of the desk.');
+  // A wide frame keeps it, and so does the word used another way or after the opening.
+  for (const kept of ['An establishing eye-level wide shot of the hall.', 'Tight close-up, establishing the mood, of a cup.', 'A close-up of her hands. The establishing light falls.']) {
+    assert.equal(withoutEstablishingClose(kept), kept);
+  }
+  const frame = buildFramePrompt("An establishing close-up at the water's edge of a vast ocean shore.", [], DEFAULT_STYLE_SETTINGS.look);
+  assert.match(frame, /a film shot\. A close-up at the water's edge of a vast ocean shore\./);
+  assert.doesNotMatch(frame, /establishing/i);
+  // The writer sizes small things against a hand and keeps large ones to the part behind them.
+  assert.match(SHOTS_FIRST_FRAME_RULES, /In a close-up, macro or overhead frame, give each small thing its size against a hand or something everyone knows \("a toy boat the length of a hand"/);
+  assert.match(SHOTS_FIRST_FRAME_RULES, /Call a frame "establishing" only when it is wide/);
 });
 
 test('People beside water stay out of it unless the frame puts them in', () => {

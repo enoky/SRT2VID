@@ -1146,6 +1146,8 @@ interface ShotWriting {
   signal?: AbortSignal;
   appearanceFromReferences?: boolean;
   firstFrames?: boolean;
+  /** Story places have a picture per camera view; otherwise one picture, from their first view. */
+  cameraViews?: boolean;
   openingHookClipIndices: Set<number>;
 }
 
@@ -1170,6 +1172,7 @@ function sceneBrief(writing: ShotWriting, allClips: ClipRecord[], scene: Treatme
   return {
     appearanceFromReferences: writing.appearanceFromReferences,
     firstFrames: writing.firstFrames,
+    cameraViews: writing.cameraViews,
     treatment,
     scene,
     prevScene: at > 0 ? treatment.scenes[at - 1] : undefined,
@@ -1287,10 +1290,12 @@ export async function runWritePrompts(params: {
   appearanceFromReferences?: boolean;
   /** Each clip starts on a first frame: write a still frame and a motion from it. */
   firstFrames?: boolean;
+  /** Story places have a picture per camera view; otherwise one picture, from their first view. */
+  cameraViews?: boolean;
   /** The run's frame grid: the writer is told which video model renders the clips. */
   frameGrid?: FrameGridId;
 }): Promise<{ clips: ClipRecord[]; stoppedByCap: boolean; aborted: boolean }> {
-  const { modelSettings, askJson, onSceneComplete, onLog, signal, appearanceFromReferences, firstFrames } = params;
+  const { modelSettings, askJson, onSceneComplete, onLog, signal, appearanceFromReferences, firstFrames, cameraViews } = params;
   const treatment = withIntroductions(params.treatment, params.clips);
   const workingClips = assignSceneNumbers(
     params.clips.map((c) => ({ ...c })),
@@ -1326,6 +1331,7 @@ export async function runWritePrompts(params: {
     signal,
     appearanceFromReferences,
     firstFrames,
+    cameraViews,
     openingHookClipIndices: openingHookClips(workingClips, treatment),
   };
 
@@ -1443,9 +1449,10 @@ export async function runRepairFlagged(params: {
   signal?: AbortSignal;
   appearanceFromReferences?: boolean;
   firstFrames?: boolean;
+  cameraViews?: boolean;
   frameGrid?: FrameGridId;
 }): Promise<{ clips: ClipRecord[]; asked: number; improved: number; left: number; scenes: number; stoppedByCap: boolean; aborted: boolean }> {
-  const { modelSettings, askJson, onSceneComplete, onLog, signal, appearanceFromReferences, firstFrames } = params;
+  const { modelSettings, askJson, onSceneComplete, onLog, signal, appearanceFromReferences, firstFrames, cameraViews } = params;
   const treatment = withIntroductions(params.treatment, params.clips);
   // Start from a fresh check, so the repair answers today's rules and the clips as they are now.
   const workingClips = recheckAllClips(assignSceneNumbers(params.clips.map((c) => ({ ...c })), treatment.scenes), treatment);
@@ -1466,6 +1473,7 @@ export async function runRepairFlagged(params: {
     signal,
     appearanceFromReferences,
     firstFrames,
+    cameraViews,
     openingHookClipIndices: openingHookClips(workingClips, treatment),
   };
   let scenesDone = 0;
@@ -1515,10 +1523,12 @@ export async function runRegenerateSingleClip(params: {
   appearanceFromReferences?: boolean;
   /** Each clip starts on a first frame: write a still frame and a motion from it. */
   firstFrames?: boolean;
+  /** Story places have a picture per camera view; otherwise one picture, from their first view. */
+  cameraViews?: boolean;
   /** The run's frame grid: the writer is told which video model renders the clips. */
   frameGrid?: FrameGridId;
 }): Promise<ClipRecord[]> {
-  const { allClips, targetClipIndex, modelSettings, askJson, onLog, signal, appearanceFromReferences, firstFrames } = params;
+  const { allClips, targetClipIndex, modelSettings, askJson, onLog, signal, appearanceFromReferences, firstFrames, cameraViews } = params;
   const treatment = withIntroductions(params.treatment, allClips);
   const target = allClips.find((c) => c.index === targetClipIndex);
   if (!target) {
@@ -1560,6 +1570,7 @@ export async function runRegenerateSingleClip(params: {
     signal,
     appearanceFromReferences,
     firstFrames,
+    cameraViews,
     openingHookClipIndices: openingHookClips(allClips, treatment),
   };
   const brief = sceneBrief(writing, allClips, scene, sceneClips, avoidMotifs);

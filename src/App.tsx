@@ -401,6 +401,7 @@ export default function App() {
       const result = await runWritePrompts({
         appearanceFromReferences: resolveStoryboardSettings(curRun.exportSettings ?? settings.export).writeForReferences,
         firstFrames: writesFirstFrames(curRun, settings.export),
+        cameraViews: resolveStoryboardSettings(curRun.exportSettings ?? settings.export).cameraViews,
         frameGrid: curRun.cutSettings.frameGrid,
         clips: curClips,
         treatment: curRun.treatment,
@@ -471,6 +472,7 @@ export default function App() {
       const result = await runRepairFlagged({
         appearanceFromReferences: resolveStoryboardSettings(curRun.exportSettings ?? settings.export).writeForReferences,
         firstFrames: writesFirstFrames(curRun, settings.export),
+        cameraViews: resolveStoryboardSettings(curRun.exportSettings ?? settings.export).cameraViews,
         frameGrid: curRun.cutSettings.frameGrid,
         clips: activeClipsRef.current,
         treatment: curRun.treatment,
@@ -686,6 +688,7 @@ export default function App() {
       const updatedClips = await runRegenerateSingleClip({
         appearanceFromReferences: resolveStoryboardSettings(curRun.exportSettings ?? settings.export).writeForReferences,
         firstFrames: writesFirstFrames(curRun, settings.export),
+        cameraViews: resolveStoryboardSettings(curRun.exportSettings ?? settings.export).cameraViews,
         frameGrid: curRun.cutSettings.frameGrid,
         allClips: activeClipsRef.current,
         targetClipIndex: clipIndex,

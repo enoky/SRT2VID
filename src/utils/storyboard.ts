@@ -21,6 +21,7 @@ import type {
   StoryboardSettings,
   StyleSettings,
   Treatment,
+  LocationKind,
   LocationView,
   TreatmentCharacter,
   TreatmentLocation,
@@ -419,6 +420,39 @@ export function emptyPlaceStyle(style: string): string {
   return styleWithout(style, RE_PEOPLE_WORDS);
 }
 
+/**
+ * The style for a picture of a place with nobody in it. Besides the people, it loses the colour examples in brackets
+ * and "lush": an image model draws "(deep greens, clear sky blues)" as trees and sky, which put a meadow round black
+ * water at night, a forest on a gold ground and ivy in an office stairwell (XEh0001b). The place's own description
+ * gives its colours. A bare emblem ground also loses the clauses about backgrounds and scenes ("never dim"), so a
+ * night sky stays night.
+ */
+export function placeStyle(style: string, kind?: LocationKind, withPeople = false): string {
+  let text = withPeople ? (style || '').trim() : emptyPlaceStyle(style);
+  text = text.replace(/\s*\([^()]*\)/g, '').replace(/\blush,?\s+/gi, '');
+  if (kind === 'emblem') text = styleWithout(text, RE_BACKDROP_WORDS);
+  return text.replace(/\s{2,}/g, ' ').replace(/\s+([,;.])/g, '$1').trim();
+}
+
+// A picture set at night or in the dark.
+const RE_DARK_HOUR = /\b(?:night(?:time|fall)?|midnight|moonlit|moonlight|starlit|starry|dusk|twilight|darkness|after dark|in the dark)\b/i;
+
+/**
+ * The style for a picture whose own words set it at night: a style's "but never dim or grey" lit black water under
+ * a night sky like an afternoon. The text is the frame's still, or a place's description.
+ */
+export function styleForHour(style: string, text: string): string {
+  if (!RE_DARK_HOUR.test(text || '')) return style;
+  return style
+    .replace(/,?\s*(?:but\s+)?never\s+[^;,.]*?\b(?:dim|dark|grey|gray|gloomy|murky)\b[^;,.]*/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/\s+([,;.])/g, '$1')
+    .trim();
+}
+
+// Things that grow: kept off a bare emblem ground unless its description has them.
+const RE_GREENERY = /\b(?:trees?|grass(?:es)?|plants?|foliage|leaves|leaf|forests?|woods?|gardens?|flowers?|reeds?|meadows?|lil(?:y|ies)|herbs?|ferns?|vines?|ivy|moss|shrubs?|bushes|hedges?)\b/i;
+
 /** The style for a character sheet on a plain background: its clauses about backgrounds and scenes left out. */
 export function characterSheetStyle(style: string): string {
   return styleWithout(style, RE_BACKDROP_WORDS);
@@ -444,10 +478,17 @@ export function placesToDraw(locations: TreatmentLocation[], used: Map<string, T
   return [...chosen.filter((l) => !isLater(l)), ...chosen.filter(isLater)];
 }
 
+// Garments an image model adds to a figure on its own (XEh0001b: a blue sash and a teal cape on a plain tunic), which
+// then come and go between shots, since the prompts name only what the description has.
+const ADDED_GARMENTS = ['sash', 'scarf', 'cape', 'shawl', 'cloak', 'stole', 'hat', 'bag', 'jewellery'];
+
 export function characterSheetPrompt(character: TreatmentCharacter, visualStyle: string): string {
+  const described = `${character.appearance} ${character.tag}`.toLowerCase();
+  const extras = ADDED_GARMENTS.filter((g) => !new RegExp(`\\b${g}s?\\b`).test(described) && !(g === 'jewellery' && /\b(?:ring|necklace|bracelet|earrings?|jewel)/.test(described)));
   return [
     `A character reference sheet of one person: ${endWithPeriod(character.appearance)}`,
     endWithPeriod(character.tag.charAt(0).toUpperCase() + character.tag.slice(1)),
+    `They wear only the clothes and accessories named here, nothing added${extras.length ? ` (no ${extras.slice(0, -1).join(', ')} or ${extras[extras.length - 1]})` : ''}.`,
     'Full figure from head to toe, standing in a relaxed neutral pose and facing the camera, centered on a plain light grey background, even soft front light, no other people, no props, no text.',
     characterSheetStyle(visualStyle) ? `Visual style: ${endWithPeriod(characterSheetStyle(visualStyle))}` : '',
     'Plain light grey background only: no scenery, sky, trees or room behind the figure.',
@@ -456,25 +497,34 @@ export function characterSheetPrompt(character: TreatmentCharacter, visualStyle:
     .join(' ');
 }
 
-export function locationSheetPrompt(location: TreatmentLocation, visualStyle: string): string {
+/**
+ * The picture of a place, drawn empty. With one picture per place (camera views off), a story place with views is
+ * drawn from its first view: the image model keeps a place picture's side of the room in every frame, and the writer
+ * is told that camera, so the frames and the picture agree on what is on the left and what faces the camera.
+ */
+export function locationSheetPrompt(location: TreatmentLocation, visualStyle: string, from?: LocationView): string {
   if (location.kind === 'emblem') {
     // A plain ground, drawn bare: the symbols arrive with each shot. Never "emblem" here: an image model reads the
     // word and paints a crest or a laurel wreath onto the ground.
-    const style = emptyPlaceStyle(visualStyle);
+    const style = styleForHour(placeStyle(visualStyle, 'emblem'), location.description);
+    const bare = RE_GREENERY.test(location.description) ? '' : ' Nothing grows on it: no trees, grass or plants anywhere.';
     return [
-      `An empty open ground, ${locationPhrase(location)}: ${endWithPeriod(withoutDoubledWords(withoutScreenContent(location.description)))}`,
-      'A flat-on view of the whole ground with nothing placed on it: no buildings, no objects, no carvings or ornaments, no people, no text.',
+      `A bare open ground, ${locationPhrase(location)}: ${endWithPeriod(withoutDoubledWords(withoutScreenContent(location.description)))}`,
+      `The whole picture is this one ground and its sky or light, edge to edge, with nothing standing on it: no buildings, no objects, no carvings or ornaments, no people, no text.${bare}`,
       style ? `Visual style: ${endWithPeriod(style)}` : '',
       'The ground is empty: no person, figure, face or object anywhere in the picture.',
     ]
       .filter(Boolean)
       .join(' ');
   }
+  const style = styleForHour(placeStyle(visualStyle, location.kind), location.description);
   return [
     `An empty view of ${locationPhrase(location)}: ${endWithPeriod(withoutDoubledWords(withoutScreenContent(location.description)))}`,
     location.layout?.trim() ? `Layout: ${endWithPeriod(location.layout)}` : '',
-    'A wide eye-level view that shows the whole space, no people, no text.',
-    emptyPlaceStyle(visualStyle) ? `Visual style: ${endWithPeriod(emptyPlaceStyle(visualStyle))}` : '',
+    from
+      ? `Seen ${from.name}: ${endWithPeriod(fixedThingsOnly(from.camera))} A wide view from there that shows as much of the place as that camera can, every seat empty, no people, no text.`
+      : 'A wide eye-level view that shows the whole space, no people, no text.',
+    style ? `Visual style: ${endWithPeriod(style)}` : '',
     'The place is empty: no person, figure or face anywhere in the picture.',
   ]
     .filter(Boolean)
@@ -486,7 +536,7 @@ export function locationSheetPrompt(location: TreatmentLocation, visualStyle: st
  * the car driving home yesterday are one car: the design stays, the light and state follow this description.
  */
 export function samePlaceSheetPrompt(location: TreatmentLocation, original: TreatmentLocation, visualStyle: string): string {
-  const style = emptyPlaceStyle(visualStyle);
+  const style = styleForHour(placeStyle(visualStyle, location.kind), location.description);
   return [
     `<Picture 1> shows ${locationPhrase(original)}. Draw the same place on another visit, as ${locationPhrase(location)}: ${endWithPeriod(withoutDoubledWords(withoutScreenContent(location.description)))}`,
     `Keep the place itself: its design, every fixed thing in the same spot${location.layout?.trim() ? ` (${location.layout.trim().replace(/[.\s]+$/, '')})` : ''}, with the same materials and colors as in <Picture 1>. The light, the weather and the state of things follow this description, not <Picture 1>.`,
@@ -529,13 +579,14 @@ export function viewSheetPrompt(
   visualStyle: string,
   characters: Pick<TreatmentCharacter, 'name' | 'tag'>[] = []
 ): string {
+  const style = styleForHour(placeStyle(visualStyle, location.kind), location.description);
   return [
     `<Picture 1> is an overview of ${locationPhrase(location)} from one camera position.`,
     `Redraw the same place from a different camera position, seen ${view.name}: ${endWithPeriod(emptyViewCamera(view.camera, characters))}`,
     "The camera has moved and turned: do not keep <Picture 1>'s camera position, angle or framing. Things that were ahead of the old camera may now be beside or behind the new one, some of the place is out of view, and the things near the new camera are large in the frame.",
     `Keep the place itself: every fixed thing in the same spot${location.layout?.trim() ? ` (${location.layout.trim().replace(/[.\s]+$/, '')})` : ''}, with the same design, materials and colors as in <Picture 1>.`,
     'Every seat empty, no people, no text.',
-    emptyPlaceStyle(visualStyle) ? `Visual style: ${endWithPeriod(emptyPlaceStyle(visualStyle))}` : '',
+    style ? `Visual style: ${endWithPeriod(style)}` : '',
     'The place is empty: no person, figure or face anywhere in the picture.',
   ]
     .filter(Boolean)
@@ -577,7 +628,7 @@ export function frameStill(clip: Pick<ClipRecord, 'prompt' | 'framePrompt' | 'wr
  */
 /** The line of a frame's earlier-frame picture: the previous shot of its scene, or an earlier scene's shot in its place. */
 export const PREVIOUS_SHOT_LINE =
-  'is the previous shot of this scene: carry over clothes, props and their state; keep its light unless this frame describes another; not its framing. A person or loose object of that shot that this frame does not describe stays out of it.';
+  "is an earlier shot of this scene with the same people: carry over their clothes, what they hold and its state; keep its light unless this frame describes another. Take nothing else from it: not its framing, not anyone's pose or place in it, and no person or loose object this frame does not describe.";
 export const SAME_PLACE_LINE =
   'is an earlier shot in this same place: the parts of the place this frame also shows look as they do there (the same walls, fixtures, furniture, materials and colors, each where it is); keep its light unless this frame describes another. Only the place carries over: its people and loose objects appear here only if this frame describes them, and the poses and framing follow this frame.';
 
@@ -630,7 +681,11 @@ export function buildFramePrompt(
       // Only what the still describes: told to arrange symbols, a frame with none in its still invents a crest.
       return `${picture} shows ${locationPhrase(subject.location)}, a bare open ground: keep its ground, light and colors, and add only what this frame describes.`;
     }
-    return `${picture} shows ${locationPhrase(subject.location!)}: keep its layout, fixtures, materials and colors, seen from the angle this frame needs.`;
+    // With one picture per place drawn from the place's first view, the frame is written from that side too: the
+    // image model keeps a place picture's side of the room, so it is told to, and moves only closer or wider.
+    return camera?.camera.trim()
+      ? `${picture} shows ${locationPhrase(subject.location!)} from this frame's side: keep its layout, fixtures, materials and colors, with the camera on the same side of the place, only closer, wider, higher or lower as this frame needs.`
+      : `${picture} shows ${locationPhrase(subject.location!)}: keep its layout, fixtures, materials and colors, seen from the angle this frame needs.`;
   });
   if (previousFrame) {
     // Last, so the numbers of the other pictures stay as the video prompt has them.
@@ -641,7 +696,9 @@ export function buildFramePrompt(
   // names: a style about characters, or a still that mentions faces or a figure, otherwise fills it with strangers.
   const hasCast = subjects.some((s) => s.character);
   const hands = !hasCast && RE_STILL_HANDS.test(still);
-  const style = hasCast ? visualStyle : emptyPlaceStyle(visualStyle);
+  // A place with nobody in it gets the place's style; people keep theirs, without the colour examples and "lush" that
+  // would grow plants round them, and on a bare emblem ground without the backgrounds too.
+  const style = styleForHour(placeStyle(visualStyle, place?.kind, hasCast), still);
   return [
     ...pictures,
     `${pictures.length > 0 ? 'A new picture made from these' : 'A picture'}: a single still frame, the opening moment of a film shot. ${endWithPeriod(still)}`,
@@ -672,6 +729,15 @@ export function buildFramePrompt(
  * spent: prompts that describe a person in words beside their picture, shots not written as a frame and a motion,
  * and options that are off.
  */
+function offViewNotes(clips: ClipRecord[]): string[] {
+  if (clips.length === 0) return [];
+  const ids = clips.map((c) => c.index);
+  const shown = ids.length > 8 ? `${ids.slice(0, 8).join(', ')} and ${ids.length - 8} more` : ids.join(', ');
+  return [
+    `${ids.length} first frame${ids.length === 1 ? '' : 's'} (clip${ids.length === 1 ? '' : 's'} ${shown}) ${ids.length === 1 ? 'was' : 'were'} written from another camera than the one ${ids.length === 1 ? 'its' : 'their'} place's picture is drawn from. The image model keeps the picture's side of the room, so people end up behind the desk or the room comes out mirrored. Reset and rewrite ${ids.length === 1 ? 'it' : 'them'} on the Write tab.`,
+  ];
+}
+
 function swappedSideNotes(swapped: Array<{ clip: ClipRecord; things: string[] }>): string[] {
   if (swapped.length === 0) return [];
   const ids = swapped.map((x) => x.clip.index);
@@ -808,12 +874,19 @@ export function buildStoryboard(
     return `@${locationKey(s.location!)}`;
   };
   const frameTasks: StoryboardTask[] = [];
-  // The latest frame of each scene in each place, for the next frame there: a car frame after a flashback or a
-  // cutaway to the boardroom still follows the car frame before it.
-  const lastFrameIn = new Map<string, string>();
-  // The first frame the film draws in each place: a later scene's first frame there is drawn from it too, so the
-  // place looks the same on every return. One step deep, so it adds at most one wave to the frames stage.
+  // The frames of each scene in each place so far, with who is in them, for the next frame there: a car frame after a
+  // flashback or a cutaway to the boardroom still follows the car frame before it.
+  // An edit model copies a whole frame it is given (XEh0001b): its framing, and its people where they stood, facing
+  // the way they faced. So a frame is given an earlier shot of its scene only for what that shot alone can carry, the
+  // clothes and props of people both show, and only when both show the place: a close-up drawn from a wide shot came
+  // out wide, with a toy boat the size of a rowboat.
+  const framesIn = new Map<string, Array<{ key: string; cast: string[]; wide: boolean }>>();
+  // The first frame the film draws in each place with nobody in it and the place in view: a later scene's first frame
+  // there is drawn from it too, so the place looks the same on every return. A frame with people would bring them
+  // back in the same pose. One step deep, so it adds at most one wave to the frames stage.
   const firstFrameIn = new Map<string, string>();
+  // Frames written from a camera that the place's one picture is not drawn from, for the card.
+  const offViewFrames: ClipRecord[] = [];
   const swappedSides: Array<{ clip: ClipRecord; things: string[] }> = [];
 
   const videoTasks: StoryboardTask[] = clips.map((clip, i) => {
@@ -867,16 +940,26 @@ export function buildStoryboard(
       // Only between clips whose own images put them in the same place of the same scene: not into a flashback
       // that took the scene's place by default, nor between object shots that have no place at all.
       const placeKey = scene && location && placeNamed ? `${scene.number}|${location.id}` : undefined;
-      const after = settings.continuityFrames && placeKey ? lastFrameIn.get(placeKey) : undefined;
+      const still = frameStill(clip);
+      const wide = showsThePlace(still);
+      const cast = characters.map((c) => c.id);
+      const after =
+        settings.continuityFrames && placeKey && wide && cast.length > 0
+          ? [...(framesIn.get(placeKey) || [])].reverse().find((f) => f.wide && f.cast.some((id) => cast.includes(id)))?.key
+          : undefined;
       // With no earlier shot of this scene here, the film's first shot in this place (not another visit to it,
       // which has its own light and state).
-      // Not on a bare emblem ground, which has nothing to keep but what each frame puts on it.
+      // Not on a bare emblem ground, which has nothing to keep but what each frame puts on it, nor into a close-up.
       const earlier =
-        !after && settings.placeContinuity && placeKey && location && location.kind !== 'emblem' ? firstFrameIn.get(location.id) : undefined;
-      const still = frameStill(clip);
-      // The view the writer chose for the frame, when the place still has it: it says what the camera sees on each side.
-      const camera = location && clip.view ? (location.views || []).find((v) => v.key === clip.view) : undefined;
-      if (camera && sideConflicts(still, camera).length > 0) swappedSides.push({ clip, things: sideConflicts(still, camera) });
+        !after && wide && settings.placeContinuity && placeKey && location && location.kind !== 'emblem' ? firstFrameIn.get(location.id) : undefined;
+      // The camera the frame is seen from, which says what is on each side. With one picture per place, that is the
+      // camera the picture is drawn from, whatever the clip chose; with views on, the view the writer chose.
+      const mainView = location && !settings.cameraViews ? (location.views || [])[0] : undefined;
+      const chosen = location && clip.view ? (location.views || []).find((v) => v.key === clip.view) : undefined;
+      const camera = mainView ?? chosen;
+      const offView = Boolean(mainView && chosen && chosen.key !== mainView.key);
+      if (offView) offViewFrames.push(clip);
+      else if (camera && sideConflicts(still, camera).length > 0) swappedSides.push({ clip, things: sideConflicts(still, camera) });
       const carried = after ?? earlier;
       const refs = [...subjects.map(refOf), ...(carried ? [`@${carried}`] : [])];
       const frameParams: Record<string, unknown> = {
@@ -887,10 +970,10 @@ export function buildStoryboard(
       if (refs.length > 0) frameParams.image_refs = refs;
       if (after) continuityFrames += 1;
       if (earlier) placeFrames += 1;
-      if (placeKey) lastFrameIn.set(placeKey, key);
-      // The first frame that shows the place itself: a close-up of a cup on its table says little of the room, and
-      // its loose things are not the place's.
-      if (placeKey && location && !firstFrameIn.has(location.id) && showsThePlace(still)) firstFrameIn.set(location.id, key);
+      if (placeKey) framesIn.set(placeKey, [...(framesIn.get(placeKey) || []), { key, cast, wide }]);
+      // The first frame that shows the place itself and nobody in it: a close-up of a cup on its table says little of
+      // the room, and its loose things are not the place's.
+      if (placeKey && location && !firstFrameIn.has(location.id) && wide && cast.length === 0) firstFrameIn.set(location.id, key);
       frameTasks.push({
         key,
         label: `First frame of clip ${clip.index} (cues ${clip.firstCue}-${clip.lastCue})`,
@@ -934,7 +1017,7 @@ export function buildStoryboard(
               video_prompt_type: 'I',
               image_refs: [`@${locationKey(original)}`],
             }
-          : imageParams(locationSheetPrompt(l, visualStyle), settings.locationResolution),
+          : imageParams(locationSheetPrompt(l, visualStyle, settings.cameraViews ? undefined : (l.views || [])[0]), settings.locationResolution),
       };
     }),
   ];
@@ -980,7 +1063,7 @@ export function buildStoryboard(
       firstFrames: frameTasks.length,
       continuityFrames,
       placeFrames,
-      consistencyNotes: [...consistencyNotes(clips, plans, settings), ...swappedSideNotes(swappedSides)],
+      consistencyNotes: [...consistencyNotes(clips, plans, settings), ...swappedSideNotes(swappedSides), ...offViewNotes(offViewFrames)],
       viewReferences: viewTasks.length,
     },
   };

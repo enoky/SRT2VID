@@ -86,6 +86,8 @@ import {
   imageAccelerator,
   isRef2vaModelType,
   locationSheetPrompt,
+  placeStyle,
+  styleForHour,
   openingStill,
   writesFirstFrames,
   splitAudioSentence,
@@ -1025,6 +1027,10 @@ test('Empty places and character sheets get the style without people or backdrop
   const sheetPrompt = characterSheetPrompt(character, look);
   assert.doesNotMatch(sheetPrompt, /hand-painted backgrounds|out of focus/);
   assert.match(sheetPrompt, /Plain light grey background only/);
+  // The image model added a sash and a cape to a plain tunic, which then came and went between shots (XEh0001b).
+  assert.match(sheetPrompt, /They wear only the clothes and accessories named here, nothing added \(no sash, scarf, cape, shawl, cloak, stole, hat, bag or jewellery\)\./);
+  const dressed = characterSheetPrompt({ ...character, appearance: 'woman in her thirties, a red scarf and a thin gold ring' }, look);
+  assert.match(dressed, /nothing added \(no sash, cape, shawl, cloak, stole, hat or bag\)\./);
 
   // A frame with no cast: no people unless the still names one.
   const empty = buildFramePrompt('A storm drain at a wet curb, runoff swirling into it.', [], look);
@@ -2908,27 +2914,30 @@ test('First frames: each story clip gets a still of its opening drawn from its p
   assert.equal(openingStill('A tight close-up of a brass charm. The glow lifts, then sinks. A slow pull back reveals the empty seat.'), 'A tight close-up of a brass charm. The glow lifts.');
 });
 
-test('Continuity: each frame is also drawn from the previous frame of its scene, and the bundle says so with version 2', () => {
+test('Continuity: a frame is drawn from an earlier wide frame of its scene with the same people, and the bundle says so with version 2', () => {
   const scenes: Treatment['scenes'] = [
     { number: 1, first_cue: 1, last_cue: 3, location: 'L1', characters: ['C1'], idea: 'Lena in her car.' },
     { number: 2, first_cue: 4, last_cue: 4, location: 'L1', characters: ['C1'], idea: 'Later, still in the car.' },
   ];
   const t = idTreatment({ 1: 'In L1, C1 grips the wheel.', 2: 'In L1, C1 checks the mirror.', 3: 'In L1, C1 sighs.', 4: 'In L1, C1 starts the car.' }, scenes);
+  t.images[1] = 'In L1, the empty car waits at the curb.';
   const run = {
     id: 'r', name: 'car', srtFileName: 'car.srt', treatment: t,
     cutSettings: { ...DEFAULT_CUT_SETTINGS, frameGrid: 'minimax_h3' as const },
   } as unknown as RunRecord;
-  const clips = [1, 2, 3, 4].map((cue) => sceneClip(cue, cue, cue, `The woman in the trench coat sits at the wheel, shot ${cue}. A slow push in.`));
+  const clips = [1, 2, 3, 4].map((cue) =>
+    sceneClip(cue, cue, cue, cue === 1 ? 'The empty car waits at the curb, shot 1. A slow push in.' : `The woman in the trench coat sits at the wheel, shot ${cue}. A slow push in.`)
+  );
   const { storyboard, summary } = buildStoryboard(run, clips, DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS);
   assert.equal(storyboard.version, 2, 'a frame names a task of its own stage');
-  assert.equal(summary.continuityFrames, 2);
+  assert.equal(summary.continuityFrames, 1);
   const frames = stageOf(storyboard, 'frames').tasks;
   assert.deepEqual(
     frames.map((task) => task.params.image_refs),
-    [['@char_C1', '@loc_L1'], ['@char_C1', '@loc_L1', '@frame_clip0001'], ['@char_C1', '@loc_L1', '@frame_clip0002'], ['@char_C1', '@loc_L1', '@frame_clip0001']],
-    'a new scene in the same place is drawn from the first frame made there'
+    [['@loc_L1'], ['@char_C1', '@loc_L1', '@frame_clip0001'], ['@char_C1', '@loc_L1', '@frame_clip0002'], ['@char_C1', '@loc_L1', '@frame_clip0001']],
+    'a frame follows the last one with the same people; with none, it and a new scene in the same place are drawn from the first empty frame made there'
   );
-  assert.equal(summary.placeFrames, 1);
+  assert.equal(summary.placeFrames, 2);
   const returned = String(frames[3].params.prompt);
   assert.match(returned, /<Picture 3> is an earlier shot in this same place: the parts of the place this frame also shows look as they do there .*Only the place carries over: its people and loose objects appear here only if this frame describes them/);
   assert.doesNotMatch(returned, /previous shot of this scene/);
@@ -2943,14 +2952,15 @@ test('Continuity: each frame is also drawn from the previous frame of its scene,
   // Prompts that describe a person in words beside their picture, or were written as one whole shot, are named.
   const loose = clips.map((c) => ({ ...c, source: 'ai' as const, writtenForReferences: false, writtenForFirstFrame: false }));
   const notes = buildStoryboard(run, loose, DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS).summary.consistencyNotes;
-  assert.ok(notes.some((n) => /^4 clips with people \(1, 2, 3, 4\) were written to describe their look in words/.test(n)), notes.join(' | '));
+  assert.ok(notes.some((n) => /^3 clips with people \(2, 3, 4\) were written to describe their look in words/.test(n)), notes.join(' | '));
   assert.ok(notes.some((n) => /written as one whole shot/.test(n)), notes.join(' | '));
   const tight = clips.map((c) => ({ ...c, source: 'ai' as const, writtenForReferences: true, writtenForFirstFrame: true }));
   assert.deepEqual(buildStoryboard(run, tight, DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS).summary.consistencyNotes, []);
   assert.ok(noPlace.summary.consistencyNotes.some((n) => /returns to a place/.test(n)));
-  const second = String(frames[1].params.prompt);
-  assert.match(second, /<Picture 3> is the previous shot of this scene: carry over clothes, props and their state; keep its light unless this frame describes another; not its framing\. A person or loose object of that shot that this frame does not describe stays out of it\./);
-  assert.doesNotMatch(String(frames[0].params.prompt), /previous shot/);
+  const third = String(frames[2].params.prompt);
+  assert.match(third, /<Picture 3> is an earlier shot of this scene with the same people: carry over their clothes, what they hold and its state; keep its light unless this frame describes another\. Take nothing else from it: not its framing, not anyone's pose or place in it, and no person or loose object this frame does not describe\./);
+  assert.doesNotMatch(String(frames[1].params.prompt), /with the same people/, 'an empty frame carries no people over');
+  for (const task of frames) assert.doesNotMatch(String(task.params.prompt), /deep greens|\blush\b/, 'colour examples grow plants');
   // The clips keep their own pictures: only the frames chain.
   assert.deepEqual(stageOf(storyboard, 'video').tasks[1].params.image_refs, ['@char_C1', '@loc_L1']);
 
@@ -3077,12 +3087,17 @@ test('Camera views: a story place keeps one layout, its views are drawn from its
   assert.deepEqual(parsed.locations[0].views, t.locations[0].views);
   assert.equal(parsed.locations[1].views, undefined);
 
-  // The writer sees the layout, and with first frames the views to pick from.
+  // The writer sees the layout, and with first frames and camera views the views to pick from.
   const clip1 = sceneClip(1, 1, 1, 'The woman in the trench coat grips the wheel.');
-  const msg = buildSceneUserMessage({ treatment: t, scene: scenes[0], sceneClips: [clip1], firstFrames: true });
+  const msg = buildSceneUserMessage({ treatment: t, scene: scenes[0], sceneClips: [clip1], firstFrames: true, cameraViews: true });
   assert.match(msg, /LOCATION\nParked Car Interior \[story place\]: Cutout car cabin[^\n]*Layout: The driver's seat on the left with the steering wheel directly in front of it\./);
   assert.match(msg, /\| views \(give the key of the one the frame is seen from\): passenger = from the passenger seat: [^;|]+; windshield = through the windshield: [^;|]+ \|/);
   assert.match(SHOTS_FIRST_FRAME_RULES, /a camera that faces that person sees the two sides swapped/);
+  // With one picture per place, only the camera that picture is drawn from: the image model cannot turn round.
+  const one = buildSceneUserMessage({ treatment: t, scene: scenes[0], sceneClips: [clip1], firstFrames: true });
+  assert.match(one, /\| seen from \(the place's one picture is drawn from this camera; give its key as the view\): passenger = from the passenger seat: At the passenger seat, looking left across the cabin at the driver\. \|/);
+  assert.doesNotMatch(one, /windshield/);
+  assert.match(SHOTS_FIRST_FRAME_RULES, /When a clip gives one camera its setting is "seen from" instead[^\n]*it cannot turn round[^\n]*never from the opposite side or a reverse angle/);
   assert.doesNotMatch(buildSceneUserMessage({ treatment: t, scene: scenes[0], sceneClips: [clip1] }), /\| views/);
   assert.deepEqual(clipSettingViews(clip1, t).map((v) => v.key), ['passenger', 'windshield']);
 
@@ -3092,11 +3107,24 @@ test('Camera views: a story place keeps one layout, its views are drawn from its
     cutSettings: { ...DEFAULT_CUT_SETTINGS, frameGrid: 'minimax_h3' as const },
   } as unknown as RunRecord;
   const written = { ...clip1, writtenForFirstFrame: true, framePrompt: 'A side-on frame across the cabin.', view: 'windshield' } as ClipRecord;
-  // Off by default: the frame gets the place's own picture and its words set the camera.
-  const plain = buildStoryboard(run, [written], DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS).storyboard;
+  // Off by default: the place's one picture is drawn from its first view, and the frame gets that picture.
+  const plainBuild = buildStoryboard(run, [written], DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS);
+  const plain = plainBuild.storyboard;
   assert.deepEqual(plain.stages.map((s) => s.name), ['references', 'frames', 'video']);
   assert.deepEqual(stageOf(plain, 'frames').tasks[0].params.image_refs, ['@char_C1', '@loc_L1']);
-  assert.match(String(stageOf(plain, 'frames').tasks[0].params.prompt), /seen from the angle this frame needs/);
+  assert.match(
+    String(stageOf(plain, 'references').tasks[1].params.prompt),
+    /Seen from the passenger seat: At the passenger seat, looking left across the cabin at the driver\. A wide view from there that shows as much of the place as that camera can, every seat empty, no people, no text\./
+  );
+  // A frame written from the windshield cannot be drawn from a picture taken from the passenger seat.
+  assert.ok(
+    plainBuild.summary.consistencyNotes.some((n) => /^1 first frame \(clip 1\) was written from another camera than the one its place's picture is drawn from\./.test(n)),
+    plainBuild.summary.consistencyNotes.join(' | ')
+  );
+  assert.match(String(stageOf(plain, 'frames').tasks[0].params.prompt), /This frame's camera: At the passenger seat/);
+  const fromPicture = buildStoryboard(run, [{ ...written, view: 'passenger' }], DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS).summary.consistencyNotes;
+  assert.ok(!fromPicture.some((n) => /another camera/.test(n)), fromPicture.join(' | '));
+  assert.match(String(stageOf(plain, 'frames').tasks[0].params.prompt), /<Picture 2> shows the Parked Car Interior from this frame's side: keep its layout, fixtures, materials and colors, with the camera on the same side of the place, only closer, wider, higher or lower as this frame needs\./);
 
   const exportSettings = { ...DEFAULT_EXPORT_SETTINGS, storyboard: { ...DEFAULT_STORYBOARD_SETTINGS, pauseAfterReferences: true, cameraViews: true } };
   const { storyboard, summary } = buildStoryboard(run, [written], exportSettings, DEFAULT_STYLE_SETTINGS);
@@ -3303,10 +3331,25 @@ test('Emblem spaces: a plain ground drawn once and empty, outside the story, and
   assert.deepEqual(crowdedPlaces(crowded).map((p) => [p.id, p.count, p.cap]), [['L6', 8, 2]]);
   assert.match(symbolicPlaceTally(crowded, 9, 16), /\n- L6 \(Night Water\) \[emblem space\]: 4 \(full: use another place\)/);
 
-  // Its picture is the empty ground, seen flat-on.
+  // Its picture is the bare ground, edge to edge: a "flat-on view" of a ground came back as a girl in a forest on a gold
+  // floor, and black water as a night meadow with a pagoda (XEh0001b).
   const sheet = locationSheetPrompt(t.locations[5], DEFAULT_STYLE_SETTINGS.look);
-  assert.match(sheet, /^An empty open ground, [^:]*Night Water[^:]*: Black still water under a deep blue night sky/);
-  assert.match(sheet, /A flat-on view of the whole ground with nothing placed on it: no buildings, no objects, no carvings or ornaments, no people, no text\./);
+  assert.match(sheet, /^A bare open ground, [^:]*Night Water[^:]*: Black still water under a deep blue night sky/);
+  assert.match(sheet, /The whole picture is this one ground and its sky or light, edge to edge, with nothing standing on it: no buildings, no objects, no carvings or ornaments, no people, no text\. Nothing grows on it: no trees, grass or plants anywhere\./);
+  // A ground that names its plants keeps them.
+  const meadow = { ...t.locations[5], description: 'A dawn meadow of short grass under a pale sky.' };
+  assert.doesNotMatch(locationSheetPrompt(meadow, DEFAULT_STYLE_SETTINGS.look), /Nothing grows/);
+  // The style's colour list and lushness are content to the image model: they grew trees on a bare plain.
+  const look = DEFAULT_STYLE_SETTINGS.look;
+  for (const kind of ['story', 'emblem'] as const) assert.doesNotMatch(placeStyle(look, kind), /deep greens|\blush\b|\(|characters/);
+  assert.match(placeStyle(look, 'story'), /hand-painted backgrounds/);
+  assert.doesNotMatch(placeStyle(look, 'emblem'), /backgrounds|never dim/);
+  assert.match(placeStyle(look, 'story', true), /realistic adult characters/);
+  // "Never dim or grey" lit a night pond like an afternoon: a picture set at night loses it, and only then.
+  assert.match(placeStyle(look, 'story'), /each scene keeps its own light, but never dim or grey$/);
+  assert.match(styleForHour(placeStyle(look, 'story'), 'A quiet street at night under one streetlamp.'), /warm rim light; each scene keeps its own light$/);
+  assert.equal(styleForHour(look, 'A dark oak desk by a sunny window.'), look);
+  assert.doesNotMatch(sheet, /never dim/, 'black water under a night sky');
   // The image model draws the word: an "emblem ground" came back as a laurel crest.
   assert.doesNotMatch(sheet, /emblem/i);
   assert.match(sheet, /no person, figure, face or object anywhere in the picture\.$/);
@@ -3321,7 +3364,7 @@ test('Emblem spaces: a plain ground drawn once and empty, outside the story, and
   // The bundle: its frame arranges symbols on the ground, and the clip keeps the ground but not the framing.
   const run = { id: 'r', name: 'e', srtFileName: 'e.srt', treatment: t, cutSettings: { ...DEFAULT_CUT_SETTINGS, frameGrid: 'minimax_h3' as const } } as unknown as RunRecord;
   const { storyboard } = buildStoryboard(run, [sceneClip(2, 2, 2, 'The woman in the trench coat holds up a brass balance over black water as its pans settle level.')], DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS);
-  assert.ok(stageOf(storyboard, 'references').tasks.some((r) => r.key === 'loc_L6' && /^An empty open ground/.test(String(r.params.prompt))));
+  assert.ok(stageOf(storyboard, 'references').tasks.some((r) => r.key === 'loc_L6' && /^A bare open ground/.test(String(r.params.prompt))));
   const frame = stageOf(storyboard, 'frames').tasks[0];
   assert.match(String(frame.params.prompt), /<Picture \d> shows [^\n]*Night Water[^\n]*, a bare open ground: keep its ground, light and colors, and add only what this frame describes\./);
   assert.doesNotMatch(String(frame.params.prompt), /emblem/i);

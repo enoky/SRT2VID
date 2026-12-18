@@ -1,10 +1,11 @@
 import { SAME_PLACE_LINE, STORYBOARD_FILE, STORYBOARD_FORMAT, type Storyboard, type StoryboardTask } from './storyboard';
 
 /**
- * Checking the first frames before the video stage. The runner pauses after the frames; each frame takes seconds to
- * draw again where its clip takes minutes, so this is the cheapest place to catch a wrong person, an impossible layout,
- * extra hands or readable text. Gemini looks at each frame beside the pictures it was drawn from, and the frames it
- * flags become a list of keys for the runner's "Make these again" box.
+ * Checking the pictures before the video stage. The runner pauses after the references and after the frames; each
+ * picture takes seconds to draw again where its clip takes minutes, so this is the cheapest place to catch a wrong
+ * person, an impossible layout, extra hands or readable text. Gemini looks at each frame beside the pictures it was
+ * drawn from, and at each reference picture against its prompt, and the ones it flags become a list of keys for the
+ * runner's "Make these again" box. A reference is checked first: every frame of that person or place copies it.
  */
 
 /** A file the user chose: its path inside the chosen folder or zip, and when it was last changed. */
@@ -67,9 +68,13 @@ export interface FramePicture {
   label: string;
 }
 
+export type CheckedStage = 'references' | 'views' | 'frames';
+
 export interface FrameToCheck {
   key: string;
   label: string;
+  /** Its stage: a reference picture (a character sheet or a place) or a place's view is checked against its prompt. */
+  stage: CheckedStage;
   narration: string;
   prompt: string;
   pictures: FramePicture[];
@@ -80,23 +85,42 @@ function placeholderKeys(value: unknown): string[] {
   return items.filter((item): item is string => typeof item === 'string' && item.startsWith('@')).map((item) => item.slice(1));
 }
 
-/** The frames of a storyboard, each with the pictures it was given (labelled from their own tasks), in order. */
-export function framesToCheck(storyboard: Storyboard): FrameToCheck[] {
+/**
+ * The pictures of a storyboard to check, in stage order (references, views, then frames), each with the pictures it
+ * was given (labelled from their own tasks).
+ */
+export function picturesToCheck(storyboard: Storyboard, stages: CheckedStage[] = ['references', 'views', 'frames']): FrameToCheck[] {
   const tasks = new Map<string, StoryboardTask>();
   for (const stage of storyboard.stages) for (const task of stage.tasks) tasks.set(task.key, task);
-  const frames = storyboard.stages.find((stage) => stage.name === 'frames')?.tasks ?? [];
-  return frames.map((task) => ({
-    key: task.key,
-    label: task.label,
-    narration: task.narration ?? '',
-    prompt: typeof task.params.prompt === 'string' ? task.params.prompt : '',
-    pictures: placeholderKeys(task.params.image_refs).map((key) => ({
-      key,
-      label: key.startsWith('frame_')
-        ? `${String(task.params.prompt ?? '').includes(SAME_PLACE_LINE) ? 'an earlier shot in this same place' : 'the previous shot of this scene'} (${tasks.get(key)?.label ?? key})`
-        : tasks.get(key)?.label ?? key,
-    })),
-  }));
+  return stages.flatMap((name) =>
+    (storyboard.stages.find((stage) => stage.name === name)?.tasks ?? []).map((task) => ({
+      key: task.key,
+      label: task.label,
+      stage: name,
+      narration: task.narration ?? '',
+      prompt: typeof task.params.prompt === 'string' ? task.params.prompt : '',
+      pictures: placeholderKeys(task.params.image_refs).map((key) => ({
+        key,
+        label: key.startsWith('frame_')
+          ? `${String(task.params.prompt ?? '').includes(SAME_PLACE_LINE) ? 'an earlier shot in this same place' : 'an earlier shot of this scene with the same people'} (${tasks.get(key)?.label ?? key})`
+          : tasks.get(key)?.label ?? key,
+      })),
+    }))
+  );
+}
+
+/** The frames of a storyboard, each with the pictures it was given (labelled from their own tasks), in order. */
+export function framesToCheck(storyboard: Storyboard): FrameToCheck[] {
+  return picturesToCheck(storyboard, ['frames']);
+}
+
+/** The frames drawn from each picture, so a reference made again after the frames can name the frames to redo. */
+export function framesDrawnFrom(storyboard: Storyboard): Map<string, string[]> {
+  const using = new Map<string, string[]>();
+  for (const frame of framesToCheck(storyboard)) {
+    for (const picture of frame.pictures) using.set(picture.key, [...(using.get(picture.key) || []), frame.key]);
+  }
+  return using;
 }
 
 export type FrameProblemKind = 'identity' | 'layout' | 'anatomy' | 'text' | 'prompt' | 'style';
@@ -144,6 +168,9 @@ export const FRAME_CHECK_SYSTEM = [
   'one shot in a narrated video. You see the reference pictures the frame was drawn from, then the frame, then the',
   'prompt it was drawn from. A frame that is wrong now costs minutes of video to redo later, so look closely; but a',
   'frame that is fine must pass, because every remake costs time too.',
+  'Some of what you check are the reference pictures themselves, drawn before any frame: a character sheet (one',
+  'person, head to toe, on a plain background) or a place picture (an empty place, or a bare open ground). Every frame',
+  'of that person or place copies it, whatever the frame prompt says, so judge it against its own prompt strictly.',
   '',
   'Report each problem you can see, with one of these kinds:',
   '- identity: a person does not match their reference picture (face, age, hair, build, clothes), a person is',
@@ -161,11 +188,19 @@ export const FRAME_CHECK_SYSTEM = [
   'Severity: remake when a viewer would notice it while the shot plays, or the video would carry it on (a wrong',
   'face, an impossible layout, extra hands in view, readable text, a missing main subject). minor for small things',
   'a viewer would not notice in motion. Ignore what a shot description cannot settle, such as an exact shade.',
-  'A picture named as the previous shot of the scene is there to carry over clothes, props and light: a change in',
-  'those is a problem (identity for clothes, prompt for props), a different framing from it is not.',
+  'A picture named as an earlier shot of this scene with the same people is there to carry over their clothes, what',
+  'they hold and the light: a change in those is a problem (identity for clothes, prompt for props). Its framing and',
+  "its people's poses are not to be copied: a frame that repeats them where its prompt asks for another framing,",
+  'pose, direction or action is a prompt problem (a close-up asked, its wide view drawn again; walking up asked,',
+  'walking down drawn as in the earlier shot).',
   'A picture named as an earlier shot in this same place is there to keep the place looking the same: a fixture,',
   'piece of furniture, material or colour of the place that differs from it is a layout problem; different people,',
   'poses or framing are not.',
+  'For a reference picture: a place picture with any person or figure in it, or with things its prompt does not',
+  'describe (trees, grass or a building on a bare ground, a meadow round water, plants or ivy in a room that has',
+  'none), is a remake prompt problem; a character sheet in clothes, accessories or props its prompt does not name',
+  '(a sash, a cape, a hat, a bag), or with a second figure, is a remake identity problem; a sheet on a background',
+  'that is not plain is a prompt problem.',
   'Describe each problem in one short sentence that says where in the frame it is.',
   'Verdict: remake if any problem is remake, minor if there are only minor problems, ok if there are none.',
 ].join('\n');
@@ -177,18 +212,25 @@ export const FRAME_CHECK_SYSTEM = [
  */
 export function frameCheckPrompt(frame: FrameToCheck, sentKeys: Set<string>): string {
   const lines: string[] = [];
+  const reference = frame.stage !== 'frames';
+  const what = reference ? (frame.key.startsWith('char_') ? 'character sheet' : 'place picture') : 'frame';
+  if (reference) {
+    lines.push(
+      `This is a reference picture, not a frame: a ${what} (${frame.label}). Every frame of this ${frame.key.startsWith('char_') ? 'person' : 'place'} copies it, so check it against its prompt alone.`
+    );
+  }
   let image = 0;
   if (frame.pictures.length) {
-    lines.push('The prompt below names the pictures the frame was drawn from as <Picture 1>, <Picture 2> and so on:');
+    lines.push(`The prompt below names the pictures the ${what} was drawn from as <Picture 1>, <Picture 2> and so on:`);
     frame.pictures.forEach((picture, i) => {
       const shown = sentKeys.has(picture.key) ? `image ${++image} above` : 'not shown here, so do not judge against it';
       lines.push(`- <Picture ${i + 1}>: ${picture.label} (${shown})`);
     });
   } else {
-    lines.push('The frame was drawn from text alone.');
+    lines.push(`The ${what} was drawn from text alone.`);
   }
-  lines.push(`The frame to check is image ${image + 1}, the last image above.`);
-  lines.push('', `The frame's prompt:\n${frame.prompt}`);
+  lines.push(`The ${what} to check is image ${image + 1}, the last image above.`);
+  lines.push('', `The ${what}'s prompt:\n${frame.prompt}`);
   if (frame.narration) lines.push('', `The narration over this shot (for context only): ${frame.narration}`);
   return lines.join('\n');
 }

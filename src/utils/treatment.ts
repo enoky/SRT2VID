@@ -336,7 +336,23 @@ export interface SceneStepOuts {
  * is kept; the others over the cap, middle of the scene first, since a step-out at its edge often carries on the
  * neighbouring scene's place.
  */
-export function sceneStepOuts(treatment: PlacedImages, perCues = 4): SceneStepOuts[] {
+const PLACE_WORD_STOP = new Set(['with', 'from', 'under', 'over', 'into', 'place', 'room', 'great', 'quiet', 'open', 'stone', 'night', 'light']);
+
+/**
+ * Whether a narration line names a place by a word of its name ("stands on the shore" for the Boundless Ocean Shore):
+ * the line is about that place, so its image belongs there whatever scene it falls in.
+ */
+export function lineNamesPlace(line: string | undefined, location: Pick<TreatmentLocation, 'name'> | undefined): boolean {
+  if (!line || !location) return false;
+  const spoken = line.replace(/["“][^"”]*["”]/g, ' ');
+  return location.name
+    .split(/[^A-Za-z]+/)
+    .map((w) => w.toLowerCase())
+    .filter((w) => w.length >= 4 && !PLACE_WORD_STOP.has(w))
+    .some((w) => new RegExp(`\\b${w}s?\\b`, 'i').test(spoken));
+}
+
+export function sceneStepOuts(treatment: PlacedImages, perCues = 4, narration?: Record<number, string>): SceneStepOuts[] {
   const places = resolveImagePlaces(treatment);
   const byId = new Map(treatment.locations.map((l) => [l.id.toUpperCase(), l]));
   const root = (id: string | undefined) => {
@@ -364,8 +380,11 @@ export function sceneStepOuts(treatment: PlacedImages, perCues = 4): SceneStepOu
     });
     const cap = Math.max(1, Math.floor(cues.length / perCues));
     const kept = (cue: number) => {
-      const kind = byId.get((places.get(cue)?.locationId || '').toUpperCase())?.kind;
-      return kind === 'emblem' || kind === 'story';
+      const at = byId.get((places.get(cue)?.locationId || '').toUpperCase());
+      // A line that names the place it steps out to ("stands on the shore the next") is shown there: brought home,
+      // it would show the scene's place while the narration says another (XEh0001: the observatory over "the shore").
+      if (lineNamesPlace(narration?.[cue], at) && !lineNamesPlace(narration?.[cue], byId.get(home))) return true;
+      return at?.kind === 'emblem' || at?.kind === 'story';
     };
     const over = stepOuts.length - cap;
     const edge = (cue: number) => Math.min(cue - scene.first_cue, scene.last_cue - cue);
@@ -383,8 +402,8 @@ export function sceneStepOuts(treatment: PlacedImages, perCues = 4): SceneStepOu
 }
 
 /** Scenes still leaving their place more than their share, for the log. */
-export function stepOutWarnings(treatment: PlacedImages): string[] {
-  return sceneStepOuts(treatment)
+export function stepOutWarnings(treatment: PlacedImages, narration?: Record<number, string>): string[] {
+  return sceneStepOuts(treatment, 4, narration)
     .filter((s) => s.stepOuts.length > s.cap)
     .map(
       (s) =>
@@ -1880,6 +1899,17 @@ export function imagesToRedo(
     if (place && cast.length > 0 && cast.every((c) => c.kind === 'example') && storyPeoplesPlaces.has(place.id.toUpperCase())) {
       reasons.push(`puts ${cast.map((c) => c.id).join(' and ')}, from an example, alone in ${place.id}, a place of the story's own people`);
     }
+    const barefoot = images[cue].match(/\bbare(?:foot(?:ed)?|\s+feet)\b/i);
+    if (barefoot && !/\bbare(?:foot|\s+feet)\b/i.test(said || '')) {
+      const worn = images[cue].match(RE_FOOTWEAR) ?? cast.map((c) => c.appearance.match(RE_FOOTWEAR)).find(Boolean);
+      if (worn) {
+        reasons.push(`has someone ${barefoot[0].toLowerCase()} though they wear ${worn[0].toLowerCase()} in their reference picture and in every other shot: keep their clothes as their description has them`);
+      }
+    }
+    const hour = hourConflict(images[cue], place);
+    if (hour) {
+      reasons.push(`gives ${place!.id} ${hour.image} light ("${hour.word}"), though its description lights it at ${hour.place}: a place keeps its own hour in every image, so drop the hour or set the line in a place that has it`);
+    }
     const landscape = emblemLandscapeIn(images[cue], place);
     if (landscape.length > 0) {
       reasons.push(`turns the plain emblem ground into a landscape or weather it does not have (${landscape.map((w) => `"${w}"`).join(', ')})`);
@@ -1891,6 +1921,55 @@ export function imagesToRedo(
     if (reasons.length > 0) out.push({ cue, reasons });
   }
   return out;
+}
+
+const RE_FOOTWEAR = /\b(?:sandals?|shoes?|boots?|slippers?|sneakers?|loafers?)\b/i;
+
+// The hours a description or an image can name. Checked only where a place's description names exactly one.
+const HOURS: Array<[string, RegExp]> = [
+  ['morning', /\b(?:dawn|sunrise|first[- ]light|daybreak|(?:early[- ])?morning)\b/i],
+  ['midday', /\b(?:noon|midday|(?:sun(?:light)?|light) (?:from )?(?:high above|(?:directly )?overhead)|from high above)\b/i],
+  ['afternoon', /\b(?:(?:late[- ])?afternoon)\b/i],
+  ['dusk', /\b(?:dusk|twilight|sunset|evening)\b/i],
+  ['night', /\b(?:night|midnight|moonlight|moonlit|starlight|starlit)\b/i],
+];
+
+/**
+ * The hour an image gives a place that its description lights at another hour (long afternoon shadows in a courtyard
+ * lit from high above): the place's reference picture has one light, and frames told another fight it shot by shot.
+ */
+export function hourConflict(
+  image: string,
+  place: Pick<TreatmentLocation, 'description'> | undefined
+): { image: string; place: string; word: string } | undefined {
+  if (!place) return undefined;
+  const own = HOURS.filter(([, re]) => re.test(place.description));
+  if (own.length !== 1) return undefined;
+  const named = HOURS.filter(([, re]) => re.test(image));
+  if (named.length === 0 || named.some(([name]) => name === own[0][0])) return undefined;
+  return { image: named[0][0], place: own[0][0], word: image.match(named[0][1])![0] };
+}
+
+/**
+ * Each scene's cast as its images show it: a character the scene lists but none of its images shows is dropped,
+ * and one its images show is listed. A scene whose images name nobody keeps its list (its unnamed figure is its cast).
+ */
+export function sceneCastFromImages<T extends PlacedImages>(treatment: T): T {
+  const known = new Set(treatment.characters.map((c) => c.id.toUpperCase()));
+  const scenes = (treatment.scenes || []).map((scene) => {
+    const shown: string[] = [];
+    for (let cue = scene.first_cue; cue <= scene.last_cue; cue++) {
+      for (const id of (treatment.images[cue] || '').match(/\bC\d+\b/gi) || []) {
+        const up = id.toUpperCase();
+        if (known.has(up) && !shown.includes(up)) shown.push(up);
+      }
+    }
+    if (shown.length === 0) return scene;
+    const listed = scene.characters.filter((id) => shown.includes(id.toUpperCase()));
+    const characters = [...listed, ...shown.filter((id) => !listed.some((l) => l.toUpperCase() === id))];
+    return characters.join() === scene.characters.join() ? scene : { ...scene, characters };
+  });
+  return { ...treatment, scenes };
 }
 
 // An image's unnamed person: "a figure", "a lone silhouette", "a traveler".

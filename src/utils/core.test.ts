@@ -125,6 +125,9 @@ import {
   lifeAgesShown,
   nearDuplicateImages,
   sceneStepOuts,
+  sceneCastFromImages,
+  hourConflict,
+  lineNamesPlace,
   stepOutWarnings,
   buildCastBlock,
   normalizeCharacterWorld,
@@ -4051,4 +4054,42 @@ test('Place continuity: a close-up or a bare emblem ground is no anchor, and a f
   const desk = { id: 'L1', name: 'The Desk', kind: 'story' as const, description: 'A desk.', layout: 'A window along the left wall.' };
   const prompt = buildFramePrompt('A wide shot faces the desk.', [{ kind: 'location', location: desk }], '', false, front);
   assert.match(prompt, /Layout of the place, with left and right as a person in it sees them: A window along the left wall\. This frame's camera: The camera stands across the desk.* on the right\. Left and right in the picture are the camera's\./);
+});
+
+test('Treatment: a line that names a place stays there, a place keeps its hour, and clothes and scene casts stay true', () => {
+  const images = {
+    1: 'In L4, a brass bell hangs above the archway.',
+    2: 'In L5, frost creeps across a slate roof.',
+    3: 'In L4, morning light spills through the tall arch.',
+    4: 'In L5, C1 stands at the gate.',
+    5: 'In L4, ivy climbs the carved pillar.',
+    6: 'In L5, a woven basket rests by the gate.',
+    7: 'In L4, dust drifts in a sunbeam.',
+    8: 'In L4, the stone floor gleams after rain.',
+  };
+  const base = idTreatment(images, [{ number: 1, first_cue: 1, last_cue: 8, location: 'L4', characters: ['C2'], idea: 'The arch.' }]);
+  const l5 = base.locations.find((l) => l.id === 'L5')!;
+  const word = l5.name.split(/[^A-Za-z]+/).find((w) => w.length >= 5)!;
+  // Without the narration, the middle step-out comes home; when its line names that place, another one does.
+  assert.deepEqual(sceneStepOuts(base)[0].bringHome, [4]);
+  const narration = { 4: `One moment at the desk, and the next in the ${word.toLowerCase()}.` };
+  assert.equal(lineNamesPlace(narration[4], l5), true);
+  assert.equal(lineNamesPlace('"' + word + '" he said.', l5), false, 'a quoted word is the text speaking, not the place');
+  assert.deepEqual(sceneStepOuts(base, 4, narration)[0].bringHome, [6]);
+
+  const noon = { description: 'A courtyard under clear sunlight from high above.' };
+  assert.deepEqual(hourConflict('In L6, columns cast long afternoon shadows.', noon), { image: 'afternoon', place: 'midday', word: 'afternoon' });
+  assert.equal(hourConflict('In L6, columns cast crisp shadows.', noon), undefined);
+  assert.equal(hourConflict('In L6, afternoon shadows.', { description: 'A shore in warm golden sunlight.' }), undefined, 'a place that names no hour is not checked');
+
+  const chars = [{ id: 'C1', name: 'Hermes', kind: 'recurring' as const, tag: 'the student', appearance: 'A young man in an ochre tunic and leather sandals.' }];
+  const locs = [{ id: 'L1', name: 'The Shore', kind: 'symbolic' as const, description: 'Pale sand and sea.' }];
+  const redo = imagesToRedo({ 1: 'In L1, C1 stands barefoot at the water.' }, locs, chars);
+  assert.match(redo[0].reasons.join(' '), /barefoot though they wear sandals/);
+  assert.deepEqual(imagesToRedo({ 1: 'In L1, C1 stands barefoot at the water.' }, locs, chars, undefined, { 1: 'He walks barefoot into the sea.' }), []);
+
+  // The scene listed C2, but its images show only C1.
+  assert.deepEqual(sceneCastFromImages(base).scenes[0].characters, ['C1']);
+  const nobody = { ...base, images: { ...images, 4: 'In L5, a gate stands open.' } };
+  assert.deepEqual(sceneCastFromImages(nobody).scenes[0].characters, ['C2'], 'a scene whose images name nobody keeps its list');
 });

@@ -59,6 +59,7 @@ import {
   sceneStepOuts,
   namesAgesOfLife,
   stepOutWarnings,
+  sceneCastFromImages,
   poseTagWarnings,
   standInWarnings,
   reconcileSceneCast,
@@ -686,13 +687,13 @@ export async function runWriteTreatment(params: {
     imagesByCue: finalImages, storyCues, locations: varied.locations, characters: varied.characters, direction, directionBlock, castBlock,
     modelSettings, askJson, onLog, signal, stage: 'final', placed: placedFinal(), clipGroups,
   });
-  const treatment: Treatment = { ...varied, images: finalImages };
+  const treatment: Treatment = sceneCastFromImages({ ...varied, images: finalImages });
   const narrationByCue = Object.fromEntries(storyCues.map((c) => [c.number, c.text]));
   for (const left of imagesToRedo(finalImages, treatment.locations, treatment.characters, direction.visualWorld, narrationByCue)) {
     if (left.reasons.every((r) => r.includes('no location'))) continue;
     onLog('warn', `Line ${left.cue} still ${left.reasons.join(' and ')}: ${finalImages[left.cue]}`);
   }
-  for (const warning of [...standInWarnings(treatment), ...placeShareWarnings(treatment), ...placeHopWarnings(treatment), ...stepOutWarnings(treatment)]) onLog('warn', warning);
+  for (const warning of [...standInWarnings(treatment), ...placeShareWarnings(treatment), ...placeHopWarnings(treatment), ...stepOutWarnings(treatment, narrationByCue)]) onLog('warn', warning);
 
   // Re-cut after treatment ONLY if no story clip has a prompt yet
   const recut = maybeRecutForTreatment(run, clips, treatment, onLog);
@@ -893,7 +894,7 @@ async function bringStepOutsHome(params: {
   signal?: AbortSignal;
 }): Promise<Treatment> {
   const { treatment, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal } = params;
-  const scenes = sceneStepOuts(treatment).filter((s) => s.bringHome.length > 0);
+  const scenes = sceneStepOuts(treatment, 4, Object.fromEntries(storyCues.map((c) => [c.number, c.text]))).filter((s) => s.bringHome.length > 0);
   if (scenes.length === 0) return treatment;
   const cueText = new Map(storyCues.map((c) => [c.number, c.text]));
   const byId = new Map(treatment.locations.map((l) => [l.id.toUpperCase(), l]));

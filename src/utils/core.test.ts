@@ -120,6 +120,7 @@ import {
   symbolicPlaceTally,
   standInWarnings,
   defensiveJsonParse,
+  doubledSkyBody,
   expandIdsInImage,
   getAllowedCharacters,
   getStoryCues,
@@ -4280,4 +4281,44 @@ test('Treatment: a line that names a place stays there, a place keeps its hour, 
   assert.deepEqual(sceneCastFromImages(base).scenes[0].characters, ['C1']);
   const nobody = { ...base, images: { ...images, 4: 'In L5, a gate stands open.' } };
   assert.deepEqual(sceneCastFromImages(nobody).scenes[0].characters, ['C2'], 'a scene whose images name nobody keeps its list');
+});
+
+test('An emblem symbol never adds a second moon or sun to a sky that has one', () => {
+  // XEh0001b: "a golden sun-disc and silver crescent moon face each other over black water" on a ground lit by a crescent moon.
+  const water = { id: 'L16', name: 'The Still Black Water', kind: 'emblem' as const, description: 'An endless plane of mirror-still black water under a deep indigo-blue night sky, lit by a pale silver crescent moon low on the left.' };
+  const dawn = { id: 'L17', name: 'The Dawn Mist Plain', kind: 'emblem' as const, description: 'A bare pale limestone plain in rose-gold mist, lit by a low warm sunrise from the right.' };
+  const gold = { id: 'L15', name: 'The Gold Illuminated Ground', kind: 'emblem' as const, description: 'A flat gold-leaf plane evenly lit from the upper left.' };
+  assert.equal(doubledSkyBody('In L16, a golden sun-disc and silver crescent moon face each other over black water.', water), 'moon');
+  assert.equal(doubledSkyBody('In L17, a golden sun-disc rises over a stone balance.', dawn), 'sun');
+  // The sky's own moon, a ground without one, and a place that is no emblem count for nothing.
+  assert.equal(doubledSkyBody('In L16, C1 walks slowly across the black water beneath the silver crescent moon.', water), undefined);
+  assert.equal(doubledSkyBody("In L16, the moon's reflection trembles beside a floating pearl.", water), undefined);
+  assert.equal(doubledSkyBody('In L15, a sun and a moon face to face.', gold), undefined);
+  assert.equal(doubledSkyBody('In L16, a moon rises.', { ...water, kind: 'symbolic' as const }), undefined);
+
+  const [redo] = imagesToRedo({ 55: 'In L16, a golden sun-disc and silver crescent moon face each other over black water.' }, [water], []);
+  assert.ok(redo?.reasons.some((r) => r.startsWith('adds another moon on L16, whose sky already has one: let the symbols meet that moon')), JSON.stringify(redo));
+  assert.match(SYSTEM_IMAGES, /A symbol never doubles what the ground's sky already holds: under a moonlit sky there is no second moon/);
+  const worlds = VISUAL_WORLD_OPTIONS.map((o) => o.guidance).join(' ');
+  assert.match(worlds, /a golden sun rising to face the low moon over black still water/);
+  assert.doesNotMatch(`${worlds} ${SYSTEM_IMAGES}`, /a sun and a moon face to face/);
+});
+
+test('A place named after a surface or a thing one stands at takes "on" or "at" in the written images', () => {
+  const names = ['The Office Desk', 'The Kitchen Table', 'The Open Ocean Shore', 'The Moonlit Lake', 'The Edge of the Cosmos', 'The Commuter Bus', 'The Stone Stair in the Lake', 'The Battened Ship\'s Hold', 'The Hall of Earth, Sea, and Sky'];
+  const locations = names.map((name, i) => ({ id: `L${i + 1}`, name, description: '' }));
+  const written = locations.map((l) => expandIdsInImage(`In ${l.id}, a cup rests; later in quiet ${l.id}, it waits.`, [], locations));
+  assert.deepEqual(written, [
+    'At the Office Desk, a cup rests; later at the quiet Office Desk, it waits.',
+    'At the Kitchen Table, a cup rests; later at the quiet Kitchen Table, it waits.',
+    'On the Open Ocean Shore, a cup rests; later on the quiet Open Ocean Shore, it waits.',
+    'At the Moonlit Lake, a cup rests; later at the quiet Moonlit Lake, it waits.',
+    'At the Edge of the Cosmos, a cup rests; later at the quiet Edge of the Cosmos, it waits.',
+    'On the Commuter Bus, a cup rests; later on the quiet Commuter Bus, it waits.',
+    'On the Stone Stair in the Lake, a cup rests; later on the quiet Stone Stair in the Lake, it waits.',
+    "In the Battened Ship's Hold, a cup rests; later in the quiet Battened Ship's Hold, it waits.",
+    'In the Hall of Earth, Sea, and Sky, a cup rests; later in the quiet Hall of Earth, Sea, and Sky, it waits.',
+  ]);
+  // Other prepositions stay as written.
+  assert.equal(expandIdsInImage('Light falls across L2.', [], locations), 'Light falls across the Kitchen Table.');
 });

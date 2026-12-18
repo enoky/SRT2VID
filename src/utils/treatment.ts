@@ -1203,6 +1203,20 @@ const PLACE_BEFORE_ID = new RegExp(
   'gi'
 );
 const DETERMINER = /^(?:the|a|an|this|that|its|his|her|their|our|my|your)$/i;
+// A place named after a surface or a thing one stands at takes "on" or "at", not "in": "in the Kitchen Table" reads
+// as inside it, and "in the Moonlit Lake" puts the person in the water.
+const AT_PLACE = /^(?:desk|table|counter|bench|edge|window|door|doorway|gate|threshold|altar|plinth|hearth|forge|furnace|loom|well|fountain|basin|pool|pond|lake|river|stream|sea|ocean|water|waters|waterfall|spring|shoreline)$/i;
+const ON_PLACE = /^(?:shore|beach|sands?|plain|plains|ground|terrace|stairs?|staircase|steps|stairway|bridge|deck|roof|rooftop|bus|train|tram|ferry|boat|ship|platform|path|road|street|field|meadow|hill|hillside|cliff|ridge|summit|island|balcony|ledge|pier|dock|jetty|causeway)$/i;
+
+/** "in" before a place becomes "on" or "at" when the place's name is a surface or a thing one stands at. */
+function placePreposition(preposition: string, location: TreatmentLocation): string {
+  if (preposition.toLowerCase() !== 'in') return preposition;
+  // The head of "The Edge of the Cosmos" is "Edge", of "The Stone Stair in the Lake" "Stair".
+  const head = (location.name || '').replace(/^the\s+/i, '').split(/\s+(?:of|in|on|at|by|beyond|under|above)\s+|,/i)[0].trim().split(/\s+/).pop() || '';
+  const word = AT_PLACE.test(head) ? 'at' : ON_PLACE.test(head) ? 'on' : '';
+  if (!word) return preposition;
+  return preposition[0] === 'I' ? word[0].toUpperCase() + word.slice(1) : word;
+}
 
 /**
  * Writes a planned image in words: C1 becomes "the restless seeker, ...", L5 "the Egyptian Temple Colonnade".
@@ -1231,11 +1245,11 @@ export function expandIdsInImage(
       // An owner's place ("in L1" -> "in Lena's Parked Car") takes no determiner of its own.
       if (POSSESSIVE_NAME.test((l.name || '').trim())) {
         if (list.length > 0 && DETERMINER.test(list[0])) list.shift();
-        return [preposition, ...list, bareName(l)].join(' ');
+        return [placePreposition(preposition, l), ...list, bareName(l)].join(' ');
       }
       // "in its quiet L8" keeps its own determiner; otherwise "the" goes before any adjectives.
       const lead = list.length > 0 && DETERMINER.test(list[0]) ? list.shift()! : 'the';
-      return [preposition, lead, ...list, bareName(l)].join(' ');
+      return [placePreposition(preposition, l), lead, ...list, bareName(l)].join(' ');
     })
     .replace(/\bL\d+'s\b/gi, (match) => {
       const l = locById.get(match.slice(0, -2).toUpperCase());
@@ -1761,6 +1775,35 @@ function emptyEmblemGround(image: string, location: TreatmentLocation | undefine
   return words.length > 0 && words.every((w) => ground.has(w) || EMPTY_GROUND_WORDS.has(w) || (w.length > 4 && w.endsWith('ly')));
 }
 
+// The sun or moon an emblem's ground may already hold in its sky, and how an image names one.
+const SKY_BODIES: Array<[string, RegExp, RegExp]> = [
+  ['moon', /\bmoon\b/i, /\bmoons?\b/gi],
+  ['sun', /\b(?:sun|sunrise|sunset)\b/i, /\bsuns?\b/gi],
+];
+const NEW_THING = /^(?:a|an|another|second|two|both)$/i;
+const KNOWN_THING = /^(?:the|its|this|that|their|his|her)$/i;
+
+/**
+ * The sun or moon an emblem image adds as a symbol though its ground already has one in the sky: "a golden sun-disc
+ * and silver crescent moon face each other over black water", on a ground lit by a crescent moon, drew two moons
+ * (XEh0001b). "Beneath the silver crescent moon" is the ground's own, and counts for nothing.
+ */
+export function doubledSkyBody(image: string, location: TreatmentLocation | undefined): string | undefined {
+  if (location?.kind !== 'emblem') return undefined;
+  for (const [body, inGround, inImage] of SKY_BODIES) {
+    if (!inGround.test(location.description || '')) continue;
+    for (const m of (image || '').matchAll(inImage)) {
+      // The nearest determiner within a few words before it says whether it is a new one or the sky's own.
+      const before = image.slice(0, m.index).match(/[A-Za-z][\w-]*/g) || [];
+      for (const word of before.slice(-6).reverse()) {
+        if (NEW_THING.test(word)) return body;
+        if (KNOWN_THING.test(word)) break;
+      }
+    }
+  }
+  return undefined;
+}
+
 /** The words of an image that turn an emblem space's plain ground into a landscape or weather it does not have. */
 function emblemLandscapeIn(image: string, location: TreatmentLocation | undefined): string[] {
   if (location?.kind !== 'emblem') return [];
@@ -1922,6 +1965,10 @@ export function imagesToRedo(
     const landscape = emblemLandscapeIn(images[cue], place);
     if (landscape.length > 0) {
       reasons.push(`turns the plain emblem ground into a landscape or weather it does not have (${landscape.map((w) => `"${w}"`).join(', ')})`);
+    }
+    const doubled = doubledSkyBody(images[cue], place);
+    if (doubled) {
+      reasons.push(`adds another ${doubled} on ${place!.id}, whose sky already has one: let the symbols meet that ${doubled} (a ${doubled === 'moon' ? 'golden sun rising to face the low moon' : 'silver moon rising to face the low sun'}), never a second one`);
     }
     if (emptyEmblemGround(images[cue], place, cast.length > 0)) {
       reasons.push('shows the plain emblem ground with nothing on it, though an emblem places one or two solid things there');

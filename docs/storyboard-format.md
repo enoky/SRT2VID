@@ -228,6 +228,19 @@ it and the framing follow the shot. Emblem spaces get no layout or views. Like a
 an emblem space is outside the story's time: showing a story person there does not move them in the
 story, and each one hosts at most about one image in eight.
 
+A symbol never doubles what the ground's sky already holds. In XEh0001b, the black water was lit by
+a crescent moon, and an image set "a golden sun-disc and silver crescent moon face each other" on it,
+so the clip raised a second moon out of the water beneath the first. The treatment's final check now
+plans such an image again (`adds another moon on L16, whose sky already has one`): the symbols meet
+the sky's own moon or sun ("a golden sun rising to face the low moon"). A moon or sun the image
+introduces with "a", "an", "another", "second", "two" or "both" counts; "beneath the silver crescent
+moon" is the sky's own.
+
+When the treatment's images are written out for the shot writer and the clip summaries, "in" before
+a place named after a surface or a thing one stands at becomes "on" or "at": "At the Kitchen Table",
+"On the Commuter Bus", "At the Moonlit Lake", never "In the Kitchen Table" or "In the Moonlit Lake",
+which puts the person in the water.
+
 ## Camera views
 
 A story place can have a layout (where its fixed things are) and two or three fixed camera views,

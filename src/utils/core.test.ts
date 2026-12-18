@@ -594,7 +594,7 @@ test('Acceptance check 5: Stopping mid-run keeps finished scenes and resuming wr
   assert.ok(resumed.clips.every((c) => c.prompt.length > 0));
 });
 
-test('Scene rewrite loops at most once even if errors remain', async () => {
+test('Scene rewrite stops after its repair rounds even if errors remain', async () => {
   const parsed = parseSrt(SAMPLE_SRT_20);
   const treatment: Treatment = {
     title: 'Test',
@@ -634,7 +634,7 @@ test('Scene rewrite loops at most once even if errors remain', async () => {
     onLog: () => {},
   });
 
-  assert.deepEqual(labels, ['Scene 1 shots', 'Scene 1 rewrite']);
+  assert.deepEqual(labels, ['Scene 1 shots', 'Scene 1 rewrite', 'Scene 1 rewrite 2']);
   const storyClip = res.clips.find((c) => c.source !== 'brand');
   assert.equal(storyClip?.rewritten, true);
   assert.ok(storyClip?.issues.some((i) => i.rule === 'speech'));
@@ -2994,7 +2994,8 @@ test('First frames: the writer gives each clip a still frame and a motion, and a
   assert.match(systems[0], /\{"clip": 12, "frame": "\.\.\.", "prompt": "\.\.\.", "view": "passenger"\}/);
   assert.doesNotMatch(shotsSystemPrompt(false), /FIRST FRAMES/);
   assert.match(users[0], /^clip \d+ \| [\d.]+ s \| frame: about 80 words \| prompt: about \d+ words of motion \|/m);
-  assert.equal(users.length, 2, 'one rewrite for the moving frame');
+  assert.match(users[1], /clip \d+: frame_motion: [^\n]*\n  its frame as written: [^\n]*Then the door swings shut\./, 'the rewrite shows the moving frame as written');
+  assert.ok(users.length <= 3, 'at most two repair rounds');
   const story = res.clips.filter((c) => c.source !== 'brand');
   assert.ok(story.length > 0);
   for (const clip of story) {

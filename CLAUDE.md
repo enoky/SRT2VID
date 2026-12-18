@@ -7,3 +7,5 @@
 - Use export resolutions that are multiples of the grid's `resolutionStep`: 64 for LTX (such as `1280x704` or `704x1280`), 32 for MiniMax H3 (such as `960x544`). Reference image sizes stay on multiples of 64.
 - Treat hand-edited clips as protected from bulk overwrites.
 - The checker flags AI buzzwords such as `cinematic`, `4k`, and `masterpiece`; avoid them in prompts.
+- Name the video model in a system prompt as `LTX 2.5` only; `forVideoModel` in `src/constants.ts` swaps in the run's grid `promptName`.
+- Keep automatic repair off hand-edited clips: only `source: 'ai'` clips are rewritten (`isRepairable` in `src/utils/repair.ts`).

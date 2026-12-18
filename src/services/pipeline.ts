@@ -1,9 +1,10 @@
-import { SYSTEM_IMAGES, SYSTEM_LOOK, SYSTEM_MORE_PLACES, SYSTEM_PLACE_KINDS, SYSTEM_PLACE_LAYOUTS, SYSTEM_SCENES, shotsSystemPrompt } from '../constants';
+import { SYSTEM_IMAGES, SYSTEM_LOOK, SYSTEM_MORE_PLACES, SYSTEM_PLACE_KINDS, SYSTEM_PLACE_LAYOUTS, SYSTEM_SCENES, forVideoModel, shotsSystemPrompt } from '../constants';
 import type {
   AskJsonFn,
   ClipRecord,
   CutClipPlan,
   CreativeDirectionSettings,
+  FrameGridId,
   ModelSettings,
   RunRecord,
   SrtCue,
@@ -21,6 +22,7 @@ import {
   withoutDoubledWords,
 } from '../utils/checker';
 import { withExactTags } from '../utils/clipCharacters';
+import { isBetterVersion, isRepairable, tidyWrittenText } from '../utils/repair';
 import { buildClipRecordsFromCut, paragraphStarts, planCut } from '../utils/cut';
 import {
   buildCastBlock,
@@ -157,15 +159,16 @@ interface WrittenShot {
 }
 
 /**
- * The shots of a response for the clips asked, by clip number, with whitespace tidied, a word written twice said
- * once, and each paraphrased tag ("the elder in the dark-blue linen coat") put back word for word.
+ * The shots of a response for the clips asked, by clip number, with the certain fixes made (tidyWrittenText:
+ * quotation marks, quality buzzwords, a word written twice, an "Audio:" sentence on a silent run) and each
+ * paraphrased tag ("the elder in the dark-blue linen coat") put back word for word.
  */
-function readShots(res: ShotsResponse, wanted: (clip: number) => boolean, characters: TreatmentCharacter[] = []): Map<number, WrittenShot> {
-  const tidy = (text?: string) => withoutDoubledWords(withExactTags((text || '').replace(/\s+/g, ' ').trim(), characters));
+function readShots(res: ShotsResponse, wanted: (clip: number) => boolean, characters: TreatmentCharacter[] = [], sound = false): Map<number, WrittenShot> {
+  const tidy = (text: string | undefined, keepAudio: boolean) => withExactTags(tidyWrittenText(text, { keepAudio }), characters);
   const shots = new Map<number, WrittenShot>();
   for (const item of res.shots || []) {
     const num = typeof item.clip === 'number' ? Math.trunc(item.clip) : parseInt(String(item.clip), 10);
-    if (wanted(num)) shots.set(num, { prompt: tidy(item.prompt), frame: tidy(item.frame), view: normalizeViewKey(item.view) });
+    if (wanted(num)) shots.set(num, { prompt: tidy(item.prompt, sound), frame: tidy(item.frame, false), view: normalizeViewKey(item.view) });
   }
   return shots;
 }
@@ -423,6 +426,11 @@ export async function runWriteTreatment(params: {
 }): Promise<WriteTreatmentResult> {
   const { run, clips, modelSettings, askJson, onLog, onProgress, signal } = params;
   const storyCues = getStoryCues(run.cues, run.brandingApplied, run.introCueEnd, run.outroCueStart);
+  // The planners are told which video model renders the run's clips.
+  const grid = run.cutSettings.frameGrid;
+  const systemLook = forVideoModel(SYSTEM_LOOK, grid);
+  const systemImages = forVideoModel(SYSTEM_IMAGES, grid);
+  const systemScenes = forVideoModel(SYSTEM_SCENES, grid);
 
   if (storyCues.length === 0) {
     throw new Error('There are no story cues to plan. Check your SRT file or branding line counts.');
@@ -444,7 +452,7 @@ export async function runWriteTreatment(params: {
     lookUser += `\n\nTHE STYLE IS FIXED: ${fixedLook}. Use it as look.style, choose the palette, camera, light and texture to suit it, and design characters and locations that read clearly in this style.`;
   }
 
-  const lookRaw = await askJson<LookResponse>(SYSTEM_LOOK, lookUser, 'look', {
+  const lookRaw = await askJson<LookResponse>(systemLook, lookUser, 'look', {
     maxOutputTokens: 24000,
     temperature: 0.7,
     thinking: modelSettings.treatmentThinking,
@@ -454,9 +462,9 @@ export async function runWriteTreatment(params: {
 
   const look: TreatmentLook = {
     style: fixedLook || lookRaw.look?.style?.trim() || 'Muted atmospheric documentary visual style.',
-    palette: lookRaw.look?.palette?.trim() || 'Muted slate, ochre, deep indigo, warm candlelight gold.',
+    palette: lookRaw.look?.palette?.trim() || 'Muted slate, warm ochre, deep indigo, soft window-light gold.',
     camera: lookRaw.look?.camera?.trim() || 'Measured medium and close compositions with deliberate single camera moves.',
-    light: lookRaw.look?.light?.trim() || 'Chiaroscuro practical candlelight and cool moonlight.',
+    light: lookRaw.look?.light?.trim() || 'One directional source per shot: low sun through a window, or cool moonlight.',
     texture: lookRaw.look?.texture?.trim() || 'Soft grain and hand-finished tonal shading.',
   };
 
@@ -570,7 +578,7 @@ export async function runWriteTreatment(params: {
           : '';
       const imagesUser = `${directionBlock}\n\n${castBlock}\n\n${storySoFar(chunkIdx)}${tally ? `${tally}\n\n` : ''}${sharedBlock}THE LINES (${firstNum} to ${lastNum}):\n${linesBlock}\n\nGive every line from ${firstNum} to ${lastNum} its image now.`;
 
-      const imgRes = await askJson<ImagesResponse>(SYSTEM_IMAGES, imagesUser, 'images', {
+      const imgRes = await askJson<ImagesResponse>(systemImages, imagesUser, 'images', {
         maxOutputTokens: 24000,
         temperature: 0.7,
         thinking: modelSettings.treatmentThinking,
@@ -594,9 +602,9 @@ export async function runWriteTreatment(params: {
 
   // Strangers with no reference picture, and too many images in no place, are planned again once.
   if (!imagesResult.aborted && !imagesResult.stoppedByCap) {
-    await redoImages({ imagesByCue, storyCues, locations, characters, direction, directionBlock, castBlock, modelSettings, askJson, onLog, signal, placed: placed(), clipGroups });
+    await redoImages({ systemImages, imagesByCue, storyCues, locations, characters, direction, directionBlock, castBlock, modelSettings, askJson, onLog, signal, placed: placed(), clipGroups });
     // Then no symbolic place keeps more than about one image in eight.
-    await spreadCrowdedPlaces({ placed, imagesByCue, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal, clipGroups });
+    await spreadCrowdedPlaces({ systemImages, placed, imagesByCue, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal, clipGroups });
   }
 
   let completedChunks = 0;
@@ -622,7 +630,7 @@ export async function runWriteTreatment(params: {
 
             const scenesUser = `${directionBlock}\n\n${castBlock}\n\n${prevLine}${whereabouts ? `${whereabouts}\n\n` : ''}THE CUES TO DIVIDE (${firstNum} to ${lastNum}):\n${cuesWithImages}\n\nDivide cues ${firstNum} to ${lastNum} into scenes now.`;
 
-            const sceneRes = await askJson<ScenesResponse>(SYSTEM_SCENES, scenesUser, 'scenes', {
+            const sceneRes = await askJson<ScenesResponse>(systemScenes, scenesUser, 'scenes', {
               maxOutputTokens: 24000,
               temperature: 0.7,
               thinking: modelSettings.treatmentThinking,
@@ -665,16 +673,16 @@ export async function runWriteTreatment(params: {
     direction,
   };
   // A scene that keeps leaving its place makes clips that hop from place to place: its extra step-outs come home.
-  const homed = await bringStepOutsHome({ treatment: planned, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal });
-  const varied = await varyRepeatedImages({ treatment: homed, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal });
+  const homed = await bringStepOutsHome({ systemImages, treatment: planned, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal });
+  const varied = await varyRepeatedImages({ systemImages, treatment: homed, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal });
   // The passes after the first check (spreading, varying) write new images: check them all once more.
   const finalImages = { ...varied.images };
   const placedFinal = (): PlacedImages => ({ ...varied, images: { ...finalImages } });
   // With the scenes known, an image of people that names no place is set where its scene is: a place can fill up again.
-  await spreadCrowdedPlaces({
+  await spreadCrowdedPlaces({ systemImages,
     placed: placedFinal, imagesByCue: finalImages, storyCues, directionBlock, castBlock, modelSettings, askJson, onLog, signal, stage: 'final', clipGroups,
   });
-  await redoImages({
+  await redoImages({ systemImages,
     imagesByCue: finalImages, storyCues, locations: varied.locations, characters: varied.characters, direction, directionBlock, castBlock,
     modelSettings, askJson, onLog, signal, stage: 'final', placed: placedFinal(), clipGroups,
   });
@@ -712,6 +720,8 @@ async function redoImages(params: {
   castBlock: string;
   modelSettings: ModelSettings;
   askJson: AskJsonFn;
+  /** The image planner's instructions, naming the run's video model. */
+  systemImages?: string;
   onLog: (level: 'info' | 'warn' | 'error', message: string) => void;
   signal?: AbortSignal;
   /** 'final': the check once every pass has written its images, after the scenes. */
@@ -741,7 +751,7 @@ async function redoImages(params: {
   const user = `${directionBlock}\n\n${castBlock}\n\n${full ? `${full}\n\n` : ''}IMAGES TO PLAN AGAIN: each image below has a problem. A person who is not one of the characters has no reference picture, so every shot draws a different stranger: show one of the characters by ID instead (a recurring character may stand in a symbolic location as the figure of a metaphor, looking exactly as in daily life), or an image with no person. An image in no location has no reference picture either: set it in one of the locations by ID (a pure symbol belongs in an emblem space); keep it in none only as a close detail of something that belongs to the film's own places or story. Nobody speaks, whispers, shouts or sings, since the voiceover is the only voice: show what the words do instead (a hand on a shoulder, a listener's face, a smile with the window down). The video model cannot keep an exact count above three: write a row, a ring or a scatter, or show three or fewer. An emblem space keeps its plain ground as described: place one or two solid symbols on it (light or mist alone on the empty ground is no emblem), never a shore, waves, sand, reeds or weather. Readable writing cannot be drawn: show a dial by its pointer, a screen by its glow, never numerals, lettering or an app's interface. An example character appears only within their own lines, and never alone in a place of the story's own people (the protagonist's car, her office lot): outside their lines show a recurring character or no person, and give an example their own place or a symbolic one; an example person from daily life never stands on an emblem space's plain ground. A figure the narration never names who lives only in the metaphors reads as a stranger: when the story has its own person, show that person crossing into the place, looking exactly as in daily life. A line that walks the viewer through the practice is lived in present-day daily life: in an everyday story place, by an example person or the story's person where the story has them (without acting out the story's turning point early), or as a close detail of daily life; never in a symbolic place or an emblem space. Keep each line's meaning and the narration's exact details.\n\n${lines.join('\n\n')}\n\nGive a new image for every line listed, and only for those.`;
   let res: ImagesResponse;
   try {
-    res = await askJson<ImagesResponse>(SYSTEM_IMAGES, user, 'images', {
+    res = await askJson<ImagesResponse>(params.systemImages ?? SYSTEM_IMAGES, user, 'images', {
       maxOutputTokens: 12000,
       temperature: 0.6,
       thinking: modelSettings.treatmentThinking,
@@ -783,6 +793,8 @@ async function spreadCrowdedPlaces(params: {
   castBlock: string;
   modelSettings: ModelSettings;
   askJson: AskJsonFn;
+  /** The image planner's instructions, naming the run's video model. */
+  systemImages?: string;
   onLog: (level: 'info' | 'warn' | 'error', message: string) => void;
   signal?: AbortSignal;
   /** 'final': once more after the variety pass, with the scenes known. */
@@ -824,7 +836,7 @@ async function spreadCrowdedPlaces(params: {
     .join('\n')}\n\nLESS USED SYMBOLIC LOCATIONS AND EMBLEM SPACES:\n${roomy.join('\n') || '- none'}\n\nGive each line below a new image set in another location: one of the less used symbolic locations or emblem spaces that suits the line (an emblem space for a line that states a principle outright), without going past its room, or the story place where the story has its person at that line. Never use a crowded location. Move passages, not single lines: when the line before or after is set in one of the less used places and the line fits there, use that place, so the film stays in one place for two to four lines; lines listed one after another that carry one idea go to one new place together. Never send each line to a different place. Keep each line's meaning and the narration's exact details, and show people only as characters by ID.\n\n${lines.join('\n\n')}\n\nGive a new image for every line listed, and only for those.`;
   let res: ImagesResponse;
   try {
-    res = await askJson<ImagesResponse>(SYSTEM_IMAGES, user, 'images', {
+    res = await askJson<ImagesResponse>(params.systemImages ?? SYSTEM_IMAGES, user, 'images', {
       maxOutputTokens: 12000,
       temperature: 0.6,
       thinking: modelSettings.treatmentThinking,
@@ -875,6 +887,8 @@ async function bringStepOutsHome(params: {
   castBlock: string;
   modelSettings: ModelSettings;
   askJson: AskJsonFn;
+  /** The image planner's instructions, naming the run's video model. */
+  systemImages?: string;
   onLog: (level: 'info' | 'warn' | 'error', message: string) => void;
   signal?: AbortSignal;
 }): Promise<Treatment> {
@@ -904,7 +918,7 @@ async function bringStepOutsHome(params: {
 
   let res: ImagesResponse;
   try {
-    res = await askJson<ImagesResponse>(SYSTEM_IMAGES, user, 'images', {
+    res = await askJson<ImagesResponse>(params.systemImages ?? SYSTEM_IMAGES, user, 'images', {
       maxOutputTokens: 12000,
       temperature: 0.7,
       thinking: modelSettings.treatmentThinking,
@@ -953,6 +967,8 @@ async function varyRepeatedImages(params: {
   castBlock: string;
   modelSettings: ModelSettings;
   askJson: AskJsonFn;
+  /** The image planner's instructions, naming the run's video model. */
+  systemImages?: string;
   onLog: (level: 'info' | 'warn' | 'error', message: string) => void;
   signal?: AbortSignal;
 }): Promise<Treatment> {
@@ -983,7 +999,7 @@ async function varyRepeatedImages(params: {
 
   let res: ImagesResponse;
   try {
-    res = await askJson<ImagesResponse>(SYSTEM_IMAGES, varyUser, 'images', {
+    res = await askJson<ImagesResponse>(params.systemImages ?? SYSTEM_IMAGES, varyUser, 'images', {
       maxOutputTokens: 12000,
       temperature: 0.7,
       thinking: modelSettings.treatmentThinking,
@@ -1116,6 +1132,148 @@ export function recheckAllClips(clips: ClipRecord[], treatment: Treatment | null
   );
 }
 
+/** How many times a scene's flagged clips are written again before what is left is shown to the user. */
+export const REPAIR_ROUNDS = 2;
+
+/** What every shot call of one run shares. */
+interface ShotWriting {
+  treatment: Treatment;
+  systemShots: string;
+  modelSettings: ModelSettings;
+  askJson: AskJsonFn;
+  onLog: (level: 'info' | 'warn' | 'error', message: string) => void;
+  signal?: AbortSignal;
+  appearanceFromReferences?: boolean;
+  firstFrames?: boolean;
+  openingHookClipIndices: Set<number>;
+}
+
+/** The clips of the video's first 30 to 45 seconds, which the writer makes especially arresting. */
+function openingHookClips(clips: ClipRecord[], treatment: Treatment): Set<number> {
+  const hook = new Set<number>();
+  if (!resolveCreativeDirection(treatment.direction).hookBoost) return hook;
+  let seconds = 0;
+  for (const clip of clips) {
+    if (clip.source === 'brand') continue;
+    if (hook.size >= 4 || seconds >= 45) break;
+    hook.add(clip.index);
+    seconds += clip.actualSeconds;
+  }
+  return hook;
+}
+
+/** A scene with its neighbours and what the rest of the video has already shown, as its shot calls are told. */
+function sceneBrief(writing: ShotWriting, allClips: ClipRecord[], scene: TreatmentScene, sceneClips: ClipRecord[], avoidMotifs: string[]) {
+  const { treatment } = writing;
+  const at = treatment.scenes.findIndex((s) => s.number === scene.number);
+  return {
+    appearanceFromReferences: writing.appearanceFromReferences,
+    firstFrames: writing.firstFrames,
+    treatment,
+    scene,
+    prevScene: at > 0 ? treatment.scenes[at - 1] : undefined,
+    nextScene: at >= 0 && at < treatment.scenes.length - 1 ? treatment.scenes[at + 1] : undefined,
+    openingHookClipIndices: writing.openingHookClipIndices,
+    avoidMotifs,
+    // What earlier scenes already showed in the places this scene is staged in.
+    alreadyShown: shotsAlreadyShown(treatment, allClips, sceneSettingIds(treatment, scene, sceneClips), new Set(sceneClips.map((c) => c.index))),
+    recentOpenings: recentOpenings(allClips, Math.min(...sceneClips.map((c) => c.index))),
+  };
+}
+
+type SceneBrief = ReturnType<typeof sceneBrief>;
+
+/** Checks a scene's clips against every rule and stores each clip's issues on it. */
+function checkScene(sceneClips: ClipRecord[], treatment: Treatment): void {
+  const checked = checkSceneClips(sceneClips, treatment.styleFixed, treatment.characters, treatment.locations, checkContextFor(treatment));
+  for (const clip of sceneClips) clip.issues = checked.get(clip.index) ?? [];
+}
+
+/** A written shot put on its clip. */
+function applyShot(clip: ClipRecord, shot: WrittenShot, writing: ShotWriting): void {
+  clip.prompt = shot.prompt;
+  clip.source = shot.prompt ? 'ai' : 'pending';
+  clip.status = shot.prompt ? 'ready' : 'failed';
+  clip.error = shot.prompt ? undefined : 'Model omitted this clip from its response.';
+  markWritten(clip, shot, writing.treatment, writing.appearanceFromReferences, writing.firstFrames);
+}
+
+/**
+ * Writes a scene's clips with blocking errors again, in place, for up to `rounds` rounds. Each round shows the
+ * writer what it wrote and every problem found, then keeps a clip's new version only when it is better (text
+ * where there was none, fewer errors, or as many errors and fewer warnings): a rewrite never makes a clip worse.
+ * Stops as soon as no clip it may rewrite has an error. Clips must be checked before the call and are checked
+ * when it returns.
+ */
+async function repairSceneClips(params: {
+  writing: ShotWriting;
+  brief: SceneBrief;
+  sceneClips: ClipRecord[];
+  /** The clips this call may rewrite: never a hand-edited one. */
+  mayRewrite: (clip: ClipRecord) => boolean;
+  rounds?: number;
+}): Promise<{ asked: number; improved: number; left: number }> {
+  const { writing, brief, sceneClips, mayRewrite } = params;
+  const { treatment, askJson, modelSettings, onLog, signal } = writing;
+  const scene = brief.scene;
+  const flagged = () => sceneClips.filter((c) => mayRewrite(c) && c.issues.some((i) => i.severity === 'error'));
+  const asked = new Set<number>();
+  const improved = new Set<number>();
+
+  for (let round = 1; round <= (params.rounds ?? REPAIR_ROUNDS); round++) {
+    const targets = flagged();
+    if (targets.length === 0 || signal?.aborted) break;
+    // Errors first, then the warnings: a clip written again anyway should lose those too.
+    const problems = new Map<number, string[]>(
+      targets.map((c) => [
+        c.index,
+        [...c.issues.filter((i) => i.severity === 'error'), ...c.issues.filter((i) => i.severity === 'warning')].map((i) => `${i.rule}: ${i.message}`),
+      ])
+    );
+    onLog('info', `Scene ${scene.number}: rewriting ${targets.length} flagged clip${targets.length === 1 ? '' : 's'}${round > 1 ? ` (round ${round})` : ' once'}…`);
+    const wordSum = targets.reduce((sum, c) => sum + targetWords(c.actualSeconds), 0);
+    let res: ShotsResponse;
+    try {
+      res = await askJson<ShotsResponse>(writing.systemShots, buildSceneUserMessage({ ...brief, sceneClips, rewriteProblems: problems }), 'shots', {
+        maxOutputTokens: 8000 + 4 * wordSum,
+        temperature: 0.7,
+        thinking: modelSettings.shotsThinking,
+        label: `Scene ${scene.number} rewrite${round > 1 ? ` ${round}` : ''}`,
+        signal,
+      });
+    } catch (err: unknown) {
+      if (err instanceof SpendingCapError || isAbortError(err)) throw err;
+      onLog('warn', `Scene ${scene.number}: rewrite attempt failed (${err instanceof Error ? err.message : String(err)}); keeping the prompts as written.`);
+      break;
+    }
+    const shots = readShots(res, (num) => problems.has(num), treatment.characters, treatment.sound);
+    const before = new Map(targets.map((c) => [c.index, { ...c }]));
+    for (const clip of targets) {
+      asked.add(clip.index);
+      const shot = shots.get(clip.index);
+      if (shot?.prompt) applyShot(clip, shot, writing);
+      clip.rewritten = true;
+    }
+    checkScene(sceneClips, treatment);
+    // A new version that is no better goes back to the one it replaced.
+    let restored = 0;
+    for (const clip of targets) {
+      const old = before.get(clip.index)!;
+      if (isBetterVersion(clip, old)) {
+        improved.add(clip.index);
+      } else if (clip.prompt !== old.prompt || clip.framePrompt !== old.framePrompt) {
+        Object.assign(clip, old, { rewritten: true });
+        restored++;
+      }
+    }
+    if (restored > 0) {
+      checkScene(sceneClips, treatment);
+      onLog('info', `Scene ${scene.number}: kept the earlier version of ${restored} clip${restored === 1 ? '' : 's'} whose rewrite was no better.`);
+    }
+  }
+  return { asked: asked.size, improved: improved.size, left: flagged().length };
+}
+
 export async function runWritePrompts(params: {
   clips: ClipRecord[];
   treatment: Treatment;
@@ -1128,9 +1286,10 @@ export async function runWritePrompts(params: {
   appearanceFromReferences?: boolean;
   /** Each clip starts on a first frame: write a still frame and a motion from it. */
   firstFrames?: boolean;
+  /** The run's frame grid: the writer is told which video model renders the clips. */
+  frameGrid?: FrameGridId;
 }): Promise<{ clips: ClipRecord[]; stoppedByCap: boolean; aborted: boolean }> {
   const { modelSettings, askJson, onSceneComplete, onLog, signal, appearanceFromReferences, firstFrames } = params;
-  const systemShots = shotsSystemPrompt(firstFrames);
   const treatment = withIntroductions(params.treatment, params.clips);
   const workingClips = assignSceneNumbers(
     params.clips.map((c) => ({ ...c })),
@@ -1157,30 +1316,23 @@ export async function runWritePrompts(params: {
   const clipIndexMap = new Map<number, number>();
   workingClips.forEach((c, idx) => clipIndexMap.set(c.index, idx));
 
-  const direction = resolveCreativeDirection(treatment.direction);
-  const openingHookClipIndices = new Set<number>();
-  if (direction.hookBoost) {
-    let hookSeconds = 0;
-    for (const clip of workingClips) {
-      if (clip.source === 'brand') continue;
-      if (openingHookClipIndices.size >= 4 || hookSeconds >= 45) break;
-      openingHookClipIndices.add(clip.index);
-      hookSeconds += clip.actualSeconds;
-    }
-  }
+  const writing: ShotWriting = {
+    treatment,
+    systemShots: shotsSystemPrompt(firstFrames, params.frameGrid),
+    modelSettings,
+    askJson,
+    onLog,
+    signal,
+    appearanceFromReferences,
+    firstFrames,
+    openingHookClipIndices: openingHookClips(workingClips, treatment),
+  };
 
   const poolRes = await runPool(
     scenesToProcess,
     modelSettings.concurrency,
     async (scene) => {
       if (signal?.aborted) return;
-
-      const scIndex = treatment.scenes.findIndex((s) => s.number === scene.number);
-      const prevScene = scIndex > 0 ? treatment.scenes[scIndex - 1] : undefined;
-      const nextScene =
-        scIndex >= 0 && scIndex < treatment.scenes.length - 1
-          ? treatment.scenes[scIndex + 1]
-          : undefined;
 
       const currentSceneClips = (byScene.get(scene.number) || []).map((c) => ({ ...c }));
       const clipsToAsk = currentSceneClips.filter(
@@ -1195,33 +1347,10 @@ export async function runWritePrompts(params: {
       const saturatedSoFar = analyzeVisualVariety(workingClips)
         .filter((m) => m.saturated)
         .map((m) => m.label);
-
-      // What earlier scenes already showed in the places this scene is staged in.
-      const alreadyShown = shotsAlreadyShown(
-        treatment,
-        workingClips,
-        sceneSettingIds(treatment, scene, currentSceneClips),
-        new Set(currentSceneClips.map((c) => c.index))
-      );
-
-      const openingsBefore = recentOpenings(workingClips, Math.min(...currentSceneClips.map((c) => c.index)));
-
-      const userMessage = buildSceneUserMessage({
-        appearanceFromReferences,
-        firstFrames,
-        treatment,
-        scene,
-        prevScene,
-        nextScene,
-        sceneClips: clipsToAsk,
-        openingHookClipIndices,
-        avoidMotifs: saturatedSoFar,
-        alreadyShown,
-        recentOpenings: openingsBefore,
-      });
+      const brief = sceneBrief(writing, workingClips, scene, currentSceneClips, saturatedSoFar);
 
       try {
-        const shotsRes = await askJson<ShotsResponse>(systemShots, userMessage, 'shots', {
+        const shotsRes = await askJson<ShotsResponse>(writing.systemShots, buildSceneUserMessage({ ...brief, sceneClips: clipsToAsk }), 'shots', {
           maxOutputTokens,
           temperature: 0.7,
           thinking: modelSettings.shotsThinking,
@@ -1229,103 +1358,18 @@ export async function runWritePrompts(params: {
           signal,
         });
 
-        const returnedMap = readShots(shotsRes, (num) => askedSet.has(num), treatment.characters);
+        const returnedMap = readShots(shotsRes, (num) => askedSet.has(num), treatment.characters, treatment.sound);
 
         for (const clip of currentSceneClips) {
           if (!askedSet.has(clip.index)) continue;
-          const shot = returnedMap.get(clip.index) ?? { prompt: '', frame: '', view: '' };
-          const text = shot.prompt;
-          clip.prompt = text;
-          clip.source = text ? 'ai' : 'pending';
-          clip.status = text ? 'ready' : 'failed';
-          clip.error = text ? undefined : 'Model omitted this clip from its response.';
+          applyShot(clip, returnedMap.get(clip.index) ?? { prompt: '', frame: '', view: '' }, writing);
           clip.rewritten = false;
-          markWritten(clip, shot, treatment, appearanceFromReferences, firstFrames);
         }
 
-        // First check
-        let checked = checkSceneClips(currentSceneClips, treatment.styleFixed, treatment.characters, treatment.locations, checkContextFor(treatment));
-        for (const clip of currentSceneClips) {
-          clip.issues = checked.get(clip.index) ?? [];
-        }
+        checkScene(currentSceneClips, treatment);
 
-        // Rewrite ONCE if any asked clip has errors
-        const rewriteProblems = new Map<number, string[]>();
-        for (const clip of currentSceneClips) {
-          if (!askedSet.has(clip.index)) continue;
-          const errs = clip.issues.filter((i) => i.severity === 'error');
-          if (errs.length > 0) {
-            rewriteProblems.set(
-              clip.index,
-              errs.map((e) => `${e.rule}: ${e.message}`)
-            );
-          }
-        }
-
-        if (rewriteProblems.size > 0 && !signal?.aborted) {
-          onLog(
-            'info',
-            `Scene ${scene.number}: rewriting ${rewriteProblems.size} flagged clip${rewriteProblems.size === 1 ? '' : 's'} once…`
-          );
-          const rewriteWordSum = currentSceneClips
-            .filter((c) => rewriteProblems.has(c.index))
-            .reduce((sum, c) => sum + targetWords(c.actualSeconds), 0);
-          const rewriteMaxTokens = 8000 + 4 * rewriteWordSum;
-
-          const rewriteMsg = buildSceneUserMessage({
-            appearanceFromReferences,
-            firstFrames,
-            treatment,
-            scene,
-            prevScene,
-            nextScene,
-            sceneClips: currentSceneClips,
-            rewriteProblems,
-            openingHookClipIndices,
-            avoidMotifs: saturatedSoFar,
-            alreadyShown,
-            recentOpenings: openingsBefore,
-          });
-
-          try {
-            const rewriteRes = await askJson<ShotsResponse>(systemShots, rewriteMsg, 'shots', {
-              maxOutputTokens: rewriteMaxTokens,
-              temperature: 0.7,
-              thinking: modelSettings.shotsThinking,
-              label: `Scene ${scene.number} rewrite`,
-              signal,
-            });
-
-            const rewriteMap = readShots(rewriteRes, (num) => rewriteProblems.has(num), treatment.characters);
-
-            for (const clip of currentSceneClips) {
-              if (!rewriteProblems.has(clip.index)) continue;
-              const shot = rewriteMap.get(clip.index);
-              if (shot?.prompt) {
-                clip.prompt = shot.prompt;
-                clip.source = 'ai';
-                clip.status = 'ready';
-                clip.error = undefined;
-                markWritten(clip, shot, treatment, appearanceFromReferences, firstFrames);
-              }
-              clip.rewritten = true;
-            }
-
-            // Re-check once after rewrite
-            checked = checkSceneClips(currentSceneClips, treatment.styleFixed, treatment.characters, treatment.locations, checkContextFor(treatment));
-            for (const clip of currentSceneClips) {
-              clip.issues = checked.get(clip.index) ?? [];
-            }
-          } catch (rewriteErr: unknown) {
-            if (rewriteErr instanceof SpendingCapError || isAbortError(rewriteErr)) {
-              throw rewriteErr;
-            }
-            onLog(
-              'warn',
-              `Scene ${scene.number}: rewrite attempt failed (${rewriteErr instanceof Error ? rewriteErr.message : String(rewriteErr)}); keeping initial prompts.`
-            );
-          }
-        }
+        // Clips with blocking errors are written again, each time keeping the better version.
+        await repairSceneClips({ writing, brief, sceneClips: currentSceneClips, mayRewrite: (c) => askedSet.has(c.index) });
 
         // Commit updated scene clips
         for (const updated of currentSceneClips) {
@@ -1346,6 +1390,14 @@ export async function runWritePrompts(params: {
         onSceneComplete(currentSceneClips, scenesDone, totalScenes);
       } catch (err: unknown) {
         if (err instanceof SpendingCapError || isAbortError(err)) {
+          // What this scene already has written is kept: only the repair was cut short.
+          if (currentSceneClips.some((c) => askedSet.has(c.index) && c.prompt.trim())) {
+            for (const updated of currentSceneClips) {
+              const pos = clipIndexMap.get(updated.index);
+              if (pos !== undefined) workingClips[pos] = updated;
+            }
+            onSceneComplete(currentSceneClips, scenesDone, totalScenes);
+          }
           throw err;
         }
         // Never let one failed scene lose the rest of the run
@@ -1375,6 +1427,81 @@ export async function runWritePrompts(params: {
   };
 }
 
+/**
+ * Repairs every AI-written clip that a rule still blocks, scene by scene: each is written again with its text and
+ * its problems shown, and the better version is kept. Hand-edited and branded clips are never touched, and a
+ * scene with nothing to repair costs no call.
+ */
+export async function runRepairFlagged(params: {
+  clips: ClipRecord[];
+  treatment: Treatment;
+  modelSettings: ModelSettings;
+  askJson: AskJsonFn;
+  onSceneComplete: (updatedSceneClips: ClipRecord[], scenesDone: number, scenesTotal: number) => void;
+  onLog: (level: 'info' | 'warn' | 'error', message: string) => void;
+  signal?: AbortSignal;
+  appearanceFromReferences?: boolean;
+  firstFrames?: boolean;
+  frameGrid?: FrameGridId;
+}): Promise<{ clips: ClipRecord[]; asked: number; improved: number; left: number; scenes: number; stoppedByCap: boolean; aborted: boolean }> {
+  const { modelSettings, askJson, onSceneComplete, onLog, signal, appearanceFromReferences, firstFrames } = params;
+  const treatment = withIntroductions(params.treatment, params.clips);
+  // Start from a fresh check, so the repair answers today's rules and the clips as they are now.
+  const workingClips = recheckAllClips(assignSceneNumbers(params.clips.map((c) => ({ ...c })), treatment.scenes), treatment);
+  const byScene = groupClipsByScene(workingClips, treatment.scenes);
+  const scenes = treatment.scenes.filter((sc) => (byScene.get(sc.number) || []).some(isRepairable));
+  const totals = { asked: 0, improved: 0, left: 0 };
+  if (scenes.length === 0) {
+    return { clips: workingClips, ...totals, scenes: 0, stoppedByCap: false, aborted: false };
+  }
+
+  const position = new Map(workingClips.map((c, idx) => [c.index, idx]));
+  const writing: ShotWriting = {
+    treatment,
+    systemShots: shotsSystemPrompt(firstFrames, params.frameGrid),
+    modelSettings,
+    askJson,
+    onLog,
+    signal,
+    appearanceFromReferences,
+    firstFrames,
+    openingHookClipIndices: openingHookClips(workingClips, treatment),
+  };
+  let scenesDone = 0;
+  const poolRes = await runPool(
+    scenes,
+    modelSettings.concurrency,
+    async (scene) => {
+      if (signal?.aborted) return;
+      const sceneClips = (byScene.get(scene.number) || []).map((c) => ({ ...c }));
+      const saturated = analyzeVisualVariety(workingClips).filter((m) => m.saturated).map((m) => m.label);
+      const brief = sceneBrief(writing, workingClips, scene, sceneClips, saturated);
+      const commit = () => {
+        for (const updated of sceneClips) {
+          const pos = position.get(updated.index);
+          if (pos !== undefined) workingClips[pos] = updated;
+        }
+        onSceneComplete(sceneClips, scenesDone, scenes.length);
+      };
+      try {
+        const result = await repairSceneClips({ writing, brief, sceneClips, mayRewrite: (c) => c.source === 'ai' && c.prompt.trim().length > 0 });
+        totals.asked += result.asked;
+        totals.improved += result.improved;
+        totals.left += result.left;
+        scenesDone++;
+        commit();
+      } catch (err: unknown) {
+        // A round that finished before the stop keeps its better versions.
+        commit();
+        throw err;
+      }
+    },
+    signal
+  );
+
+  return { clips: overlayRunVarietyIssues(workingClips), ...totals, scenes: scenes.length, stoppedByCap: poolRes.stoppedByCap, aborted: poolRes.aborted };
+}
+
 export async function runRegenerateSingleClip(params: {
   allClips: ClipRecord[];
   targetClipIndex: number;
@@ -1387,6 +1514,8 @@ export async function runRegenerateSingleClip(params: {
   appearanceFromReferences?: boolean;
   /** Each clip starts on a first frame: write a still frame and a motion from it. */
   firstFrames?: boolean;
+  /** The run's frame grid: the writer is told which video model renders the clips. */
+  frameGrid?: FrameGridId;
 }): Promise<ClipRecord[]> {
   const { allClips, targetClipIndex, modelSettings, askJson, onLog, signal, appearanceFromReferences, firstFrames } = params;
   const treatment = withIntroductions(params.treatment, allClips);
@@ -1403,13 +1532,6 @@ export async function runRegenerateSingleClip(params: {
   if (!scene) {
     throw new Error('Write or save a treatment first so this clip has scene context.');
   }
-
-  const scIdx = treatment.scenes.findIndex((s) => s.number === scene.number);
-  const prevScene = scIdx > 0 ? treatment.scenes[scIdx - 1] : undefined;
-  const nextScene =
-    scIdx >= 0 && scIdx < treatment.scenes.length - 1
-      ? treatment.scenes[scIdx + 1]
-      : undefined;
 
   const byScene = groupClipsByScene(allClips, treatment.scenes);
   const sceneClips = (byScene.get(scene.number) || [target]).map((c) => ({ ...c }));
@@ -1428,42 +1550,22 @@ export async function runRegenerateSingleClip(params: {
     .filter((m) => m.saturated)
     .map((m) => m.label);
 
-  const direction = resolveCreativeDirection(treatment.direction);
-  const openingHookClipIndices = new Set<number>();
-  if (direction.hookBoost) {
-    let hookSeconds = 0;
-    for (const clip of allClips) {
-      if (clip.source === 'brand') continue;
-      if (openingHookClipIndices.size >= 4 || hookSeconds >= 45) break;
-      openingHookClipIndices.add(clip.index);
-      hookSeconds += clip.actualSeconds;
-    }
-  }
-
-  const alreadyShown = shotsAlreadyShown(
+  const writing: ShotWriting = {
     treatment,
-    allClips,
-    sceneSettingIds(treatment, scene, sceneClips),
-    new Set(sceneClips.map((c) => c.index))
-  );
-
-  const userMsg = buildSceneUserMessage({
+    systemShots: shotsSystemPrompt(firstFrames, params.frameGrid),
+    modelSettings,
+    askJson,
+    onLog,
+    signal,
     appearanceFromReferences,
     firstFrames,
-    treatment,
-    scene,
-    prevScene,
-    nextScene,
-    sceneClips,
-    rewriteProblems,
-    openingHookClipIndices,
-    avoidMotifs,
-    alreadyShown,
-    recentOpenings: recentOpenings(allClips, Math.min(...sceneClips.map((c) => c.index))),
-  });
+    openingHookClipIndices: openingHookClips(allClips, treatment),
+  };
+  const brief = sceneBrief(writing, allClips, scene, sceneClips, avoidMotifs);
+  const userMsg = buildSceneUserMessage({ ...brief, sceneClips, rewriteProblems });
 
   const maxOutputTokens = 8000 + 4 * targetWords(target.actualSeconds);
-  const res = await askJson<ShotsResponse>(shotsSystemPrompt(firstFrames), userMsg, 'shots', {
+  const res = await askJson<ShotsResponse>(writing.systemShots, userMsg, 'shots', {
     maxOutputTokens,
     temperature: 0.75,
     thinking: modelSettings.shotsThinking,
@@ -1471,38 +1573,21 @@ export async function runRegenerateSingleClip(params: {
     signal,
   });
 
-  const shot = readShots(res, (num) => num === target.index, treatment.characters).get(target.index) ?? { prompt: '', frame: '', view: '' };
-  const newPrompt = shot.prompt;
-  if (!newPrompt) {
+  const shot = readShots(res, (num) => num === target.index, treatment.characters, treatment.sound).get(target.index) ?? { prompt: '', frame: '', view: '' };
+  if (!shot.prompt) {
     throw new Error(`Gemini did not return a prompt for clip ${target.index}.`);
   }
 
-  const updatedSceneClips = sceneClips.map((c) =>
-    c.index === target.index
-      ? {
-          ...c,
-          prompt: newPrompt,
-          source: 'ai' as const,
-          status: 'ready' as const,
-          error: undefined,
-          rewritten: true,
-          writtenForReferences: Boolean(appearanceFromReferences),
-          writtenForFirstFrame: Boolean(firstFrames),
-          framePrompt: firstFrames ? shot.frame : undefined,
-          view: firstFrames && shot.view && clipSettingViews(c, treatment).some((v) => v.key === shot.view) ? shot.view : undefined,
-        }
-      : c
-  );
-
-  const checked = checkSceneClips(updatedSceneClips, treatment.styleFixed, treatment.characters, treatment.locations, checkContextFor(treatment));
-  const updatedByIdx = new Map<number, ClipRecord>();
-  for (const c of updatedSceneClips) {
-    updatedByIdx.set(c.index, {
-      ...c,
-      issues: checked.get(c.index) ?? [],
-    });
+  const regenerated = sceneClips.find((c) => c.index === target.index)!;
+  applyShot(regenerated, shot, writing);
+  regenerated.rewritten = true;
+  checkScene(sceneClips, treatment);
+  // A regenerated clip that a rule blocks gets one repair round; the better version stays.
+  if (regenerated.issues.some((i) => i.severity === 'error')) {
+    await repairSceneClips({ writing, brief, sceneClips, mayRewrite: (c) => c.index === target.index, rounds: 1 });
   }
 
+  const updatedByIdx = new Map(sceneClips.map((c) => [c.index, c]));
   onLog('info', `Regenerated clip ${target.index} in scene ${scene.number}.`);
 
   return overlayRunVarietyIssues(allClips.map((c) => updatedByIdx.get(c.index) ?? c));

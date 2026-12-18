@@ -26,6 +26,7 @@ import {
   maybeRecutForTreatment,
   recheckAllClips,
   runRegenerateSingleClip,
+  runRepairFlagged,
   runWritePrompts,
   runWriteTreatment,
   withPlaceLayouts,
@@ -400,6 +401,7 @@ export default function App() {
       const result = await runWritePrompts({
         appearanceFromReferences: resolveStoryboardSettings(curRun.exportSettings ?? settings.export).writeForReferences,
         firstFrames: writesFirstFrames(curRun, settings.export),
+        frameGrid: curRun.cutSettings.frameGrid,
         clips: curClips,
         treatment: curRun.treatment,
         modelSettings: settings.model,
@@ -447,6 +449,61 @@ export default function App() {
           err instanceof Error ? err.message : 'Prompt writing failed unexpectedly.'
         );
       }
+    } finally {
+      abortRef.current = null;
+      setIsRunning(false);
+      setRunningLabel('');
+    }
+  };
+
+  /** Writes every AI-written clip a rule still blocks again, keeping the better version; hand edits are untouched. */
+  const handleRepairFlagged = async () => {
+    const curRun = activeRunRef.current;
+    if (!curRun?.treatment) return;
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setIsRunning(true);
+    setRunningLabel('Repairing flagged clips…');
+    appendLog('info', `Repairing flagged clips with ${settings.model.model}…`);
+
+    try {
+      const result = await runRepairFlagged({
+        appearanceFromReferences: resolveStoryboardSettings(curRun.exportSettings ?? settings.export).writeForReferences,
+        firstFrames: writesFirstFrames(curRun, settings.export),
+        frameGrid: curRun.cutSettings.frameGrid,
+        clips: activeClipsRef.current,
+        treatment: curRun.treatment,
+        modelSettings: settings.model,
+        askJson: makeAskJson(),
+        onLog: appendLog,
+        onSceneComplete: (updatedSceneClips, scenesDone, scenesTotal) => {
+          setRunningLabel(`Scenes repaired: ${scenesDone} of ${scenesTotal}`);
+          const byIdx = new Map(updatedSceneClips.map((c) => [c.index, c]));
+          const merged = activeClipsRef.current.map((c) => byIdx.get(c.index) ?? c);
+          setActiveClips(merged);
+          activeClipsRef.current = merged;
+          if (activeRunRef.current) void saveRunAndClips(activeRunRef.current, merged);
+        },
+        signal: controller.signal,
+      });
+      await persistRunState(activeRunRef.current || curRun, result.clips);
+      // Logged after the save, which would otherwise write the run back without it.
+      const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+      appendLog(
+        'info',
+        result.asked === 0 && !result.aborted && !result.stoppedByCap
+          ? 'No AI-written clip has a blocking error. Nothing to repair.'
+          : `Repair: wrote ${plural(result.asked, 'flagged clip')} again in ${plural(result.scenes, 'scene')}; ${result.improved} improved${
+              result.left > 0 ? `, ${result.left} still blocked (edit on the Clips tab)` : ', none left blocked'
+            }.`
+      );
+      if (result.aborted) appendLog('warn', 'Repair stopped. Finished scenes were kept.');
+      else if (result.stoppedByCap) appendLog('warn', 'Repair stopped because the spending cap was reached.');
+    } catch (err: unknown) {
+      if (isAbortError(err)) appendLog('warn', 'Repair stopped.');
+      else if (err instanceof SpendingCapError) appendLog('warn', err.message);
+      else appendLog('error', err instanceof Error ? err.message : 'Repair failed unexpectedly.');
     } finally {
       abortRef.current = null;
       setIsRunning(false);
@@ -629,6 +686,7 @@ export default function App() {
       const updatedClips = await runRegenerateSingleClip({
         appearanceFromReferences: resolveStoryboardSettings(curRun.exportSettings ?? settings.export).writeForReferences,
         firstFrames: writesFirstFrames(curRun, settings.export),
+        frameGrid: curRun.cutSettings.frameGrid,
         allClips: activeClipsRef.current,
         targetClipIndex: clipIndex,
         treatment: curRun.treatment,
@@ -782,6 +840,9 @@ export default function App() {
                 }}
                 onRecheckAll={() => {
                   void handleRecheckAll();
+                }}
+                onRepairFlagged={() => {
+                  void handleRepairFlagged();
                 }}
                 onSaveTreatmentText={handleSaveTreatmentText}
                 onClearTreatment={handleClearTreatment}

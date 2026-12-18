@@ -29,8 +29,11 @@ Built and calibrated for long-form narrated YouTube video essays (including **Ev
   - **Channel brief & style presets**: Pre-configured for muted 1990s cel anime with LoRA, plus engraving, sumi-e ink wash, shadow puppets, photoreal documentary, or custom looks.
 
 - **Two-Tier Quality Checker & Visual Variety Audit**
-  - **Per-clip & per-scene rules**: Flags quotation marks, mid-clip cuts, readable on-screen text, content on a device's screen (messages, notifications, an inbox; place descriptions lose it automatically), modular tag labels (`Subject:`, `Camera:`), AI buzzwords (`cinematic`, `4k`, `masterpiece`), human speech/lip movement, multiple camera moves, fixed-style leakage, static framing, length bounds, repeated openings, near-duplicates, the word "emblem" (which image models draw as a crest), and a first frame that gets a character's picture but never places them in the still—with an automatic single-pass rewrite on blocking errors.
+  - **Per-clip & per-scene rules**: Flags quotation marks, mid-clip cuts, readable on-screen text, content on a device's screen (messages, notifications, an inbox; place descriptions lose it automatically), modular tag labels (`Subject:`, `Camera:`), AI buzzwords (`cinematic`, `4k`, `masterpiece`), human speech/lip movement, multiple camera moves, fixed-style leakage, static framing, length bounds, repeated openings, near-duplicates, the word "emblem" (which image models draw as a crest), and a first frame that gets a character's picture but never places them in the still—with automatic repair of blocking errors.
   - **Calibrated for grounded surrealism**: Blocks vague unfilmable jargon (`vibrational energy`, `astral aura`, `planes of consciousness`) while allowing concrete physical-surreal descriptions.
+  - **Automatic repair**: quotation marks, quality buzzwords, a doubled word and an "Audio:" sentence on a silent run are taken out in code, with no extra call. A clip that a rule still blocks is written again for up to two rounds; each round shows the writer the text it wrote beside its problems, and a new version is kept only when it is better (fewer errors, then fewer warnings), so a rewrite never makes a clip worse.
+  - **Repair flagged clips** (Write tab): runs the same repair over every AI-written clip a rule still blocks, scene by scene. Hand-edited clips are never touched. The readiness line above it says how many story clips are ready to render and which rules block the rest.
+  - **Written for the model that renders**: the planners and the shot writer are told the video model of the run's frame grid (LTX 2.5 or MiniMax H3).
   - **Run-wide visual variety audit**: Tracks overused motifs across the entire video (candles, lanterns, dust motes, window-gazing, hourglasses, hooded cloaks, tomes, incense smoke), flags excess repetitions with non-blocking warnings, provides click-to-filter motif links in the Clips view, and steers single-clip regeneration away from saturated motifs.
 
 - **Resilient Long-Run Execution & Local Storage**
@@ -106,7 +109,7 @@ Open [http://localhost:3000](http://localhost:3000) in your browser.
 | `npm run build` | Builds the production frontend bundle into `dist/` |
 | `npm run start` | Runs the production server (`node server.ts`) |
 | `npm run lint` | Type-checks the entire codebase with `tsc --noEmit` |
-| `npx tsx --test src/utils/core.test.ts` | Runs the unit test suite (frame grid, SRT parser, cut drift, checker, variety audit, treatment round-trip, pipeline stop/resume, export, and rate-limit/retry logic) |
+| `npm test` | Runs the unit test suite (frame grid, SRT parser, cut drift, checker, variety audit, treatment round-trip, pipeline stop/resume, export, and rate-limit/retry logic) |
 
 ---
 

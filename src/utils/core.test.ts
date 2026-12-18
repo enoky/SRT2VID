@@ -95,6 +95,7 @@ import {
   emptyPlaceStyle,
   characterSheetStyle,
   characterSheetPrompt,
+  styleForPeople,
   buildFramePrompt,
   outOfWaterLine,
   withoutEstablishingClose,
@@ -1036,6 +1037,9 @@ test('Empty places and character sheets get the style without people or backdrop
   assert.match(sheetPrompt, /They wear only the clothes and accessories named here, nothing added \(no sash, scarf, cape, shawl, cloak, stole, hat, bag or jewellery\)\./);
   const dressed = characterSheetPrompt({ ...character, appearance: 'woman in her thirties, a red scarf and a thin gold ring' }, look);
   assert.match(dressed, /nothing added \(no sash, cape, shawl, cloak, stole, hat or bag\)\./);
+  // Three of five XEh0001b sheets stopped at the knees or thighs: the sheet asks for the whole body, feet included.
+  assert.match(sheetPrompt, /^A full-length character reference sheet of one person: /);
+  assert.match(sheetPrompt, /The whole body is in the picture, from the top of the head down to the feet and footwear, with empty grey space above the head and below the feet: never cut off at the knees or waist\./);
 
   // A frame with no cast: no people unless the still names one.
   const empty = buildFramePrompt('A storm drain at a wet curb, runoff swirling into it.', [], look);
@@ -4321,4 +4325,29 @@ test('A place named after a surface or a thing one stands at takes "on" or "at" 
   ]);
   // Other prepositions stay as written.
   assert.equal(expandIdsInImage('Light falls across L2.', [], locations), 'Light falls across the Kitchen Table.');
+});
+
+test('A child or a teenager loses the style\'s "adult", and only a place with seats is told to keep them empty', () => {
+  const style = 'fantasy-realism anime: realistic adult characters with natural proportions, clean thin ink lines';
+  const tat = { id: 'C4', name: 'Tat', tag: 'the youth in the unbleached chiton', appearance: 'teenage boy of late-antique Egypt with tousled dark curls, wearing a cream linen chiton and woven sandals', kind: 'example' } as unknown as Treatment['characters'][number];
+  const hermes = { id: 'C2', name: 'Hermes', tag: 'the student in the saffron tunic', appearance: 'lean young adult man with short dark hair, wearing a saffron tunic', kind: 'recurring' } as unknown as Treatment['characters'][number];
+  assert.equal(styleForPeople(style, [hermes]), style);
+  assert.equal(styleForPeople(style, [hermes, tat]), 'fantasy-realism anime: realistic characters with natural proportions, clean thin ink lines');
+  for (const young of ['seven-year-old girl in a yellow jacket', 'a 10-year-old with a kite', 'small child in red boots']) {
+    assert.doesNotMatch(styleForPeople(style, [{ appearance: young, tag: 'x' }]), /adult/, young);
+  }
+  assert.match(characterSheetPrompt(tat, style), /Visual style: fantasy-realism anime: realistic characters with natural proportions/);
+  assert.match(characterSheetPrompt(hermes, style), /realistic adult characters/);
+  const courtyard = { id: 'L5', name: 'Alexandrian Colonnade', kind: 'symbolic' as const, description: 'An open-air limestone courtyard.' };
+  assert.match(buildFramePrompt('Tat stands by the basin.', [{ kind: 'character', character: tat }, { kind: 'location', location: courtyard }], style), /Visual style: fantasy-realism anime: realistic characters with natural proportions/);
+
+  const stairwell = { id: 'L3', name: 'Office Stairwell', kind: 'story' as const, description: 'A quiet concrete stairwell with oak handrails.', layout: 'Steps rise between plaster walls.' };
+  const landing = { key: 'landing', name: 'from the upper landing', camera: 'The camera stands on the upper landing at standing eye level, looking down the steps.' };
+  assert.doesNotMatch(locationSheetPrompt(stairwell, style, landing), /seat/);
+  const bus = { id: 'L2', name: 'Commuter Bus', kind: 'story' as const, description: 'A city bus with blue-grey fabric seats.', layout: 'Seats line both sides of the aisle.' };
+  const aisle = { key: 'aisle', name: 'down the central aisle', camera: 'The camera stands in the aisle, looking forward.' };
+  assert.match(locationSheetPrompt(bus, style, aisle), /as much of the place as that camera can, every seat empty, no people, no text\./);
+
+  assert.match(SYSTEM_LOOK, /Name a character's whole outfit down to the feet: the garment on the legs .* and the footwear .* or bare feet/);
+  assert.match(SYSTEM_LOOK, /"appearance": "fixed description: age, build, hair, every garment from top to bottom with its colour, the footwear \(or bare feet\)/);
 });

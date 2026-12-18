@@ -34,7 +34,7 @@ so the runner only has to run the stages in order and fill in file paths.
           "params": {
             "model_type": "minimax_h3_image_pruned",
             "settings_version": 2.83,
-            "prompt": "A character reference sheet of one person: ...",
+            "prompt": "A full-length character reference sheet of one person: ...",
             "resolution": "1024x1536",
             "image_mode": 1,
             "batch_size": 1,
@@ -319,6 +319,20 @@ place's openings and say it has no others. A
 character sheet says `They wear only the clothes and accessories named here, nothing added (no
 sash, scarf, cape, ...)`, listing the common ones its description does not name: the image model
 gave a plain tunic a blue sash and a teal cape, which then came and went between shots.
+
+A character sheet is drawn full length: `The whole body is in the picture, from the top of the head
+down to the feet and footwear, with empty grey space above the head and below the feet: never cut
+off at the knees or waist.` Told only "full figure from head to toe", three of the five XEh0001b
+sheets stopped at the knees or thighs, so every frame made up the person's legs and shoes anew.
+New treatments also name each character's whole outfit down to the feet, footwear included.
+
+When a character is a child or a teenager (`teenage boy`, `the girl in the yellow jacket`, `a
+ten-year-old`), their sheet and every frame they are in drop the style's "adult" ("realistic adult
+characters" becomes "realistic characters"): the style drew Tat, a teenage boy, as a grown man
+(`styleForPeople`).
+
+A place picture drawn from a view says `every seat empty` only when the place has seats (a car, a
+bus, a desk chair, a camera at seated eye level), so a stairwell is told nothing about seats.
 
 ## Video prompts
 

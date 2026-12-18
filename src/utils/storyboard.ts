@@ -479,6 +479,19 @@ export function characterSheetStyle(style: string): string {
   return styleWithout(style, RE_BACKDROP_WORDS);
 }
 
+// A child or a teenager: "a teenage boy", "the girl in the yellow jacket", "a ten-year-old".
+const RE_YOUNG_PERSON =
+  /\b(?:child|children|kid|toddler|infant|baby|boy|girl|teen(?:age|aged|ager)?|adolescent|schoolchild|schoolboy|schoolgirl|youth|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|[1-9]|1[0-7])-year-old)\b/i;
+
+/**
+ * The style for a picture of these people. A style for "realistic adult characters" drew Tat, "a teenage boy", as a
+ * grown man (XEh0001b): with a child or a teenager among them, the style's "adult" goes.
+ */
+export function styleForPeople(style: string, people: Pick<TreatmentCharacter, 'appearance' | 'tag'>[]): string {
+  if (!people.some((c) => RE_YOUNG_PERSON.test(`${c.appearance} ${c.tag}`))) return style;
+  return style.replace(/\badult\s+(?=(?:characters|people|figures|faces|proportions)\b)/gi, '').replace(/\s+adults?\b(?=[,;.])/gi, '');
+}
+
 /** Hands a still with no cast may show ("a hand turns the dial"), not a clock's. */
 // A body of water in a frame, and a frame that puts a person in it. "Pool" of light is no pool, and a reflection in
 // the water puts nobody there; a word that might mean a person in the water counts, so the guard is never added to
@@ -536,12 +549,16 @@ const ADDED_GARMENTS = ['sash', 'scarf', 'cape', 'shawl', 'cloak', 'stole', 'hat
 export function characterSheetPrompt(character: TreatmentCharacter, visualStyle: string): string {
   const described = `${character.appearance} ${character.tag}`.toLowerCase();
   const extras = ADDED_GARMENTS.filter((g) => !new RegExp(`\\b${g}s?\\b`).test(described) && !(g === 'jewellery' && /\b(?:ring|necklace|bracelet|earrings?|jewel)/.test(described)));
+  const style = styleForPeople(characterSheetStyle(visualStyle), [character]);
   return [
-    `A character reference sheet of one person: ${endWithPeriod(character.appearance)}`,
+    `A full-length character reference sheet of one person: ${endWithPeriod(character.appearance)}`,
     endWithPeriod(character.tag.charAt(0).toUpperCase() + character.tag.slice(1)),
     `They wear only the clothes and accessories named here, nothing added${extras.length ? ` (no ${extras.slice(0, -1).join(', ')} or ${extras[extras.length - 1]})` : ''}.`,
-    'Full figure from head to toe, standing in a relaxed neutral pose and facing the camera, centered on a plain light grey background, even soft front light, no other people, no props, no text.',
-    characterSheetStyle(visualStyle) ? `Visual style: ${endWithPeriod(characterSheetStyle(visualStyle))}` : '',
+    // Told only "full figure from head to toe", three of five sheets stopped at the knees or thighs (XEh0001b), and
+    // every frame then made up the person's legs and shoes anew.
+    'The whole body is in the picture, from the top of the head down to the feet and footwear, with empty grey space above the head and below the feet: never cut off at the knees or waist.',
+    'Standing in a relaxed neutral pose and facing the camera, centered on a plain light grey background, even soft front light, no other people, no props, no text.',
+    style ? `Visual style: ${endWithPeriod(style)}` : '',
     'Plain light grey background only: no scenery, sky, trees or room behind the figure.',
   ]
     .filter(Boolean)
@@ -553,6 +570,9 @@ export function characterSheetPrompt(character: TreatmentCharacter, visualStyle:
  * drawn from its first view: the image model keeps a place picture's side of the room in every frame, and the writer
  * is told that camera, so the frames and the picture agree on what is on the left and what faces the camera.
  */
+// A place with seats, whose picture from a seat is told to keep every seat empty: a stairwell is told nothing of seats.
+const RE_SEATS = /\b(?:seats?|seated|chairs?|armchairs?|benches|bench|pews?|stools?|sofas?|couch(?:es)?|cars?|bus(?:es)?|trains?|trams?|cabins?|carriages?|cockpits?|booths?)\b/i;
+
 export function locationSheetPrompt(location: TreatmentLocation, visualStyle: string, from?: LocationView): string {
   if (location.kind === 'emblem') {
     // A plain ground, drawn bare: the symbols arrive with each shot. Never "emblem" here: an image model reads the
@@ -574,7 +594,7 @@ export function locationSheetPrompt(location: TreatmentLocation, visualStyle: st
     location.layout?.trim() ? `Layout: ${endWithPeriod(location.layout)}` : '',
     sealedPlaceLine(location),
     from
-      ? `Seen ${from.name}: ${endWithPeriod(fixedThingsOnly(from.camera))} A wide view from there that shows as much of the place as that camera can, every seat empty, no people, no text.`
+      ? `Seen ${from.name}: ${endWithPeriod(fixedThingsOnly(from.camera))} A wide view from there that shows as much of the place as that camera can,${RE_SEATS.test(`${location.name} ${location.description} ${location.layout || ''} ${from.camera}`) ? ' every seat empty,' : ''} no people, no text.`
       : 'A wide eye-level view that shows the whole space, no people, no text.',
     style ? `Visual style: ${endWithPeriod(style)}` : '',
     'The place is empty: no person, figure or face anywhere in the picture.',
@@ -772,7 +792,8 @@ export function buildFramePrompt(
   const hands = !hasCast && RE_STILL_HANDS.test(still);
   // A place with nobody in it gets the place's style; people keep theirs, without the colour examples and "lush" that
   // would grow plants round them, and on a bare emblem ground without the backgrounds too.
-  const style = styleForLight(placeStyle(visualStyle, place?.kind, hasCast), `${still} ${sealedPlaceLine(place) ? 'windowless' : ''}`);
+  const cast = subjects.flatMap((s) => (s.character ? [s.character] : []));
+  const style = styleForLight(styleForPeople(placeStyle(visualStyle, place?.kind, hasCast), cast), `${still} ${sealedPlaceLine(place) ? 'windowless' : ''}`);
   return [
     ...pictures,
     `${pictures.length > 0 ? 'A new picture made from these' : 'A picture'}: a single still frame, the opening moment of a film shot. ${endWithPeriod(still)}`,

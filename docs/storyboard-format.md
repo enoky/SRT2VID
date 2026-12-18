@@ -168,8 +168,17 @@ continuation and is not chained; object shots with no place are never chained; a
 after a cutaway still follows the car frame before it. The placeholder goes last in `image_refs`,
 so the other pictures keep their numbers, and the prompt says `<Picture N> is the previous shot of
 this scene: carry over clothes, props and their state; keep its light unless this frame describes
-another; not its framing.` The first frame of each scene starts afresh. The frames then run in waves, one per shot of the longest scene, and the bundle is
-version 2. The clips keep their own pictures: only the frames chain. Setting a frame aside in the
+another; not its framing.` The frames then run in waves, one per shot of the longest scene, and the
+bundle is version 2.
+
+With place continuity on (the default), the first frame a scene draws in a place does not start
+afresh when an earlier scene already drew that place: it also gets the first frame the film made in
+that location (the same location ID, so not another visit to it), last in `image_refs`, with the
+line `<Picture N> is an earlier shot in this same place: the place and the things in it look
+exactly as they do there (the same fixtures, furniture, materials and colors, each where it is);
+keep its light unless this frame describes another; the people, their poses and the framing follow
+this frame, not that shot.` The first frame of a place is drawn from the reference pictures alone,
+so this adds at most one wave. A frame is never given both lines. The clips keep their own pictures: only the frames chain. Setting a frame aside in the
 runner also sets aside the later frames drawn from it, unless that is unticked.
 
 ## Another visit to a place

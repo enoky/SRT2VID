@@ -89,6 +89,10 @@ export interface StoryboardSummary {
   firstFrames: number;
   /** First frames drawn from the previous frame of their scene as well. */
   continuityFrames: number;
+  /** First frames drawn from the film's first frame in their place as well: a scene returning to a place. */
+  placeFrames: number;
+  /** What may still make shots disagree with each other, for the user to settle before rendering. */
+  consistencyNotes: string[];
   /** Pictures of story places seen from their fixed camera views, drawn from each place's own picture. */
   viewReferences: number;
 }
@@ -570,7 +574,12 @@ export function frameStill(clip: Pick<ClipRecord, 'prompt' | 'framePrompt' | 'wr
  * The prompt of a clip's first frame for an image model that edits with references (H3-Image): which picture
  * is who and where, what stays of each, then the whole still described as it should look.
  */
-export function buildFramePrompt(still: string, subjects: Subject[], visualStyle: string, previousFrame = false): string {
+/** The line of a frame's earlier-frame picture: the previous shot of its scene, or an earlier scene's shot in its place. */
+export const PREVIOUS_SHOT_LINE = 'is the previous shot of this scene: carry over clothes, props and their state; keep its light unless this frame describes another; not its framing.';
+export const SAME_PLACE_LINE =
+  'is an earlier shot in this same place: the place and the things in it look exactly as they do there (the same fixtures, furniture, materials and colors, each where it is); keep its light unless this frame describes another; the people, their poses and the framing follow this frame, not that shot.';
+
+export function buildFramePrompt(still: string, subjects: Subject[], visualStyle: string, previousFrame: boolean | 'place' = false): string {
   const pictures = subjects.map((subject, i) => {
     const picture = `<Picture ${i + 1}>`;
     if (subject.character) {
@@ -588,9 +597,7 @@ export function buildFramePrompt(still: string, subjects: Subject[], visualStyle
   });
   if (previousFrame) {
     // Last, so the numbers of the other pictures stay as the video prompt has them.
-    pictures.push(
-      `<Picture ${subjects.length + 1}> is the previous shot of this scene: carry over clothes, props and their state; keep its light unless this frame describes another; not its framing.`
-    );
+    pictures.push(`<Picture ${subjects.length + 1}> ${previousFrame === 'place' ? SAME_PLACE_LINE : PREVIOUS_SHOT_LINE}`);
   }
   const place = subjects.find((s) => s.location)?.location;
   // A frame with no cast gets the style without its people, and no people at all, only the hands the still itself
@@ -616,6 +623,47 @@ export function buildFramePrompt(still: string, subjects: Subject[], visualStyle
 }
 
 // ------------------------------------------------------------------------------------ the bundle
+
+/**
+ * What in a bundle may still make shots disagree with each other, so it can be settled before any render time is
+ * spent: prompts that describe a person in words beside their picture, shots not written as a frame and a motion,
+ * and options that are off.
+ */
+function consistencyNotes(
+  clips: ClipRecord[],
+  plans: Array<{ characters: TreatmentCharacter[]; location?: TreatmentLocation }>,
+  settings: StoryboardSettings
+): string[] {
+  const notes: string[] = [];
+  const story = clips.map((clip, i) => ({ clip, plan: plans[i] })).filter(({ clip }) => clip.source !== 'brand' && !clip.brandSlot && clip.prompt.trim());
+  const list = (items: Array<{ clip: ClipRecord }>) => {
+    const ids = items.map((x) => x.clip.index);
+    return ids.length > 8 ? `${ids.slice(0, 8).join(', ')} and ${ids.length - 8} more` : ids.join(', ');
+  };
+  const count = (n: number) => `${n} clip${n === 1 ? '' : 's'}`;
+  // A prompt written without reference pictures describes faces, hair and clothes in words. The words rarely
+  // match the picture exactly, and the video model then has two answers for how the person looks.
+  const inWords = story.filter(({ clip, plan }) => plan.characters.length > 0 && clip.source === 'ai' && clip.writtenForReferences === false);
+  if (inWords.length > 0) {
+    notes.push(
+      `${count(inWords.length)} with people (${list(inWords)}) ${inWords.length === 1 ? 'was' : 'were'} written to describe their look in words, which can disagree with their reference picture. Turn on "Write prompts for these reference images" below, then reset and rewrite ${inWords.length === 1 ? 'it' : 'them'} on the Write tab.`
+    );
+  }
+  if (settings.firstFrames) {
+    const wholeShots = story.filter(({ clip }) => clip.source === 'ai' && !clip.writtenForFirstFrame);
+    if (wholeShots.length > 0) {
+      notes.push(
+        `${count(wholeShots.length)} (${list(wholeShots)}) ${wholeShots.length === 1 ? 'was' : 'were'} written as one whole shot, so ${wholeShots.length === 1 ? 'its' : 'their'} first frame is cut from the opening of the prompt and places people and things less exactly. Reset and rewrite ${wholeShots.length === 1 ? 'it' : 'them'} on the Write tab for a written frame.`
+      );
+    }
+    if (!settings.continuityFrames) notes.push('Frames are not drawn from the previous frame of their scene, so clothes, props and light can change from shot to shot.');
+    if (!settings.placeContinuity) notes.push('A scene that returns to a place draws it afresh, so the place can look different each time the film comes back to it.');
+  } else {
+    notes.push('First frames are off: each clip sets out its place and people from the reference pictures alone, which is where layouts and props drift most.');
+  }
+  if (!settings.includeLocations) notes.push('Clips get no picture of their location, so each one draws its place from words alone.');
+  return notes;
+}
 
 /** A clip's narration on one line, for captions. */
 function narrationOf(clip: Pick<ClipRecord, 'narration'>): string {
@@ -651,6 +699,7 @@ export function buildStoryboard(
   const usedViews = new Map<string, { location: TreatmentLocation; view: LocationView }>();
   let withRefs = 0;
   let continuityFrames = 0;
+  let placeFrames = 0;
 
   // First pass: who and where each clip shows.
   const plans = clips.map((clip) => {
@@ -709,6 +758,9 @@ export function buildStoryboard(
   // The latest frame of each scene in each place, for the next frame there: a car frame after a flashback or a
   // cutaway to the boardroom still follows the car frame before it.
   const lastFrameIn = new Map<string, string>();
+  // The first frame the film draws in each place: a later scene's first frame there is drawn from it too, so the
+  // place looks the same on every return. One step deep, so it adds at most one wave to the frames stage.
+  const firstFrameIn = new Map<string, string>();
 
   const videoTasks: StoryboardTask[] = clips.map((clip, i) => {
     const queueId = startId + i;
@@ -762,15 +814,21 @@ export function buildStoryboard(
       // that took the scene's place by default, nor between object shots that have no place at all.
       const placeKey = scene && location && placeNamed ? `${scene.number}|${location.id}` : undefined;
       const after = settings.continuityFrames && placeKey ? lastFrameIn.get(placeKey) : undefined;
-      const refs = [...subjects.map(refOf), ...(after ? [`@${after}`] : [])];
+      // With no earlier shot of this scene here, the film's first shot in this place (not another visit to it,
+      // which has its own light and state).
+      const earlier = !after && settings.placeContinuity && placeKey && location ? firstFrameIn.get(location.id) : undefined;
+      const carried = after ?? earlier;
+      const refs = [...subjects.map(refOf), ...(carried ? [`@${carried}`] : [])];
       const frameParams: Record<string, unknown> = {
-        ...imageParams(buildFramePrompt(exactText(frameStill(clip)), subjects, visualStyle, Boolean(after)), exportSettings.resolution),
+        ...imageParams(buildFramePrompt(exactText(frameStill(clip)), subjects, visualStyle, after ? true : earlier ? 'place' : false), exportSettings.resolution),
         // Edit on the exact output size: the frame must match the video it starts.
         video_prompt_type: refs.length > 0 ? 'I' : '',
       };
       if (refs.length > 0) frameParams.image_refs = refs;
       if (after) continuityFrames += 1;
+      if (earlier) placeFrames += 1;
       if (placeKey) lastFrameIn.set(placeKey, key);
+      if (placeKey && location && !firstFrameIn.has(location.id)) firstFrameIn.set(location.id, key);
       frameTasks.push({
         key,
         label: `First frame of clip ${clip.index} (cues ${clip.firstCue}-${clip.lastCue})`,
@@ -837,7 +895,7 @@ export function buildStoryboard(
     storyboard: {
       format: STORYBOARD_FORMAT,
       // A task naming another of its own stage (a frame after a frame, a place after its first visit) needs version 2.
-      version: continuityFrames > 0 || samePlaceReferences > 0 ? STORYBOARD_VERSION : 1,
+      version: continuityFrames > 0 || placeFrames > 0 || samePlaceReferences > 0 ? STORYBOARD_VERSION : 1,
       generated_by: 'SRT2VID',
       title: (treatment.title || run.name).trim(),
       srt_file_name: run.srtFileName,
@@ -859,6 +917,8 @@ export function buildStoryboard(
       clipsWithoutReferences: clips.length - withRefs,
       firstFrames: frameTasks.length,
       continuityFrames,
+      placeFrames,
+      consistencyNotes: consistencyNotes(clips, plans, settings),
       viewReferences: viewTasks.length,
     },
   };

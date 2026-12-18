@@ -1381,7 +1381,8 @@ test('Storyboard export binds recurring characters and locations to Ref2VA refer
   assert.deepEqual(references.tasks.map((t) => t.key), ['char_C1', 'loc_L1', 'loc_L2']);
   assert.equal(references.tasks[0].params.resolution, '1024x1536');
   assert.match(String(references.tasks[0].params.prompt), /rust-red shawl.*plain light grey background.*Visual style: Hand-drawn pencil animation\./);
-  assert.deepEqual(summary, { characterReferences: 1, locationReferences: 2, clipsWithReferences: storyIndexes.length, clipsWithoutReferences: clips.length - storyIndexes.length, firstFrames: 0, continuityFrames: 0, viewReferences: 0 });
+  assert.deepEqual(summary, { characterReferences: 1, locationReferences: 2, clipsWithReferences: storyIndexes.length, clipsWithoutReferences: clips.length - storyIndexes.length, firstFrames: 0, continuityFrames: 0, placeFrames: 0, consistencyNotes: summary.consistencyNotes, viewReferences: 0 });
+  assert.ok(summary.consistencyNotes.some((n) => /First frames are off/.test(n)), 'the card says what may still make shots disagree');
 
   assert.equal(video.tasks.length, clips.length);
   video.tasks.forEach((task, i) => {
@@ -2918,9 +2919,29 @@ test('Continuity: each frame is also drawn from the previous frame of its scene,
   const frames = stageOf(storyboard, 'frames').tasks;
   assert.deepEqual(
     frames.map((task) => task.params.image_refs),
-    [['@char_C1', '@loc_L1'], ['@char_C1', '@loc_L1', '@frame_clip0001'], ['@char_C1', '@loc_L1', '@frame_clip0002'], ['@char_C1', '@loc_L1']],
-    'a new scene starts afresh'
+    [['@char_C1', '@loc_L1'], ['@char_C1', '@loc_L1', '@frame_clip0001'], ['@char_C1', '@loc_L1', '@frame_clip0002'], ['@char_C1', '@loc_L1', '@frame_clip0001']],
+    'a new scene in the same place is drawn from the first frame made there'
   );
+  assert.equal(summary.placeFrames, 1);
+  const returned = String(frames[3].params.prompt);
+  assert.match(returned, /<Picture 3> is an earlier shot in this same place: the place and the things in it look exactly as they do there/);
+  assert.doesNotMatch(returned, /previous shot of this scene/);
+  const noPlace = buildStoryboard(
+    run,
+    clips,
+    { ...DEFAULT_EXPORT_SETTINGS, storyboard: { ...DEFAULT_STORYBOARD_SETTINGS, placeContinuity: false } },
+    DEFAULT_STYLE_SETTINGS
+  );
+  assert.deepEqual(stageOf(noPlace.storyboard, 'frames').tasks[3].params.image_refs, ['@char_C1', '@loc_L1'], 'off: a new scene starts afresh');
+  assert.equal(noPlace.summary.placeFrames, 0);
+  // Prompts that describe a person in words beside their picture, or were written as one whole shot, are named.
+  const loose = clips.map((c) => ({ ...c, source: 'ai' as const, writtenForReferences: false, writtenForFirstFrame: false }));
+  const notes = buildStoryboard(run, loose, DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS).summary.consistencyNotes;
+  assert.ok(notes.some((n) => /^4 clips with people \(1, 2, 3, 4\) were written to describe their look in words/.test(n)), notes.join(' | '));
+  assert.ok(notes.some((n) => /written as one whole shot/.test(n)), notes.join(' | '));
+  const tight = clips.map((c) => ({ ...c, source: 'ai' as const, writtenForReferences: true, writtenForFirstFrame: true }));
+  assert.deepEqual(buildStoryboard(run, tight, DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS).summary.consistencyNotes, []);
+  assert.ok(noPlace.summary.consistencyNotes.some((n) => /returns to a place/.test(n)));
   const second = String(frames[1].params.prompt);
   assert.match(second, /<Picture 3> is the previous shot of this scene: carry over clothes, props and their state; keep its light unless this frame describes another; not its framing\./);
   assert.doesNotMatch(String(frames[0].params.prompt), /previous shot/);
@@ -2930,7 +2951,7 @@ test('Continuity: each frame is also drawn from the previous frame of its scene,
   const off = buildStoryboard(
     run,
     clips,
-    { ...DEFAULT_EXPORT_SETTINGS, storyboard: { ...DEFAULT_STORYBOARD_SETTINGS, continuityFrames: false } },
+    { ...DEFAULT_EXPORT_SETTINGS, storyboard: { ...DEFAULT_STORYBOARD_SETTINGS, continuityFrames: false, placeContinuity: false } },
     DEFAULT_STYLE_SETTINGS
   );
   assert.equal(off.storyboard.version, 1, 'older runners still take a bundle without such a placeholder');

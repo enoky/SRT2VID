@@ -189,6 +189,7 @@ export function StoryboardCard({
               ...(settings.firstFrames
                 ? ([
                     ['continuityFrames', 'Draw each first frame from the previous frame of its scene too, so clothes, props and light carry over (the runner makes the frames in waves)'],
+                    ['placeContinuity', 'When a later scene returns to a place, draw its first frame from the first frame made there too, so the place and its things look the same every time'],
                     ['cameraViews', "Draw each story place from its fixed camera views and start frames from them (experimental: check the views stage, the image model may keep the place picture's angle)"],
                     ['pauseAfterFrames', 'Pause after the first frames, so I can check, remake or replace them before the video'],
                   ] as const)
@@ -234,7 +235,14 @@ export function StoryboardCard({
               image{summary.characterReferences + summary.locationReferences === 1 ? '' : 's'},{' '}
               {summary.firstFrames > 0
                 ? `${summary.firstFrames} first frame${summary.firstFrames === 1 ? '' : 's'}${
-                    summary.continuityFrames > 0 ? ` (${summary.continuityFrames} drawn from the previous frame of their scene)` : ''
+                    summary.continuityFrames + summary.placeFrames > 0
+                      ? ` (${[
+                          summary.continuityFrames > 0 ? `${summary.continuityFrames} drawn from the previous frame of their scene` : '',
+                          summary.placeFrames > 0 ? `${summary.placeFrames} from an earlier scene's frame in the same place` : '',
+                        ]
+                          .filter(Boolean)
+                          .join(', ')})`
+                      : ''
                   }, `
                 : ''}
               then {clips.length} clip
@@ -243,6 +251,18 @@ export function StoryboardCard({
             </span>
           </div>
         )
+      )}
+
+      {problems.length === 0 && summary && summary.consistencyNotes.length > 0 && (
+        <div role="status" className="space-y-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-200">
+          <div className="font-medium">Shots may not match each other:</div>
+          {summary.consistencyNotes.map((note) => (
+            <div key={note} className="flex items-start gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{note}</span>
+            </div>
+          ))}
+        </div>
       )}
 
       {message && (

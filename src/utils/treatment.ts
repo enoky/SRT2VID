@@ -2769,7 +2769,8 @@ export function buildSceneUserMessage(params: {
   const idea = (s: TreatmentScene) => expandIdsInImage(s.idea, treatment.characters, treatment.locations);
   const contextLines: string[] = [];
   if (prevScene) contextLines.push(`Previous scene: ${idea(prevScene)}`);
-  contextLines.push(`THIS SCENE: ${idea(scene)}`);
+  // The idea is written before the last image passes, which may move a line to another place: the clips win.
+  contextLines.push(`THIS SCENE (its first plan: where the clips below show or set something else, follow the clips): ${idea(scene)}`);
   if (nextScene) contextLines.push(`Next scene: ${idea(nextScene)}`);
   sections.push(contextLines.join('\n'));
 

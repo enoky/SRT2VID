@@ -258,6 +258,11 @@ it, with their legs and feet out of the water.`, unless its still puts someone i
 swimming, knee-deep, in the water). Told a man "sits upright on the stone edge facing the water", the
 image model sat him in the reflecting pool. The shot writer is also told to say what each person
 sits or stands on and where their legs are ("sits cross-legged on the paving beside the pool").
+On an emblem ground that is all water (black still water with no shore, rock or platform in its
+description), or when the still walks or stands someone on the water ("walks slowly across the
+mirror-still black water"), there is no dry ground beside it, so the line is instead `Nobody sinks
+into the water: each person is on top of it as on solid ground, resting on its still surface, with
+their feet and legs never under it.`
 
 A close, macro or overhead still loses the word "establishing" from its opening
 (`withoutEstablishingClose`): the image model reads it as a wide shot, and "An establishing close-up

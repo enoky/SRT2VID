@@ -488,13 +488,25 @@ const RE_BODY_OF_WATER =
 const RE_IN_WATER =
   /\b(?:wad(?:e|es|ing)|swim(?:s|ming)?|bath(?:e|es|ing)|div(?:e|es|ing)|dives?|(?:knee|waist|chest|ankle|shoulder|thigh)-deep|immersed|submerged|soak(?:s|ing)?|dangl(?:e|es|ing))\b|\b(?:in|into|through) the (?:water|shallows|pool|pond|lake|river|stream|sea|surf|waves|fountain|basin)\b/i;
 
+// A person the still puts on top of the water ("walks slowly across the mirror-still black water").
+const RE_ON_WATER =
+  /\b(?:walk(?:s|ing)?|stand(?:s|ing)?|kneel(?:s|ing)?|sit(?:s|ting)?|step(?:s|ping)?|strid(?:e|es|ing)|tread(?:s|ing)?|pac(?:e|es|ing)|wander(?:s|ing)?)\s+(?:[a-z]+ly\s+)?(?:on|upon|across|over)\s+(?:the\s+)?(?:(?:surface|top)\s+of\s+the\s+)?(?:(?!(?:edge|rim|brink|bank|shore|side|stones?|paving|deck|bench|ledge|bridge|pier|dock|platform|steps?|beside|facing|by|near|at|of|and|with)\b)[\w-]+\s+){0,3}?(?:water|pool|pond|lake|sea)\b(?!['’]s|\s+(?:edge|side|bank|shore|front|line|rim|garden|terrace|path|walk|wall|steps?)\b)/i;
+// Dry footing an emblem's description may name beside its water.
+const RE_DRY_FOOTING = /\b(?:shores?|banks?|beach(?:es)?|sand|stones?|rocks?|islands?|islets?|docks?|piers?|jett(?:y|ies)|platforms?|decks?|paving|earth|grass|causeways?|steps?|stairs?|bridges?)\b/i;
+
 /**
  * The line that keeps people out of the water beside them: told a person "sits on the stone edge facing the water",
- * the image model sat him in the reflecting pool (XEh0001b).
+ * the image model sat him in the reflecting pool (XEh0001b). On an emblem ground that is all water, and for a still
+ * that walks a person across the water, there is no dry ground beside it: the person stays on top of the water.
  */
-export function outOfWaterLine(still: string, place?: Pick<TreatmentLocation, 'description'>): string {
-  const text = `${still} ${place?.description || ''}`;
+export function outOfWaterLine(still: string, place?: { description?: string; kind?: TreatmentLocation['kind'] }): string {
+  const ground = place?.description || '';
+  const text = `${still} ${ground}`;
   if (!RE_BODY_OF_WATER.test(text) || RE_IN_WATER.test(still)) return '';
+  const waterGround = place?.kind === 'emblem' && RE_BODY_OF_WATER.test(ground) && !RE_DRY_FOOTING.test(ground);
+  if (waterGround || RE_ON_WATER.test(still)) {
+    return 'Nobody sinks into the water: each person is on top of it as on solid ground, resting on its still surface, with their feet and legs never under it.';
+  }
   return 'Nobody is in the water: each person stays on dry ground, stone or a deck beside it, with their legs and feet out of the water.';
 }
 
@@ -773,7 +785,7 @@ export function buildFramePrompt(
       : '',
     sealedPlaceLine(place),
     hasCast
-      ? `Every object sits where it belongs in the space and the camera angle is physically possible; people are posed naturally, mid-action.${outOfWaterLine(still, place) ? ` ${outOfWaterLine(still, place)}` : ''}`
+      ? [`Every object sits where it belongs in the space and the camera angle is physically possible; people are posed naturally, mid-action.`, outOfWaterLine(still, place)].filter(Boolean).join(' ')
       : hands
         ? 'Every object sits where it belongs in the space and the camera angle is physically possible; the hands are posed naturally, mid-action.'
         : 'Every object sits where it belongs in the space and the camera angle is physically possible.',

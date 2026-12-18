@@ -1499,7 +1499,7 @@ test("Storyboard and shot writer follow each line's planned image: its place, it
   assert.deepEqual(merged.map((b) => b.locationId), ['L2', 'L3']);
   assert.equal(clipSettingId(merged, scene), 'L3');
   const msg = buildSceneUserMessage({ treatment, scene, sceneClips: [clip(1, 2, 3, ''), clip(2, 1, 1, '')] });
-  assert.match(msg, /THIS SCENE: The restless man, early forties, slate t-shirt lies awake in the Quiet Bedroom while the young seeker/);
+  assert.match(msg, /THIS SCENE \(its first plan: where the clips below show or set something else, follow the clips\): The restless man, early forties, slate t-shirt lies awake in the Quiet Bedroom while the young seeker/);
   assert.match(msg, /OTHER SETTINGS, for the clips whose setting names them\nThe Mountain Path: Limestone trail above clouds\./);
   assert.match(msg, /clip 1 \|[^\n]*\| setting: The Mountain Path \| cast: the young seeker, early twenties, linen tunic \| beats \(one continuous take in its setting, no cuts; a beat marked \[not here\] is carried by this setting's own objects, light, or the cast's gesture[^\n]*1\) Slow dolly down the Dim Hallway toward the humming fridge \[not here: [^\]]*\] -> 2\) The young seeker[^\[]*\(each beat/);
   assert.match(msg, /clip 1 \|[^\n]*\| actions: at most \d/);
@@ -3668,6 +3668,29 @@ test('People beside water stay out of it unless the frame puts them in', () => {
   const withCast = buildFramePrompt(still, [{ kind: 'character', character: hermes }, { kind: 'location', location: garden }], DEFAULT_STYLE_SETTINGS.look);
   assert.ok(withCast.includes(`people are posed naturally, mid-action. ${line}`), withCast);
   assert.doesNotMatch(buildFramePrompt('White lilies float on the dark reflecting pool.', [{ kind: 'location', location: garden }], DEFAULT_STYLE_SETTINGS.look), /Nobody is in the water/);
+});
+
+test('On a ground that is all water, people stay on top of it rather than on dry ground that is not there', () => {
+  // XEh0001b: the Still Black Water is an emblem with no shore; image 52 walks Mind across it.
+  const water = { id: 'L16', name: 'The Still Black Water', kind: 'emblem' as const, description: 'An endless plane of mirror-still black water meeting a deep indigo-blue night sky at a faint horizon, lit by a pale silver crescent moon low on the left.' };
+  const onTop = 'Nobody sinks into the water: each person is on top of it as on solid ground, resting on its still surface, with their feet and legs never under it.';
+  const dry = 'Nobody is in the water: each person stays on dry ground, stone or a deck beside it, with their legs and feet out of the water.';
+  assert.equal(outOfWaterLine('Off-center in the midground, the teacher in the indigo mantle stands in dark silhouette, facing away toward the horizon.', water), onTop);
+  assert.equal(outOfWaterLine('The teacher walks slowly across the mirror-still black water beneath the silver moon.'), onTop, 'the still walks him on it');
+  assert.equal(outOfWaterLine('He stands on the surface of the still lake, arms open.'), onTop);
+  // Dry footing in the still or in the ground keeps the dry-ground line.
+  for (const still of ['He sits on the stone edge facing the dark reflecting pool.', 'She stands on the lake shore beside the still water.']) assert.equal(outOfWaterLine(still), dry, still);
+  assert.equal(outOfWaterLine('She stands on the flat rock.', { kind: 'emblem', description: 'Black still water with a single flat rock under a night sky.' }), dry);
+  assert.equal(outOfWaterLine('He kneels on the paving.', { kind: 'symbolic', description: 'A walled garden with a central reflecting pool.' }), dry, 'only an emblem ground is all water');
+
+  const mind = { id: 'C1', name: 'Mind', tag: 'the teacher in the indigo mantle', appearance: 'A tall man.', kind: 'recurring' } as unknown as Treatment['characters'][number];
+  const frame = buildFramePrompt('A wide frame across the black water: the teacher in the indigo mantle stands facing the horizon.', [{ kind: 'character', character: mind }, { kind: 'location', location: water }], DEFAULT_STYLE_SETTINGS.look);
+  assert.ok(frame.includes(onTop), frame);
+  assert.doesNotMatch(frame, /dry ground/);
+});
+
+test('An ages-of-a-life line gets no example characters', () => {
+  assert.match(SYSTEM_LOOK, /A line that asks the viewer to see the ages of a life .* gets no example characters for those ages/);
 });
 
 test('A last check after every pass plans again the strangers and speech the later passes wrote, and logs what is left', async () => {

@@ -98,6 +98,7 @@ import {
   styleForPeople,
   buildFramePrompt,
   outOfWaterLine,
+  stillShowsHands,
   withoutEstablishingClose,
   showsThePlace,
   sideConflicts,
@@ -1049,8 +1050,21 @@ test('Empty places and character sheets get the style without people or backdrop
   assert.match(hand, /the hands are posed naturally/);
   assert.match(hand, /No people anywhere in the picture apart from those hands: no face, figure or body\./);
   assert.doesNotMatch(hand, /people are posed/);
+  for (const still of ['Two hands cup a small clay bowl.', 'Her fingertips brush the page.', "A child's hand, the size of a walnut, grips the rail."]) {
+    assert.ok(stillShowsHands(still), still);
+  }
   // A still that mentions faces or a silhouette shot still gets no people, and a clock's hands are not a person's.
-  for (const still of ['A wall of carved stone faces in the dusk.', 'A silhouette shot of the bridge against the sunset.', "The clock's hands stand at nine."]) {
+  // A hand named only as a size, or a left-hand wall, is no hand in the picture (five empty XEh0001b frames).
+  for (const still of [
+    'A wall of carved stone faces in the dusk.',
+    'A silhouette shot of the bridge against the sunset.',
+    "The clock's hands stand at nine.",
+    "A pair of small leather shoes, the size of a child's hand, sits beside a walking stick.",
+    'Sunlight falls across the left-hand wall of the empty study.',
+    'The right-hand windows face the left-hand shelves.',
+    'A tin toy soldier the length of a finger lies on the rug.',
+    'A hand-painted sign hangs over the empty doorway.',
+  ]) {
     const p = buildFramePrompt(still, [], look);
     assert.match(p, /No people anywhere in the picture\.$|No people anywhere in the picture\. No text/);
     assert.doesNotMatch(p, /posed naturally|apart from those hands/);
@@ -3666,6 +3680,22 @@ test('People beside water stay out of it unless the frame puts them in', () => {
   assert.equal(outOfWaterLine('He kneels on the paving, hands on his knees.', { description: 'A walled garden with a central reflecting pool.' }), line, 'the place has the water');
   for (const wet of ['She wades knee-deep into the shallows.', 'He swims across the lake.', 'She stands in the water up to her waist beside the pool.']) assert.equal(outOfWaterLine(wet), '', wet);
   for (const dry of ['Warm light pools on the oak desk beside her.', 'A pool of lamplight falls on the table.', 'She sits at the kitchen table with a glass carafe of water.']) assert.equal(outOfWaterLine(dry), '', dry);
+  // XEh0001b put the water line into 17 dry frames: a fountain pen, sunlight that "streams" in, an olive tree's "carved
+  // stone basin". Water a still names in those words still counts.
+  for (const dry of [
+    'Mead sits at the desk, a fountain pen in her hand.',
+    'Golden morning sunlight streams through the tall window across the kitchen table.',
+    'Tat kneels beside the mature olive tree in its carved stone basin.',
+    'He stands by the small carved stone fire-basin holding embers.',
+    'A stream of light falls across the floor where she stands.',
+  ]) assert.equal(outOfWaterLine(dry), '', dry);
+  assert.equal(outOfWaterLine('He stands still.', { description: 'The afternoon sun streams through the eastern arches onto the tiles.' }), '', 'a place where the sun streams in');
+  for (const wet of [
+    'She kneels beside a shallow round basin of still water.',
+    'He crouches at the bank of a clear stream.',
+    'She stands beside the central marble fountain.',
+    'He leans over the stone water basin.',
+  ]) assert.equal(outOfWaterLine(wet), line, wet);
   assert.match(SHOTS_FIRST_FRAME_RULES, /Never "sits on the edge facing the water", which the image model draws with the legs in the water/);
 
   const garden = { id: 'L13', name: 'Walled Garden', kind: 'symbolic' as const, description: 'A walled garden with a central reflecting pool.' };

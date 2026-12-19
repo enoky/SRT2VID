@@ -492,12 +492,12 @@ export function styleForPeople(style: string, people: Pick<TreatmentCharacter, '
   return style.replace(/\badult\s+(?=(?:characters|people|figures|faces|proportions)\b)/gi, '').replace(/\s+adults?\b(?=[,;.])/gi, '');
 }
 
-/** Hands a still with no cast may show ("a hand turns the dial"), not a clock's. */
-// A body of water in a frame, and a frame that puts a person in it. "Pool" of light is no pool, and a reflection in
-// the water puts nobody there; a word that might mean a person in the water counts, so the guard is never added to
-// a shot of a swimmer.
+// A body of water in a frame, and a frame that puts a person in it. "Pool" of light is no pool, a fountain pen no
+// fountain, sunlight that "streams" in no stream, and an olive tree's "carved stone basin" holds no water (XEh0001b:
+// those put the water line into the study, the kitchen and every courtyard frame). A reflection in the water puts nobody
+// there; a word that might mean a person in the water counts, so the guard is never added to a shot of a swimmer.
 const RE_BODY_OF_WATER =
-  /(?<!\b(?:light|shadow|sunlight|lamplight|moonlight)\s)\bpool\b(?!\s+of\b)|\b(?:ponds?|lakes?|rivers?|streams?|sea|ocean|surf|shallows|fountains?|basins?|canals?|marsh(?:es)?|lagoons?|(?:still|black|dark|open|calm|deep|clear|mirror-still) water)\b/i;
+  /(?<!\b(?:light|shadow|sunlight|lamplight|moonlight)\s)\bpool\b(?!\s+of\b)|\b(?:ponds?|lakes?|rivers?|sea|ocean|surf|shallows|canals?|marsh(?:es)?|lagoons?|(?:still|black|dark|open|calm|deep|clear|mirror-still) water)\b|\bfountains?\b(?!\s+(?:pens?|of)\b)|(?<=\b(?:a|the|shallow|clear|narrow|small|little|mountain|rushing|babbling|cold|quiet)\s)streams?\b(?!\s+of\b)|\b(?:water|fountain|reflecting|plunge|bathing|wash(?:ing)?)\s+basins?\b|\bbasins?\s+of\s+(?:[\w-]+\s+){0,3}?water\b/i;
 const RE_IN_WATER =
   /\b(?:wad(?:e|es|ing)|swim(?:s|ming)?|bath(?:e|es|ing)|div(?:e|es|ing)|dives?|(?:knee|waist|chest|ankle|shoulder|thigh)-deep|immersed|submerged|soak(?:s|ing)?|dangl(?:e|es|ing))\b|\b(?:in|into|through) the (?:water|shallows|pool|pond|lake|river|stream|sea|surf|waves|fountain|basin)\b/i;
 
@@ -523,7 +523,17 @@ export function outOfWaterLine(still: string, place?: { description?: string; ki
   return 'Nobody is in the water: each person stays on dry ground, stone or a deck beside it, with their legs and feet out of the water.';
 }
 
-const RE_STILL_HANDS = /(?<!\b(?:clock'?s?|watch'?s?|hour|minute|second)\s)\b(?:hands?|fingers?|fingertips?|palms?)\b/i;
+/** Hands a still with no cast may show ("a hand turns the dial"), not a clock's or a left-hand wall. */
+const RE_STILL_HANDS = /(?<!\b(?:clock'?s?|watch'?s?|hour|minute|second)\s)(?<!-)\b(?:hands?|fingers?|fingertips?|palms?)\b(?!-)/i;
+// A hand named only as a size ("shoes the size of a child's hand", "a toy the length of a finger", "hand-sized"): no hand
+// in the picture. With "left-hand wall" and "right-hand windows", these told empty frames to show "those hands" (XEh0001b).
+const RE_HAND_AS_SIZE =
+  /\b(?:the\s+)?(?:size|length|width|span|height|breadth)\s+of\s+(?:an?\s+|one\s+|two\s+)?(?:[\w'’-]+\s+){0,2}?(?:hands?|fingers?|fingertips?|palms?)\b/gi;
+
+/** Whether a still with no cast shows hands: never a hand named only as a size, or a left-hand wall. */
+export function stillShowsHands(still: string): boolean {
+  return RE_STILL_HANDS.test((still || '').replace(RE_HAND_AS_SIZE, ' '));
+}
 
 /**
  * The locations the references stage draws, in treatment order but with every first visit before the later
@@ -789,7 +799,7 @@ export function buildFramePrompt(
   // A frame with no cast gets the style without its people, and no people at all, only the hands the still itself
   // names: a style about characters, or a still that mentions faces or a figure, otherwise fills it with strangers.
   const hasCast = subjects.some((s) => s.character);
-  const hands = !hasCast && RE_STILL_HANDS.test(still);
+  const hands = !hasCast && stillShowsHands(still);
   // A place with nobody in it gets the place's style; people keep theirs, without the colour examples and "lush" that
   // would grow plants round them, and on a bare emblem ground without the backgrounds too.
   const cast = subjects.flatMap((s) => (s.character ? [s.character] : []));

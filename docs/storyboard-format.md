@@ -277,12 +277,25 @@ mirror-still black water"), there is no dry ground beside it, so the line is ins
 into the water: each person is on top of it as on solid ground, resting on its still surface, with
 their feet and legs never under it.`
 
+Only water counts. A fountain pen, sunlight that "streams" through a window, and an olive tree in
+"its carved stone basin" add no line: in the XEh0001b run those put "Nobody is in the water" into 17
+frames of a study, a kitchen, an office and a courtyard. A stream counts when the still names it
+("a clear stream", "the stream"), and a basin when it holds water ("a basin of still water", "a
+water basin").
+
 A close, macro or overhead still loses the word "establishing" from its opening
 (`withoutEstablishingClose`): the image model reads it as a wide shot, and "An establishing close-up
 at the water's edge" came out as the whole beach. The shot writer is told to call only a wide frame
 establishing, and to size each small thing in a close frame against a hand ("a toy boat the length
 of a hand"): told only "a small carved wooden boat beside a chair", the model drew the boat as big as
 the chair.
+
+A frame with no cast says `No people anywhere in the picture.`. When its still names hands ("a hand
+turns the dial"), it says `No people anywhere in the picture apart from those hands: no face, figure
+or body.` and asks for the hands to be posed naturally. A hand used only as a size ("shoes the size
+of a child's hand", "the length of a finger"), a clock's hands, and a left-hand or right-hand wall
+are not hands in the picture (`stillShowsHands`). In the XEh0001b run, five empty frames were told to
+show "those hands" for these.
 
 With camera views on, when a clip's first frame is seen from one of them (the view the shot writer
 picked, else the one the frame's words name), the bundle:

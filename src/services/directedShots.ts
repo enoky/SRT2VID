@@ -20,6 +20,9 @@ second: empty string except for an explicitly planned cut. Then put only the new
 A cue cut starts the second image on that cue. A phrase cut starts it on the quoted words. Respect each half's time.
 Never preview the destination in the first frame. Do not bridge different worlds by flying through walls, windows,
 or space, or by dissolving one location into another. Without a cut choose one coherent viewpoint and one action.
+Rendering constraints override conflicting staging notes, including mustShow. Show a device only from behind
+or as diffuse reflected light. Convey workload through posture, folders or an interrupted gesture, never inbox rows.
+Keep windows softly lit unless the exterior matters. Match the age of each reference. Avoid repeating golden light.
 If the scene includes a calendar, use a marked square without weekday lettering. Make each image legible without reading.
 Start each motion field with a short standalone sentence naming its visual subject and action for the H3 summary.
 Do not add cuts, timestamps, shot markers, headings, voice, dialogue, music, legible text, labels or audio requests in the visual fields.
@@ -76,6 +79,25 @@ export function checkDirected(c: ClipRecord): ClipRecord {
       else errors.push({ ...issue, severity: 'warning' });
     }
   }
+  const locations = c.shot.references.filter(a => a.kind === 'location');
+  const cast = c.shot.references.filter(a => a.kind === 'character');
+  for (const text of [c.framePrompt, c.prompt, c.secondPrompt]) {
+    if (!text) continue;
+    if (locations.filter(a => text.includes('{' + a.id + '}')).length > 1 &&
+        cast.some(a => text.includes('{' + a.id + '}')) &&
+        /\b(?:also (?:stands|sits|appears)|(?:walls?|room|office|interior)\b[^.!?]{0,75}\b(?:gives? way|dissolves? into|morphs? into))\b/i.test(text)) {
+      errors.push({ rule: 'staging', severity: 'error', message: 'One shot combines incompatible locations or duplicates the subject. Use one viewpoint, or revise the concept and references to separate the settings.' });
+      break;
+    }
+  }
+  for (const a of cast) {
+    if (!/^C[1-9]\d*$/.test(a.id) || !/\b(?:young|twenties|teenage)\b/i.test(a.description)) continue;
+    const older = new RegExp(String.raw`\b(?:older|elderly)(?:,? [a-z-]+){0,2} \{${a.id}\}`, 'i');
+    if ([c.framePrompt, c.prompt, c.secondPrompt].some(t => t && older.test(t))) {
+      errors.push({ rule: 'age_reference', severity: 'warning',
+        message: `The older subject conflicts with the young reference ${a.id}. Choose a separate reference for this age.` });
+    }
+  }
   const length = motionWords(c);
   if (length > 500) errors.push({ severity: 'warning', rule: 'detail', message: 'Over 500 words. Check the action is clear.' });
   const r = c.review;
@@ -93,6 +115,10 @@ export const needsRepair = (c: ClipRecord) => blockers(c) > 0 || c.issues.some(i
 
 export function betterShot(candidate: ClipRecord, previous: ClipRecord) {
   if (!candidate.prompt.trim() || !candidate.review || !previous.review) return false;
+  // A renderable, relevant correction beats an export blocker even if the
+  // reviewer preferred the literal (unrenderable) prop by one point.
+  if (blockers(previous) && !blockers(candidate) && !candidate.review.blocker && !lowScore(candidate.review) &&
+      !candidate.review.problem && candidate.review.relevance >= previous.review.relevance - 1) return true;
   if (candidate.review.relevance < previous.review.relevance) return false;
   if (candidate.review.blocker && !previous.review.blocker) return false;
   if (blockers(candidate) !== blockers(previous)) return blockers(candidate) < blockers(previous);
@@ -119,8 +145,22 @@ interface Written {
   clip: number;
   frame: string;
   prompt: string;
+  action?: string;
+  ending?: string;
   second: string;
+  secondAction?: string;
+  secondEnding?: string;
   ambience?: string;
+}
+
+// Only replace explicit interface depictions in generated visual prose.
+// Keep the source narration, human edits and physical paper mail intact.
+export function cleanDirection(text?: string) {
+  const clean = tidyWrittenText(text);
+  if (!/\b(?:laptop|screen|monitor|computer|tablet|phone|display)\b/i.test(clean)) return clean;
+  return clean
+    .replace(/\b(?:displaying|showing) (?:an? )?(?:(?:neat|unreadable|blurred|full|crowded|muted|busy|indistinct|soft)[, ]+)*inbox(?: layout)?(?: of horizontal rows)?\b/gi, 'casting a soft diffuse glow')
+    .replace(/\b(?:muted,? )?(?:unreadable |blurred |indistinct )?(?:horizontal )?rows of (?:messages|emails)\b/gi, 'diffuse screen glow');
 }
 
 export async function writeDirected(p: Writing, mode: 'write' | 'repair' | number = 'write') {
@@ -167,17 +207,24 @@ export async function writeDirected(p: Writing, mode: 'write' | 'repair' | numbe
     const { shots } = await p.askJson<{ shots: Written[] }>(
       writer + `\nFor EACH clip target ${length} words across prompt and second together, plus about 80 for frame.
 Check each clip individually before returning. Allocate detail in proportion to shotSeconds. Describe blocking,
-depth, physical action, light and the ending precisely. Never pad a hold with extra events or repeated style adjectives.`,
-      context(items, repairing), 'directedShots',
+depth, physical action, light and the ending precisely. Never pad a hold with extra events or repeated style adjectives.` +
+        (plan.detail === 'full' ? `
+Provide continuous prose in three adjoining fields. For an uncut shot write prompt (110–150 words of opening
+action and spatial staging), action (140–180 words following that action in physical detail), ending (100–140
+words settling into the final composition). For a cut divide these budgets between the two shots according to
+duration and use second, secondAction and secondEnding for the latter. All three second fields are empty without
+a cut. Each trio is joined verbatim. No headings, restarted actions, repeated introductions or new camera moves.
+The reference token rule applies across each joined trio.` : ''),
+      context(items, repairing), plan.detail === 'full' ? 'directedShotsFull' : 'directedShots',
       { signal: p.signal, maxOutputTokens: 4000 + items.length * 1600, thinking: p.modelSettings.shotsThinking, label });
     return items.map(c => {
       const rows = shots.filter(r => r.clip === c.index);
       if (rows.length !== 1 || !rows[0].prompt?.trim()) throw new Error(`Writer omitted or duplicated clip ${c.index}. Resume to retry.`);
       const row = rows[0];
       return checkDirected({ ...c, source: 'ai', status: 'ready', error: undefined, rewritten: repairing,
-        framePrompt: tidyWrittenText(row.frame), prompt: tidyWrittenText(row.prompt),
+        framePrompt: cleanDirection(row.frame), prompt: cleanDirection([row.prompt, row.action, row.ending].join(' ')),
         ambience: p.treatment.sound ? tidyWrittenText(row.ambience) : undefined,
-        secondPrompt: tidyWrittenText(row.second) || undefined, writtenForFirstFrame: true,
+        secondPrompt: cleanDirection([row.second, row.secondAction, row.secondEnding].join(' ')) || undefined, writtenForFirstFrame: true,
         writtenForReferences: !!c.shot?.references.length, review: undefined, repairAttempts: 0 });
     });
   }

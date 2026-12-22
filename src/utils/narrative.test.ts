@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs';
 import { DEFAULT_APP_SETTINGS, DEFAULT_EXPORT_SETTINGS, DEFAULT_MODEL_SETTINGS, DEFAULT_STYLE_SETTINGS, FRAME_GRIDS } from '../constants';
 import { RESPONSE_SCHEMAS } from '../services/responseSchemas';
 import { SpendingCapError } from '../services/geminiClient';
-import { checkDirected, rate, writeDirected } from '../services/directedShots';
+import { stagingRisks } from '../services/narrative';
+import { betterShot, checkDirected, cleanDirection, rate, writeDirected } from '../services/directedShots';
 import { runWriteTreatment, runWritePrompts } from '../services/pipeline';
 import type { AskJsonFn, ClipRecord, NarrativeDraft, RunRecord, SrtCue, VisualBeat } from '../types';
 import { buildClipRecordsFromCut, planCut } from './cut';
@@ -39,7 +40,7 @@ function prepare(cues: SrtCue[] = sample) {
     if (schema === 'narrative') return { title: 'Scope', argument: 'Reach', arc: 'Expansion', motifs: ['ocean'],
       passages: [{ first: 1, last: cues.length, pace: 'idea', purpose: 'Contrast', essential: 'reach' }] } as T;
     if (schema === 'beats') return { beats: requested.map(beat) } as T;
-    if (schema === 'directedShots') {
+    if (schema === 'directedShotsFull') {
       assert.match(system, /350–500/);
       return { shots: requested.map(({ clip, shot }: ClipRecord & { clip: number }) => ({
         clip, frame: 'A hand rests on oak.', prompt: 'The fingers relax against the oak.',
@@ -269,7 +270,7 @@ test('High-scoring criticisms trigger targeted repair and use the previous endin
       const { requested } = JSON.parse(args[1]);
       assert.deepEqual(requested.map((r: {clip: number}) => r.clip), [2]);
       assert.equal(requested[0].previousAction, 'A swell breaks on pale sand.');
-      if (args[2] === 'directedShots') {
+      if (args[2] === 'directedShotsFull') {
         assert.match(requested[0].problems[0].message, /morphs/);
         return { shots: [{ clip: 2, frame: 'A rocky coast.', prompt: 'Foam settles on the sand.', second: '' }] } as T;
       }
@@ -295,4 +296,91 @@ test('Planning notes stay out of the H3 summary and second-only assets stay out 
   assert.match(prompt, /Foam rolls across <Subject 1>/);
   assert.deepEqual(bindingErrors(c), []);
   assert.match(bindingErrors({ ...c, framePrompt: 'A view of {L1}.' }).join(' '), /Second-shot/);
+});
+
+test('A flagged staging pass runs before asset design and checkpoints the corrected plan', async () => {
+  const p = prepare([cue(1, 0, 6, 'At home.'), cue(2, 6, 14, 'At home then on shore.')]);
+  const [home, away] = p.run.cues.map(beat);
+  home.references = ['C1', 'L1'];
+  away.references = ['C1', 'L1', 'L2'];
+  away.image = 'A seated traveler also stands on shore.';
+  assert.equal(stagingRisks(home).length, 0);
+  assert.equal(stagingRisks(away).length, 1);
+  assert.equal(stagingRisks({ ...away, reveal: 'then on shore' }).length, 0);
+  assert.ok(stagingRisks({ ...home, image: 'An older, steady Hermes waits.' }).length);
+  assert.ok(stagingRisks({ ...home, image: 'A laptop shows the inbox.' }).length);
+  let checks = 0;
+  let checkpoint: NarrativeDraft | undefined;
+  const askJson: AskJsonFn = async <T>(...args: Parameters<AskJsonFn>) => {
+    const { requested, ids } = JSON.parse(args[1]);
+    if (args[2] === 'beats') {
+      if (!requested[0].risks) return { beats: [home, away] } as T;
+      checks++;
+      assert.deepEqual(requested.map((b: SrtCue) => b.number), [2]);
+      return { beats: [{ ...away, image: 'The traveler stands on the shore.', references: ['C1', 'L2'] }] } as T;
+    }
+    if (args[2] === 'library') {
+      assert.ok(checkpoint?.stagingReviewed);
+      return { assets: ids.map((id: string) => ({ id, kind: id.startsWith('C') ? 'character' : 'location',
+        name: 'Example', description: 'Clear detail.' })) } as T;
+    }
+    return p.askJson<T>(...args);
+  };
+  const result = await runWriteTreatment({ ...p, askJson, onCheckpoint: async d => { checkpoint = d; } });
+  assert.deepEqual(result.clips[1].shot!.references.map(a => a.id), ['C1', 'L2']);
+  await runWriteTreatment({ ...p, askJson, run: { ...p.run, planning: checkpoint } });
+  assert.equal(checks, 1);
+});
+
+test('A duplicated character in a blended room and shore is caught even at 100/100', async () => {
+  const { clips } = await runWriteTreatment(prepare());
+  const c = clips[0];
+  c.shot!.references = [
+    { id: 'C1', kind: 'character', name: 'Traveler', description: 'A young scholar.' },
+    { id: 'L1', kind: 'location', name: 'Room', description: 'Oak desk.' },
+    { id: 'L2', kind: 'location', name: 'Beach', description: 'Wet sand.' },
+  ];
+  c.review = rate(high);
+  c.framePrompt = 'An older, steady {C1} sits in {L1}.';
+  c.prompt = '{C1} sits in {L1}. The walls give way to {L2}. {C1} also stands on sand.';
+  c.shot!.cut = undefined;
+  const flags = checkDirected(c).issues.map(i => i.rule);
+  assert.ok(flags.includes('staging'));
+  assert.ok(flags.includes('age_reference'));
+  c.framePrompt = c.prompt = '{C1} sits in {L1}.';
+  c.shot!.cut = { seconds: 3, cue: 2, source: 'cue', phrase: 'Now the ocean.' };
+  c.secondPrompt = '{C1} stands on {L2}.';
+  assert.deepEqual(checkDirected(c).issues, []);
+});
+
+test('AI screen cleanup leaves manual prose alone and a safe repair can drop one relevance point', async () => {
+  const { clips } = await runWriteTreatment(prepare());
+  const prompt = 'A silver laptop displaying a neat, unreadable inbox layout of horizontal rows.';
+  const blocked = checkDirected({ ...clips[1], framePrompt: 'An open laptop.', prompt, review: rate(high) });
+  assert.equal(blocked.prompt, prompt);
+  assert.ok(blocked.issues.some(i => i.rule === 'screen_content'));
+  assert.equal(cleanDirection('Rows of messages on paper.'), 'Rows of messages on paper.');
+  const safe = checkDirected({ ...blocked, prompt: cleanDirection(prompt), review: rate({ ...high, relevance: 4 }) });
+  assert.equal(safe.prompt, 'A silver laptop casting a soft diffuse glow.');
+  assert.ok(betterShot(safe, blocked));
+  assert.ok(!betterShot({ ...safe, review: rate({ ...high, relevance: 3 }) }, blocked));
+  assert.ok(!betterShot(safe, { ...blocked, issues: [] }));
+});
+
+test('Full prose joins each shot independently, compact mode keeps the original schema', async () => {
+  const p = prepare();
+  const { treatment, clips } = await runWriteTreatment(p);
+  for (const detail of ['full', 'compact'] as const) {
+    treatment.narrative!.detail = detail;
+    const result = await writeDirected({ ...p, clips: [clips[0]], treatment,
+      askJson: async <T>(...args: Parameters<AskJsonFn>) => {
+        if (args[2] === 'critique') return p.askJson<T>(...args);
+        assert.equal(args[2], detail === 'full' ? 'directedShotsFull' : 'directedShots');
+        assert.ok(RESPONSE_SCHEMAS[args[2]]);
+        return { shots: [{ clip: 1, frame: 'A hand.', prompt: 'Fingers curl.', second: 'A wave rises.',
+          ...(detail === 'full' ? { action: 'The hand opens.', ending: 'It rests.', secondAction: 'It breaks.', secondEnding: 'Foam settles.' } : {}) }] } as T;
+      } });
+    assert.equal(result.clips[0].prompt, detail === 'full' ? 'Fingers curl. The hand opens. It rests.' : 'Fingers curl.');
+    assert.equal(result.clips[0].secondPrompt, detail === 'full' ? 'A wave rises. It breaks. Foam settles.' : 'A wave rises.');
+  }
 });

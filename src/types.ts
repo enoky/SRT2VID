@@ -441,7 +441,7 @@ export interface LoraSpec {
 }
 
 export type SchemaId =
-  | 'narrative' | 'beats' | 'library' | 'directedShots' | 'critique' | 'alternative'
+  | 'narrative' | 'beats' | 'library' | 'directedShots' | 'directedShotsFull' | 'critique' | 'alternative'
   | 'ping'
   | 'look'
   | 'places'
@@ -516,6 +516,7 @@ export interface VisualAsset {
 }
 
 export interface NarrativeDraft {
+  stagingReviewed?: boolean;
   version: 1;
   outline: Outline;
   beats: VisualBeat[];

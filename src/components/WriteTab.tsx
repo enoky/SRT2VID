@@ -326,7 +326,7 @@ export function WriteTab({
 
         {narrative && <p className="mt-3 text-xs opacity-80">
           {run.usage.calls} Gemini calls so far. About {planningCalls + Math.ceil(remaining / 5) + Math.ceil((remaining + reviewOnly) / 5)} more
-          {' '}before optional repairs. Each repair round adds a write and review call per flagged batch.
+          {' '}before staging checks and repairs. Each batch of up to 32 staging conflicts adds one planning call. Each repair round adds a write and review call per flagged batch.
         </p>}
         {/* Usage line */}
         <div className="mt-4 pt-3.5 border-t border-[#EAE5DA] dark:border-[#26232C] flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm font-mono-tabular text-[#57534E] dark:text-[#B8B0A3]">

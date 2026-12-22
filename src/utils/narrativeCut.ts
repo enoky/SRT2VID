@@ -1,5 +1,5 @@
 import type { AppSettings, ClipRecord, CutSettings, NarrativeDraft, ShotPlan, SrtCue, WordTime } from '../types';
-import { DEFAULT_BRANDING, FPS } from '../constants';
+import { DEFAULT_BRANDING, FPS, FRAME_GRIDS } from '../constants';
 
 const pace = {
   hook: [4.5, 7], explanation: [5, 9], history: [5, 8],
@@ -28,7 +28,7 @@ export function editorialGroups<T extends Slot>(
       length += slots[j].slotDuration;
       if (beat?.reveal) cuts++;
       if (j > i) {
-        if (beat?.boundary === 'contrast') cuts++;
+        if (beat && beat.boundary !== 'continue') cuts++;
         lost += beat?.boundary === 'contrast' ? 45 : beat?.boundary === 'change' ? 16 : 0;
         if (passages.get(n)?.first === n) lost += 12;
         if (paragraphs.has(n)) lost += 4;
@@ -37,10 +37,16 @@ export function editorialGroups<T extends Slot>(
       // split evenly downstream. Prefer that to stretching a short clip.
       const parts = Math.ceil(length / max) || 1;
       const duration = length / parts;
-      const penalty = duration < min ? 1000 + (min - duration) * 100 :
+      // Keep a two-image reveal on its own if rounding it up costs at most one
+      // grid step and the next group can pay that time back. Never chain short slots.
+      const shortfall = min - duration;
+      const isolateReveal = settings.correctDrift && i === j && beat?.reveal &&
+        shortfall <= FRAME_GRIDS.minimax_h3.step / FPS &&
+        slots.slice(j + 1, next[j + 1]).reduce((sum, slot) => sum + slot.slotDuration, 0) >= min + shortfall;
+      const penalty = duration < min && !isolateReveal ? 1000 + (min - duration) * 100 :
         Math.max(0, low - duration, duration - high) ** 2 +
         Math.max(0, Math.min(settings.mergeMinSeconds, high) - duration) * 0.4;
-      const score = cost[j + 1] + lost + Math.max(0, cuts - 1) * 100 +
+      const score = cost[j + 1] + lost + Math.max(0, cuts - 1) * 180 +
         penalty + parts + (parts > 1 && i !== j ? 80 : 0) +
         (beats.get(first)?.boundary === 'continue' && !paragraphs.has(first) ? 2 : 0);
       if (score < cost[i]) {
@@ -94,10 +100,12 @@ export function internalCut(
           source: time == null ? 'estimated' : 'word' });
       }
     }
-    if (beat.boundary === 'contrast' && beat.cue !== clip.firstCue) {
+    if (beat.boundary !== 'continue' && beat.cue !== clip.firstCue) {
       options.push({ seconds: cue.start - clip.timelineIn, cue: beat.cue, phrase: cue.text, source: 'cue' });
     }
   }
+  // An explicit within-cue reveal takes precedence over an ordinary scene change.
+  options.sort((a, b) => Number(a.source === 'cue') - Number(b.source === 'cue'));
   // Protect both halves from near-instant flashes. An internal cut is local to this window.
   return options.map(c => ({ ...c, seconds: Math.round(c.seconds * FPS) / FPS }))
     .find(c => c.seconds >= 1 && c.seconds <= clip.actualSeconds - 1);

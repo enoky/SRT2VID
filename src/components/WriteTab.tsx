@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import type { ClipRecord, RunRecord } from '../types';
 import { needsLayout, placeShareWarnings, poseTagWarnings, serializeTreatment, standInWarnings } from '../utils/treatment';
+import { needsRepair } from '../services/directedShots';
 import { promptReadiness } from '../utils/repair';
 import { HelpPopover } from './HelpPopover';
 
@@ -104,6 +105,9 @@ export function WriteTab({
   }
 
   const narrative = run.cutSettings.frameGrid === 'minimax_h3' && run.cutSettings.h3Director === 'narrative';
+  const repairCount = narrative
+    ? clips.filter(c => c.shot && c.source === 'ai' && c.prompt.trim() && needsRepair(c)).length
+    : readiness.repairable;
   const remaining = clips.filter(c => !c.brandSlot && c.source !== 'manual' && !c.prompt).length;
   const reviewOnly = clips.filter(c => c.shot && c.source === 'ai' && !c.review).length;
   const planningCalls = run.treatment ? 0 : Number(!run.planning) +
@@ -213,16 +217,16 @@ export function WriteTab({
             Re-check every prompt
           </button>
 
-          {readiness.repairable > 0 && (
+          {repairCount > 0 && (
             <button
               type="button"
               disabled={isRunning || !run.treatment}
               onClick={onRepairFlagged}
-              title="Writes each AI-written clip that a rule still blocks again, showing the writer its text and its problems, and keeps the new version only when it is better. Hand-edited clips are never touched."
+              title="Retries blocked AI clips and narrative review findings. Keeps improvements only. Hand-edited clips are never touched."
               className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-lg border border-[#C5A059]/60 bg-[#C5A059]/10 hover:bg-[#C5A059]/20 disabled:opacity-50 px-4 py-2.5 text-sm font-medium text-[#7A5B1F] dark:text-[#DFC180] transition-colors whitespace-nowrap shrink-0"
             >
               <Wrench className="h-4 w-4" aria-hidden="true" />
-              Repair {readiness.repairable} flagged clip{readiness.repairable === 1 ? '' : 's'}
+              Repair {repairCount} flagged clip{repairCount === 1 ? '' : 's'}
             </button>
           )}
 

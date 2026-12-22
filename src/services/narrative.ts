@@ -23,15 +23,19 @@ Reserve 'reveal' for a major discovery and 'quiet' for a reflective hold.`;
 const visualize = `For each requested cue, return one beat, in order. Use the entire outline, earlier images and following words.
 What should a viewer understand here? Name the approach, write an image with a specific subject, action, setting and focal
 point, what must be seen, what to avoid and how the image develops or contrasts with its predecessor. A cue may develop
-a shot already underway. Maintain physical facts until the narration changes them. Leave room for subtitles.
+a shot already underway. Maintain physical facts until the narration changes them. Keep the lower edge simple without mentioning captions or production instructions.
+Show a contrast where the words place it. If someone imagines being elsewhere, show what they experience there.
+Do not substitute scenery behind a seated observer for an explicit action in that other place.
+Avoid relying on readable dates, screens or words. Show the physical effect of a deadline or message.
+Vary lighting, perspective and tangible behavior with the argument. Use recurring props only when they carry meaning.
 Show a concrete event directly. For a quotation depict its effect or instruction. Show a historical period through credible
 tools and behavior. For abstract claims consider several interpretations silently, then choose a physical analogy that
 demonstrates the actual relationship. Use matched composition, scale or juxtaposition for comparisons. Let stillness
 carry an instruction to rest. Give transitions a job. Let an image return with new meaning. Never impose location,
 character, motion or variety quotas. Set motif to a short name only for an intentional recurring image, otherwise "".
-Boundary describes the transition INTO this cue: continue for compatible images, change for a new subject, time, place or idea,
+Boundary describes the transition INTO this cue: continue for compatible images, change for a distinct image requiring a new setup,
 contrast for a decisive juxtaposition that needs a cut if merged. Set reveal to "" unless a change WITHIN the cue
-absolutely requires a second shot. Then copy the exact words starting the second image, ideally 2-5 words.
+absolutely requires a second shot, including a sudden shift from physical setting to imagined action. Then copy the exact words starting the second image, ideally 2-5 words.
 References are optional stable asset IDs (C1 for a person, L1 for a place, O1 for an object). Reuse IDs for the same asset. Default to no more than three references per cue.
 Include only recurring things whose appearance matters, or an identifiable historical subject. Spell out their names in the
 image in natural language, with no codes or brace tokens. IDs go only in references. Never assign one ID to different things. Ordinary gestures, incidental people, unique landscapes and metaphors need no sheet. Keep the list minimal.
@@ -137,8 +141,10 @@ export async function planNarrative({ run, clips, askJson, modelSettings, onLog,
       references, continuity: beats[0].continuity, locked: false, callback: beats.some(b => !!b.motif),
       cut: internalCut(c, plan, run.cues, run.wordTimes),
     };
-    if (!shot.cut && beats.some(b => b.reveal || (b.boundary === 'contrast' && b.cue > c.firstCue))) {
-      onLog('warn', `Clip ${c.index} has no reliable internal cut. Preserve the contrast in the composition.`);
+    const transitions = beats.filter(b => b.reveal).length +
+      beats.filter(b => b.boundary !== 'continue' && b.cue > c.firstCue).length;
+    if (c.partTotal === 1 && transitions > Number(!!shot.cut)) {
+      onLog('warn', `Clip ${c.index} cannot fit every transition. Check the composition before rendering.`);
     }
     return { ...c, sceneNumber, shot };
   });

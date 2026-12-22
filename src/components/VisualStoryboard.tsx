@@ -3,7 +3,7 @@ import type { ClipRecord, RunRecord, ShotPlan, VisualAsset } from '../types';
 import { REF2VA_MAX_IMAGES } from '../constants';
 import { formatTimecode } from '../utils/frameGrid';
 import { buildStoryboard } from '../utils/storyboard';
-import { lowScore } from '../services/directedShots';
+import { detailRange, lowScore, motionWords } from '../services/directedShots';
 
 type Edit = (index: number, update: ShotPlan | string) => void;
 const button = 'rounded-lg border border-stone-400/40 px-3 py-2 text-xs font-medium hover:bg-[#C5A059]/15 disabled:opacity-40';
@@ -23,6 +23,7 @@ function Shot({ clip, assets, video, onShot, busy }: {
     <header className="flex flex-wrap items-center gap-2 text-xs">
       <strong className="text-[#896422] dark:text-[#DFC180]">#{clip.index} · {formatTimecode(clip.timelineIn).slice(0, 8)}</strong>
       <span>Cues {clip.firstCue}–{clip.lastCue}</span>
+      {clip.prompt && <span>{motionWords(clip)} motion words</span>}
       {shot.cut && <span>Second shot at +{shot.cut.seconds.toFixed(2)}s · {shot.cut.source}</span>}
       <span className="ml-auto">{manual ? 'Edited by hand' : score ? `${score.score}/100 · relevance ${score.relevance}/5` : clip.prompt ? 'Awaiting review' : 'Planned'}</span>
     </header>
@@ -100,8 +101,10 @@ export function VisualStoryboard({ run, clips, onShot, busy }: {
   const plan = run.treatment!.narrative!;
   const tasks = useMemo(() => run.exportSettings && buildStoryboard(run, clips, run.exportSettings, run.style)
     .storyboard.stages.find(s => s.name === 'video')?.tasks, [run, clips]);
+  const [minWords, maxWords] = detailRange[plan.detail];
+  const outsideTarget = (c: ClipRecord) => c.prompt && (motionWords(c) < minWords || motionWords(c) > maxWords);
   const visible = clips.filter(c => c.shot && (filter === 'all' ||
-    (filter === 'review' ? c.issues.length : c.review && c.review.relevance < 4)));
+    (filter === 'length' ? outsideTarget(c) : filter === 'review' ? c.issues.length : c.review && c.review.relevance < 4)));
   return <section className="rounded-xl border border-[#DDD7CB] dark:border-[#2A2730] bg-white dark:bg-[#19171D] p-5 sm:p-6">
     <h2 className="text-xl font-semibold">Visual storyboard</h2>
     <h3 className="mt-3 font-medium">{plan.outline.title}</h3>
@@ -115,6 +118,7 @@ export function VisualStoryboard({ run, clips, onShot, busy }: {
     <div className="my-4 flex items-center gap-3 text-sm">
       <select className={field} aria-label="Filter visual storyboard" value={filter} onChange={e => setFilter(e.target.value)}>
         <option value="all">All shots</option><option value="review">Review flags</option><option value="weak">Low relevance</option>
+        <option value="length">Outside {minWords}–{maxWords} words</option>
       </select>
       <span>{visible.length} shots</span>
     </div>

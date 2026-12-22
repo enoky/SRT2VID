@@ -217,6 +217,13 @@ export function planCut(
   const mergeMin = Math.max(0, Number(cutSettings.mergeMinSeconds) || 0, gridMinSeconds);
 
   for (const stretch of stretches) {
+    if (draft) {
+      for (const group of editorialGroups(stretch, draft, placeBreakSet, gridMinSeconds, maxSpanSeconds, cutSettings)) {
+        if (group.length > 1) mergedCount++;
+        groups.push({ slots: group });
+      }
+      continue;
+    }
     const stretchGroups: CueSlot[][] = [];
     let acc: CueSlot[] = [];
     let accDur = 0;

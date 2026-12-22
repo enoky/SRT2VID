@@ -231,3 +231,68 @@ test('A cue-based comparison includes transitive inputs and keeps the original b
   assert.equal(storyboard.stages.at(-1)!.tasks[1].params.seed, undefined);
   assert.throws(() => selectSample(storyboard, manifest, [8]));
 });
+
+test('Renderable changes below the legacy merge threshold get separate clips', () => {
+  const cues = [cue(1, 0, 5, 'Inside.'), cue(2, 5, 10, 'Outside.')];
+  const draft: NarrativeDraft = { version: 1, outline: { title: '', argument: '', arc: '', motifs: [], passages: [] },
+    beats: cues.map(c => ({ ...beat(c), boundary: 'change' })) };
+  assert.equal(planCut(cues, cut, branding).clips.length, 1);
+  assert.equal(planCut(cues, cut, branding, [], [], draft).clips.length, 2);
+  cues[1].start = cues[0].end = 3;
+  const merged = buildClipRecordsFromCut('change', planCut(cues, cut, branding, [], [], draft));
+  assert.equal(merged.length, 1);
+  assert.equal(internalCut(merged[0], draft, cues)?.seconds, 3);
+  draft.beats[1].boundary = 'continue';
+  assert.equal(internalCut(merged[0], draft, cues), undefined);
+});
+
+test('A short phrase reveal with recovery room does not absorb a third setting', () => {
+  const cues = [cue(1, 0, 4, 'At desk then ashore'), cue(2, 4, 7.6, 'A teacher.'), cue(3, 7.6, 14, 'The sky.')];
+  const draft: NarrativeDraft = { version: 1, outline: { title: '', argument: '', arc: '', motifs: [], passages: [] },
+    beats: cues.map(beat) };
+  draft.beats[0].reveal = 'then ashore';
+  const clips = buildClipRecordsFromCut('reveal', planCut(cues, cut, branding, [], [], draft));
+  assert.deepEqual(clips.map(c => [c.firstCue, c.lastCue]), [[1, 1], [2, 3]]);
+  assert.equal(internalCut(clips[0], draft, cues)?.seconds, 2);
+  assert.equal(clips[0].frames, 107);
+  assert.ok(Math.abs(clips[1].driftAfter) < 17 / 24);
+});
+
+test('High-scoring criticisms trigger targeted repair and use the previous ending across cuts', async () => {
+  const p = prepare();
+  const { treatment, clips } = await runWriteTreatment(p);
+  const written = await writeDirected({ ...p, treatment, clips });
+  const target = written.clips[1];
+  target.review = rate({ ...high, problem: 'The room morphs into the sea.' });
+  const result = await writeDirected({ ...p, treatment, clips: written.clips,
+    askJson: async <T>(...args: Parameters<AskJsonFn>) => {
+      const { requested } = JSON.parse(args[1]);
+      assert.deepEqual(requested.map((r: {clip: number}) => r.clip), [2]);
+      assert.equal(requested[0].previousAction, 'A swell breaks on pale sand.');
+      if (args[2] === 'directedShots') {
+        assert.match(requested[0].problems[0].message, /morphs/);
+        return { shots: [{ clip: 2, frame: 'A rocky coast.', prompt: 'Foam settles on the sand.', second: '' }] } as T;
+      }
+      return p.askJson<T>(...args);
+    } });
+  assert.equal(result.asked, 1);
+  assert.equal(result.improved, 1);
+  assert.equal(result.clips[1].prompt, 'Foam settles on the sand.');
+  assert.equal(result.clips[1].repairAttempts, 1);
+});
+
+test('Planning notes stay out of the H3 summary and second-only assets stay out of stills', async () => {
+  const p = prepare();
+  const { treatment, clips } = await runWriteTreatment(p);
+  const written = await writeDirected({ ...p, treatment, clips });
+  const c = written.clips[0];
+  c.shot!.concept = 'Leave room for subtitles, as before.';
+  c.shot!.references = [{ id: 'L1', kind: 'location', name: 'Beach', description: 'Warm sand.' }];
+  c.secondPrompt = 'Foam rolls across {L1}.';
+  const board = buildStoryboard({ ...p.run, treatment }, written.clips, DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS);
+  const prompt = String(board.storyboard.stages.at(-1)!.tasks[0].params.prompt);
+  assert.doesNotMatch(prompt, /subtitles|as before/);
+  assert.match(prompt, /Foam rolls across <Subject 1>/);
+  assert.deepEqual(bindingErrors(c), []);
+  assert.match(bindingErrors({ ...c, framePrompt: 'A view of {L1}.' }).join(' '), /Second-shot/);
+});

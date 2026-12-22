@@ -68,6 +68,9 @@ export interface FrameGridSpec {
 }
 
 export interface CutSettings {
+  h3Director?: 'narrative' | 'legacy';
+  h3Detail?: 'full' | 'compact';
+  h3Branding?: boolean;
   frameGrid: FrameGridId;
   mergeMinSeconds: number;
   maxClipSeconds: number;
@@ -260,6 +263,11 @@ export interface ClipIssue {
 }
 
 export interface ClipRecord extends CutClipPlan {
+  shot?: ShotPlan;
+  secondPrompt?: string;
+  ambience?: string;
+  review?: SemanticReview;
+  repairAttempts?: number;
   runId: string;
   prompt: string;
   source: ClipSource;
@@ -373,6 +381,7 @@ export interface TreatmentScene {
 }
 
 export interface Treatment {
+  narrative?: NarrativePlan;
   title: string;
   look: TreatmentLook;
   characters: TreatmentCharacter[];
@@ -400,6 +409,8 @@ export interface LogEntry {
 }
 
 export interface RunRecord {
+  wordTimes?: WordTime[];
+  planning?: NarrativeDraft;
   id: string;
   name: string;
   srtFileName: string;
@@ -430,6 +441,7 @@ export interface LoraSpec {
 }
 
 export type SchemaId =
+  | 'narrative' | 'beats' | 'library' | 'directedShots' | 'critique' | 'alternative'
   | 'ping'
   | 'look'
   | 'places'
@@ -462,3 +474,78 @@ export type AskJsonFn = <T>(
   schemaId: SchemaId,
   options: AskJsonOptions
 ) => Promise<T>;
+
+export type WordTime = [word: string, start: number | null, end: number | null];
+export interface Passage {
+  first: number;
+  last: number;
+  purpose: string;
+  essential: string;
+  pace: 'hook' | 'explanation' | 'history' | 'idea' | 'quiet' | 'reveal';
+}
+
+export interface Outline {
+  title: string;
+  argument: string;
+  arc: string;
+  motifs: string[];
+  passages: Passage[];
+}
+
+export interface VisualBeat {
+  cue: number;
+  meaning: string;
+  image: string;
+  approach: string;
+  mustShow: string;
+  avoid: string;
+  connection: string;
+  motif: string;
+  boundary: 'continue' | 'change' | 'contrast';
+  /** Exact words introducing an indispensable change of shot inside this cue. */
+  reveal: string;
+  references: string[];
+  continuity: 'independent' | 'identity' | 'place' | 'continue';
+}
+
+export interface VisualAsset {
+  id: string;
+  kind: 'character' | 'location' | 'object';
+  name: string;
+  description: string;
+}
+
+export interface NarrativeDraft {
+  version: 1;
+  outline: Outline;
+  beats: VisualBeat[];
+}
+
+export interface NarrativePlan extends NarrativeDraft {
+  assets: VisualAsset[];
+  detail: 'full' | 'compact';
+}
+
+export interface ShotPlan {
+  version: 1;
+  concept: string;
+  purpose: string;
+  references: VisualAsset[];
+  continuity: VisualBeat['continuity'];
+  locked: boolean;
+  callback: boolean;
+  cut?: { seconds: number; cue: number; phrase: string; source: 'word' | 'cue' | 'estimated' };
+}
+
+export interface SemanticReview {
+  version: 1;
+  relevance: number;
+  clarity: number;
+  interest: number;
+  education: number;
+  progression: number;
+  continuity: number;
+  score: number;
+  problem: string;
+  blocker: string;
+}

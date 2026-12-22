@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { newRunSettings } from './utils/narrativeCut';
+import { alternateConcept } from './services/narrative';
+import type { ShotPlan, WordTime } from './types';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Moon, Sun } from 'lucide-react';
 import { DEFAULT_APP_SETTINGS } from './constants';
 import type {
@@ -38,7 +41,7 @@ import { SetupTab } from './components/SetupTab';
 import { CutTab } from './components/CutTab';
 import { WriteTab } from './components/WriteTab';
 import { ClipsTab } from './components/ClipsTab';
-import { ExportTab } from './components/ExportTab';
+const ExportTab = lazy(() => import('./components/ExportTab').then(m => ({ default: m.ExportTab })));
 
 const TABS: Array<{ id: TabId; label: string }> = [
   { id: 'setup', label: 'Setup' },
@@ -158,17 +161,16 @@ export default function App() {
       level,
       message,
     };
-    setActiveRun((prev) => {
-      if (!prev) return prev;
-      const next: RunRecord = {
-        ...prev,
-        logs: [...prev.logs.slice(-300), entry],
-        updatedAt: new Date().toISOString(),
-      };
-      activeRunRef.current = next;
-      void saveRun(next);
-      return next;
-    });
+    const prev = activeRunRef.current;
+    if (!prev) return;
+    const next: RunRecord = {
+      ...prev,
+      logs: [...prev.logs.slice(-300), entry],
+      updatedAt: new Date().toISOString(),
+    };
+    activeRunRef.current = next;
+    void saveRun(next);
+    setActiveRun(next);
   }, []);
 
   const handleUpdateSettings = useCallback(
@@ -179,15 +181,16 @@ export default function App() {
       // Sync style/branding/export changes to active run if open
       const curRun = activeRunRef.current;
       if (curRun) {
+        const appliedBranding = { ...next.branding, enabled: curRun.branding.enabled };
         const syncedClips = syncBrandingOnExistingClips(
           activeClipsRef.current,
-          next.branding,
+          appliedBranding,
           curRun.brandingApplied
         );
         const updatedRun: RunRecord = {
           ...curRun,
           style: next.style,
-          branding: next.branding,
+          branding: appliedBranding,
           exportSettings: next.export,
           updatedAt: new Date().toISOString(),
         };
@@ -208,9 +211,11 @@ export default function App() {
     name: string;
     srtFileName: string;
     parsed: SrtParseResult;
+    wordTimes?: WordTime[];
   }) => {
     const id = `run-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const cutPlan = planCut(args.parsed.cues, settings.cut, settings.branding);
+    const { cut, branding } = newRunSettings(settings);
+    const cutPlan = planCut(args.parsed.cues, cut, branding);
     const clips = buildClipRecordsFromCut(id, cutPlan);
     const counts = summarizeClipCounts(clips);
     const now = new Date().toISOString();
@@ -223,13 +228,14 @@ export default function App() {
       updatedAt: now,
       cues: args.parsed.cues,
       srtRepairs: args.parsed.repairs,
-      cutSettings: structuredClone(settings.cut),
+      cutSettings: structuredClone(cut),
+      wordTimes: args.wordTimes,
       cutSummary: cutPlan.summary,
       brandingApplied: cutPlan.brandingApplied,
       introCueEnd: cutPlan.introCueEnd,
       outroCueStart: cutPlan.outroCueStart,
       style: structuredClone(settings.style),
-      branding: structuredClone(settings.branding),
+      branding: structuredClone(branding),
       exportSettings: structuredClone(settings.export),
       treatment: null,
       usage: {
@@ -292,22 +298,21 @@ export default function App() {
           calls: 0,
         },
       addUsage: (delta) => {
-        setActiveRun((prev) => {
-          if (!prev) return prev;
-          const next: RunRecord = {
-            ...prev,
-            usage: {
-              promptTokens: prev.usage.promptTokens + delta.promptTokens,
-              outputTokens: prev.usage.outputTokens + delta.outputTokens,
-              thinkingTokens: prev.usage.thinkingTokens + delta.thinkingTokens,
-              estimatedCostUsd: prev.usage.estimatedCostUsd + delta.costUsd,
-              calls: prev.usage.calls + 1,
-            },
-          };
-          activeRunRef.current = next;
-          void saveRun(next);
-          return next;
-        });
+        const prev = activeRunRef.current;
+        if (!prev) return;
+        const next: RunRecord = {
+          ...prev,
+          usage: {
+            promptTokens: prev.usage.promptTokens + delta.promptTokens,
+            outputTokens: prev.usage.outputTokens + delta.outputTokens,
+            thinkingTokens: prev.usage.thinkingTokens + delta.thinkingTokens,
+            estimatedCostUsd: prev.usage.estimatedCostUsd + delta.costUsd,
+            calls: prev.usage.calls + 1,
+          },
+        };
+        activeRunRef.current = next;
+        void saveRun(next);
+        setActiveRun(next);
       },
       onLog: appendLog,
     });
@@ -342,6 +347,9 @@ export default function App() {
         askJson: makeAskJson(),
         onLog: appendLog,
         onProgress: setRunningLabel,
+        onCheckpoint: async planning => {
+          await persistRunState({ ...(activeRunRef.current || curRun), planning });
+        },
         signal: controller.signal,
       });
 
@@ -349,12 +357,15 @@ export default function App() {
       const updatedRun: RunRecord = {
         ...latestRun,
         treatment: result.treatment,
+        planning: undefined,
         cutSummary: result.cutSummary,
       };
       await persistRunState(updatedRun, result.clips);
       appendLog(
         'info',
-        `Treatment complete: ${result.treatment.characters.length} characters, ${result.treatment.locations.length} locations, ${result.treatment.scenes.length} scenes.`
+        result.treatment.narrative
+            ? `Planned ${result.treatment.narrative.beats.length} cues in ${result.clips.length} clips with ${result.treatment.narrative.assets.length} reusable references.`
+            : `Treatment complete: ${result.treatment.characters.length} characters, ${result.treatment.locations.length} locations, ${result.treatment.scenes.length} scenes.`
       );
       return { run: updatedRun, clips: result.clips };
     } catch (err: unknown) {
@@ -528,6 +539,7 @@ export default function App() {
         rewritten: false,
         writtenForReferences: undefined,
         framePrompt: undefined,
+        secondPrompt: undefined, ambience: undefined, review: undefined, repairAttempts: undefined,
         writtenForFirstFrame: undefined,
         view: undefined,
       };
@@ -634,12 +646,47 @@ export default function App() {
   const handleClearTreatment = () => {
     const curRun = activeRunRef.current;
     if (!curRun) return;
-    const updatedRun: RunRecord = { ...curRun, treatment: null };
+    const updatedRun: RunRecord = { ...curRun, treatment: null, planning: undefined };
     void persistRunState(updatedRun, activeClipsRef.current);
     appendLog('info', 'Treatment cleared.');
   };
 
-  const handleSaveClipEdit = (clipIndex: number, newPrompt: string, newFrame?: string, newView?: string) => {
+  const handleShot = async (index: number, update: ShotPlan | string) => {
+    const run = activeRunRef.current;
+    const clip = activeClipsRef.current[index - 1];
+    if (!run?.treatment?.narrative || !clip?.shot || clip.source === 'manual' || isRunning) return;
+    const controller = new AbortController();
+    try {
+      if (typeof update === 'string') {
+        abortRef.current = controller;
+        setRunningLabel(`Rethinking clip ${index}…`);
+        setIsRunning(true);
+      }
+      const shot = typeof update === 'string'
+        ? await alternateConcept(clip, run.treatment, update, makeAskJson(), controller.signal) : update;
+      const old = clip.shot;
+      const changed = old.concept !== shot.concept || old.purpose !== shot.purpose ||
+        JSON.stringify(old.references) !== JSON.stringify(shot.references) ||
+        old.continuity !== shot.continuity || old.cut?.seconds !== shot.cut?.seconds;
+      if (changed && old.locked) return;
+      const next = activeClipsRef.current.map(c => c.index !== index ? c : changed ? {
+        ...c, shot, prompt: '', framePrompt: undefined, secondPrompt: undefined, ambience: undefined,
+        status: 'pending' as const, source: 'pending' as const, issues: [], review: undefined,
+        repairAttempts: undefined, rewritten: false, error: undefined,
+      } : { ...c, shot });
+      await persistRunState(activeRunRef.current ?? run, next);
+    } catch (err) {
+      if (!isAbortError(err)) appendLog('error', err instanceof Error ? err.message : 'Could not change shot.');
+    } finally {
+      if (typeof update === 'string') {
+        abortRef.current = null;
+        setRunningLabel('');
+        setIsRunning(false);
+      }
+    }
+  };
+
+  const handleSaveClipEdit = (clipIndex: number, newPrompt: string, newFrame?: string, newView?: string, second?: string) => {
     const curRun = activeRunRef.current;
     if (!curRun) return;
     const trimmed = newPrompt.replace(/\s+/g, ' ').trim();
@@ -649,6 +696,8 @@ export default function App() {
         ? {
             ...c,
             prompt: trimmed,
+            review: undefined,
+            ...(second !== undefined ? { secondPrompt: second.trim() || undefined } : {}),
             ...(newFrame !== undefined ? { framePrompt: newFrame.replace(/\s+/g, ' ').trim() } : {}),
             ...(newView !== undefined ? { view: newView || undefined } : {}),
             source: 'manual' as const,
@@ -737,7 +786,7 @@ export default function App() {
         <div className="max-w-5xl mx-auto px-3 sm:px-6 flex items-center justify-between gap-3 sm:gap-8 h-14 sm:h-16">
           {/* Zone 1: Single-line Brand wordmark */}
           <h1 className="text-lg sm:text-xl font-bold tracking-tight text-[#1C1917] dark:text-[#F2EDE4] whitespace-nowrap shrink-0">
-            LTX Prompt Queue
+            SRT2VID
           </h1>
 
           {/* Zone 2: 5 single-line sticky tabs */}
@@ -753,6 +802,7 @@ export default function App() {
                   key={tab.id}
                   type="button"
                   role="tab"
+                  disabled={isRunning && tab.id === 'setup'}
                   aria-selected={selected}
                   onClick={() => setActiveTab(tab.id)}
                   className={`relative inline-flex min-h-[44px] items-center px-2.5 sm:px-3.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C5A059] ${
@@ -831,6 +881,7 @@ export default function App() {
                 isRunning={isRunning}
                 runningLabel={runningLabel}
                 onGoToSetup={() => setActiveTab('setup')}
+                onShot={handleShot}
                 onWriteTreatment={() => {
                   void executeWriteTreatment();
                 }}
@@ -870,16 +921,18 @@ export default function App() {
             )}
 
             {activeTab === 'export' && (
-              <ExportTab
-                run={activeRun}
-                clips={activeClips}
-                exportSettings={activeRun?.exportSettings ?? settings.export}
-                styleSettings={activeRun?.style ?? settings.style}
-                onUpdateExportSettings={handleUpdateExportSettings}
-                onGoToSetup={() => setActiveTab('setup')}
-                makeAskJson={makeAskJson}
-                onLog={appendLog}
-              />
+              <Suspense fallback={<p>Loading export tools…</p>}>
+                <ExportTab
+                  run={activeRun}
+                  clips={activeClips}
+                  exportSettings={activeRun?.exportSettings ?? settings.export}
+                  styleSettings={activeRun?.style ?? settings.style}
+                  onUpdateExportSettings={handleUpdateExportSettings}
+                  onGoToSetup={() => setActiveTab('setup')}
+                  makeAskJson={makeAskJson}
+                  onLog={appendLog}
+                />
+              </Suspense>
             )}
           </>
         )}

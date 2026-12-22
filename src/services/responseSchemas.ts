@@ -1,3 +1,4 @@
+import { directorSchemas } from './directorSchemas.ts';
 import { Type, type Schema } from '@google/genai';
 import { LOCATION_KINDS } from '../constants.ts';
 
@@ -6,6 +7,7 @@ import { LOCATION_KINDS } from '../constants.ts';
  * or a value the prompts ask for but the schema leaves out never arrives, so keep these in step with the prompts.
  */
 export const RESPONSE_SCHEMAS: Record<string, Schema> = {
+  ...directorSchemas,
   ping: {
     type: Type.OBJECT,
     properties: {

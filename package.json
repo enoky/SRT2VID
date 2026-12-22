@@ -4,6 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "render-sample": "node scripts/render-sample.mjs",
     "dev": "tsx server.ts",
     "start": "node server.ts",
     "build": "vite build",

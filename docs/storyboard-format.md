@@ -138,6 +138,12 @@ The runner names each result after its task: WanGP's `output_filename` is set to
 `clip0001_seed987654321.mp4`. A task whose result already exists is skipped, so a run can
 resume after an interruption. If several results exist for one key, the newest is used.
 
+## Narrative storyboard
+
+The stage and placeholder contracts are unchanged. Narrative runs can add `obj_O1` references for objects. They select assets explicitly, so an opening frame can use fewer pictures than its video. The frame gets only the assets visible at the opening. A direct continuation can append the immediately previous frame as an extra image unless that clip contained a cut. No earlier frame is inherited on independent shots. The optional task-level `purpose` is editorial metadata for image review. It is never sent as a rendering parameter.
+
+The following camera, cast and location heuristics describe legacy projects.
+
 ## First frames
 
 With first frames on, every story clip (not an intro or outro clip) gets a task in the `frames`
@@ -349,23 +355,8 @@ bus, a desk chair, a camera at seated eye level), so a stairwell is told nothing
 
 ## Video prompts
 
-A clip with references gets the six-section prompt Ref2VA expects: `subject_definitions`,
-`summary`, `retention_analysis`, `detailed_description`, `overall_soundscape` and
-`non_diegetic_music`. `<Picture N>` is the Nth entry of `image_refs`, and `<Subject N>` is bound
-to it. A character's exact tag in the shot becomes their `<Subject N>`; a tag Gemini paraphrased (the
-elder in the dark-blue linen coat, for the midnight-blue one) is first put back word for word, in the
-clip and in its frame, so it binds too. Sections are separated by single line breaks, never blank lines, because WanGP reads a
-blank line as the start of a new sliding window.
+Ref2VA uses six ordered headings separated by single newlines. `subject_definitions` names the keyframe and visible subjects. `summary` identifies the tasks, `retention_analysis` describes what to carry over and `detailed_description` introduces style before the opening shot. `overall_soundscape` covers ambience. `non_diegetic_music` is `N/A`.
 
-Characters come first in `image_refs`, at most four per clip, then the clip's location. A character
-gets a reference image when the treatment marks them recurring or when two or more clips show them.
-A clip's location is the place its lines' planned images name (the place of the first image showing a
-person, when they name several), else its scene's location. The `summary` describes the clip's own
-planned images set in the clip's location, with IDs written out as words; images of another place,
-and placeless images that took the scene's place by default, are left out, since the shot writer
-carries or restages them. With none left, it is the shot's first sentence. `overall_soundscape` is the shot's "Audio:" sentence when
-sound is on, else the quiet ambience of the clip's location. The reference sheets carry the look's
-style line without quality buzzwords such as "cinematic". A clip
-with only its start frame and no references (an object shot with no cast and no place) gets the same
-sections without `retention_analysis`, an empty `video_prompt_type` and no `image_refs`. A clip with
-neither (an intro or outro clip, for example) keeps its plain prompt and an empty `video_prompt_type`.
+With `image_start`, `<Picture 1>` is the opening at 0.00 seconds and has its own `fully_preserved` entry even if there are no other images. The summary starts with `[keyframe completion]`, or `[keyframe completion + reference generation]` with references. Without a start image, general references begin at picture 1 and use `[reference generation]`. Subject IDs are independent of picture numbers.
+
+For narrative shots, internal `{C1}`, `{L1}` and `{O1}` tokens bind to the ordered assets at export. The first shot has no timestamp. One optional `[Shot 2] At MM:SS.mmm,` is relative to the video task. Blank lines are avoided because they can begin a new sliding window. Plain FL2VA queues use `integrated_multimodal_description` followed by the two audio fields. They expand the selected assets in prose and have no picture labels.

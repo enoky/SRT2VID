@@ -1,3 +1,4 @@
+import { bindingErrors } from '../utils/h3';
 import { useMemo, useState } from 'react';
 import { AlertCircle, Archive, CheckCircle2, Users } from 'lucide-react';
 import { REF2VA_MODEL_SUGGESTIONS, REFERENCE_IMAGE_MODEL_SUGGESTIONS } from '../constants';
@@ -54,7 +55,11 @@ export function StoryboardCard({
   const update = (patch: Partial<StoryboardSettings>) =>
     onUpdateExportSettings({ ...exportSettings, storyboard: { ...settings, ...patch } });
 
-  const problems = useMemo(() => checkStoryboard(run, exportSettings), [run, exportSettings]);
+  const narrative = !!run.treatment?.narrative;
+  const problems = useMemo(() => [
+    ...checkStoryboard(run, exportSettings),
+    ...clips.flatMap(c => c.prompt ? bindingErrors(c).map(msg => `Clip ${c.index} · ${msg}`) : []),
+  ], [run, exportSettings, clips]);
   const preview = useMemo(
     () => (run.treatment && clips.length > 0 ? buildStoryboard(run, clips, exportSettings, styleSettings) : null),
     [run, clips, exportSettings, styleSettings]
@@ -103,15 +108,12 @@ export function StoryboardCard({
             Storyboard with consistent characters (Ref2VA)
           </h2>
           <p className="text-sm text-[#6B655E] dark:text-[#A69F93] mt-0.5">
-            One bundle for a chained queue runner: it draws a reference image of each character the clips show
-            and each location{settings.firstFrames ? ', then the first frame of every clip from those images' : ''}, then
-            makes every clip with MiniMax H3 Ref2VA, given the images of who and where is in it
-            {settings.firstFrames ? ' and starting on its frame' : ''}.
+            The chained queue runner draws the selected references{settings.firstFrames ? ' and opening frames' : ''} before rendering the H3 videos.
           </p>
         </div>
         <HelpPopover
           title="Storyboard export"
-          text="The storyboard uses the resolution and first queue id above, and the run's frame grid, which must be MiniMax H3. A character counts as being in a clip when the clip's prompt names them by tag. A first frame is drawn at the video resolution from the opening of the clip's prompt, before its first camera move, with the same pictures the clip gets; the clip then starts on it, so the still fixes where everything is. The runner pauses after the frames by default so you can set aside or replace bad ones in its gallery. The bundle format is described in docs/storyboard-format.md."
+          text={narrative ? "Each shot uses the references chosen in the visual storyboard. Only shots marked for continuation can use a previous frame." : "The storyboard uses the resolution and first queue id above, and the run's frame grid, which must be MiniMax H3. A character counts as being in a clip when the clip's prompt names them by tag. A first frame is drawn at the video resolution from the opening of the clip's prompt, before its first camera move, with the same pictures the clip gets; the clip then starts on it, so the still fixes where everything is. The runner pauses after the frames by default so you can set aside or replace bad ones in its gallery. The bundle format is described in docs/storyboard-format.md."}
         />
       </div>
 
@@ -203,7 +205,7 @@ export function StoryboardCard({
                 "Write prompts for these reference images: characters are named by their tag and their look is left to their picture (applies to prompts written from now on)",
               ],
             ] as const
-          ).map(([key, text]) => (
+          ).filter(([key]) => !narrative || !['placeContinuity', 'cameraViews', 'writeForReferences'].includes(key)).map(([key, text]) => (
             <label key={key} className="flex items-start gap-3 text-sm text-[#3F3A35] dark:text-[#D9D3C7] min-h-[32px]">
               <input
                 type="checkbox"
@@ -211,7 +213,8 @@ export function StoryboardCard({
                 onChange={(e) => update({ [key]: e.target.checked } as Partial<StoryboardSettings>)}
                 className="mt-0.5 h-5 w-5 shrink-0 accent-[#9A742B] dark:accent-[#C5A059]"
               />
-              <span>{text}</span>
+              <span>{narrative && key === 'continuityFrames' ? 'Use the preceding frame when a shot requests direct continuation' :
+                narrative && key === 'includeLocations' ? 'Include selected location references' : text}</span>
             </label>
           ))}
         </div>
@@ -231,8 +234,7 @@ export function StoryboardCard({
           <div className="flex items-start gap-2.5 rounded-lg border border-[#C5A059]/40 bg-[#C5A059]/10 px-4 py-3 text-sm text-[#5C4518] dark:text-[#DFC180]">
             <Users className="h-5 w-5 shrink-0 mt-0.5" aria-hidden="true" />
             <span>
-              {summary.characterReferences} character and {summary.locationReferences} location reference
-              image{summary.characterReferences + summary.locationReferences === 1 ? '' : 's'},{' '}
+              {summary.characterReferences} character, {summary.locationReferences} location and {summary.objectReferences ?? 0} object references,{' '}
               {summary.firstFrames > 0
                 ? `${summary.firstFrames} first frame${summary.firstFrames === 1 ? '' : 's'}${
                     summary.continuityFrames + summary.placeFrames > 0
@@ -247,7 +249,7 @@ export function StoryboardCard({
                 : ''}
               then {clips.length} clip
               {clips.length === 1 ? '' : 's'}: {summary.clipsWithReferences} with references,{' '}
-              {summary.clipsWithoutReferences} from the prompt alone.
+              {summary.clipsWithoutReferences} without reference sheets.
             </span>
           </div>
         )

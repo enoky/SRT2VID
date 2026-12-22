@@ -1,3 +1,5 @@
+import { editorialGroups } from './narrativeCut';
+import type { NarrativeDraft } from '../types';
 import { FPS } from '../constants';
 import type {
   BrandingSettings,
@@ -45,7 +47,8 @@ export function planCut(
   cutSettings: CutSettings,
   branding: BrandingSettings,
   sceneStarts: number[] = [],
-  placeBreaks: number[] = []
+  placeBreaks: number[] = [],
+  draft?: NarrativeDraft
 ): CutPlanResult {
   const grid = getFrameGrid(cutSettings.frameGrid);
   const gridMinSeconds = grid.minFrames / FPS;
@@ -191,7 +194,7 @@ export function planCut(
   // so merged they lose one of the two. Shorter than the merge length is fine here; the grid minimum is not.
   // A paragraph pause is a breath in the narration: the picture changes there too, on the same terms.
   const placeBreakSet = new Set([...placeBreaks, ...paragraphStarts(cues, cutSettings.paragraphPauseSeconds)]);
-  if (placeBreakSet.size > 0) {
+  if (!draft && placeBreakSet.size > 0) {
     const split: CueSlot[][] = [];
     for (const stretch of stretches) {
       let start = 0;
@@ -347,6 +350,27 @@ export function planCut(
     }
   }
 
+  // The last clip may have reached its ceiling before it could repay
+  // earlier rounding. Extend the latest available story clip on-grid.
+  if (draft && cutSettings.correctDrift && drift < -1e-6) {
+    let missing = Math.ceil(-drift * FPS - 1e-6);
+    for (let i = clips.length - 1; i >= 0 && missing > 0; i--) {
+      const c = clips[i];
+      if (c.brandSlot) continue;
+      const added = Math.min(maxFramesAllowed - c.frames, Math.ceil(missing / grid.step) * grid.step);
+      c.frames += added;
+      missing -= added;
+    }
+    drift = peakDriftSeconds = timelineCursor = 0;
+    for (const c of clips) {
+      c.actualSeconds = c.frames / FPS;
+      c.timelineIn = timelineCursor;
+      c.timelineOut = timelineCursor += c.actualSeconds;
+      c.deltaSeconds = c.actualSeconds - c.targetSeconds;
+      c.driftAfter = drift += c.deltaSeconds;
+      peakDriftSeconds = Math.max(peakDriftSeconds, Math.abs(drift));
+    }
+  }
   const totalFrames = clips.reduce((sum, c) => sum + c.frames, 0);
   const totalSeconds = totalFrames / FPS;
   const narrationSeconds = slots.reduce((sum, s) => sum + s.slotDuration, 0);

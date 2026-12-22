@@ -15,7 +15,7 @@ import type {
   VisualWorldMode,
 } from './types';
 
-export const SETTINGS_SCHEMA_VERSION = 7;
+export const SETTINGS_SCHEMA_VERSION = 8;
 
 /** Every kind of place, as Gemini may answer it. A record, so a kind added to LocationKind must be listed here too. */
 const LOCATION_KIND_SET: Record<LocationKind, true> = { story: true, symbolic: true, emblem: true };

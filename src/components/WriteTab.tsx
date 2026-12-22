@@ -1,3 +1,5 @@
+import { VisualStoryboard } from './VisualStoryboard';
+import type { ShotPlan } from '../types';
 import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
@@ -25,6 +27,7 @@ interface WriteTabProps {
   runningLabel: string;
   onGoToSetup: () => void;
   onWriteTreatment: () => void;
+  onShot: (index: number, update: ShotPlan | string) => void;
   onWritePrompts: () => void;
   onStop: () => void;
   onResetUnedited: () => void;
@@ -44,6 +47,7 @@ export function WriteTab({
   runningLabel,
   onGoToSetup,
   onWriteTreatment,
+  onShot,
   onWritePrompts,
   onStop,
   onResetUnedited,
@@ -61,7 +65,7 @@ export function WriteTab({
   }>({ kind: 'idle', message: '' });
 
   useEffect(() => {
-    if (run?.treatment) {
+    if (run?.treatment && !run.treatment.narrative) {
       setTreatmentDraft(serializeTreatment(run.treatment));
     } else {
       setTreatmentDraft('');
@@ -69,7 +73,7 @@ export function WriteTab({
   }, [run?.id, run?.treatment]);
 
   const treatmentWarnings = useMemo(
-    () => (run?.treatment ? [...poseTagWarnings(run.treatment.characters), ...standInWarnings(run.treatment), ...placeShareWarnings(run.treatment)] : []),
+    () => (run?.treatment && !run.treatment.narrative ? [...poseTagWarnings(run.treatment.characters), ...standInWarnings(run.treatment), ...placeShareWarnings(run.treatment)] : []),
     [run?.treatment]
   );
 
@@ -99,6 +103,11 @@ export function WriteTab({
     );
   }
 
+  const narrative = run.cutSettings.frameGrid === 'minimax_h3' && run.cutSettings.h3Director === 'narrative';
+  const remaining = clips.filter(c => !c.brandSlot && c.source !== 'manual' && !c.prompt).length;
+  const reviewOnly = clips.filter(c => c.shot && c.source === 'ai' && !c.review).length;
+  const planningCalls = run.treatment ? 0 : Number(!run.planning) +
+    Math.ceil((run.cues.length - (run.planning?.beats.length ?? 0)) / 32) + 1;
   const totalClips = clips.length;
   const doneClips = clips.filter((c) => c.prompt.trim().length > 0 && c.status !== 'failed').length;
   const errorClips = clips.filter(
@@ -143,7 +152,7 @@ export function WriteTab({
               Director Pipeline · {run.name}
             </h2>
             <p className="text-sm text-[#6B655E] dark:text-[#A69F93] mt-0.5">
-              Plan the look, line images, and scenes, then write and check all clip prompts in parallel.
+              {narrative ? 'Plan the story, review visual ideas and write MiniMax H3 prompts. Each batch is checked against the narration.' : 'Plan the look, line images, and scenes, then write and check all clip prompts in parallel.'}
             </p>
           </div>
           <HelpPopover
@@ -156,12 +165,12 @@ export function WriteTab({
         <div className="flex flex-wrap gap-2.5">
           <button
             type="button"
-            disabled={isRunning}
+            disabled={isRunning || Boolean(narrative && run.treatment)}
             onClick={onWriteTreatment}
             className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-lg border border-[#C5A059]/60 bg-[#C5A059]/10 hover:bg-[#C5A059]/20 disabled:opacity-50 px-4 py-2.5 text-sm font-medium text-[#7A5B1F] dark:text-[#DFC180] transition-colors whitespace-nowrap shrink-0"
           >
             <FileText className="h-4 w-4" aria-hidden="true" />
-            Write the treatment
+            {narrative ? (run.planning ? 'Resume storyboard' : 'Plan storyboard') : 'Write the treatment'}
           </button>
 
           <button
@@ -311,6 +320,10 @@ export function WriteTab({
           </div>
         )}
 
+        {narrative && <p className="mt-3 text-xs opacity-80">
+          {run.usage.calls} Gemini calls so far. About {planningCalls + Math.ceil(remaining / 5) + Math.ceil((remaining + reviewOnly) / 5)} more
+          {' '}before optional repairs. Each repair round adds a write and review call per flagged batch.
+        </p>}
         {/* Usage line */}
         <div className="mt-4 pt-3.5 border-t border-[#EAE5DA] dark:border-[#26232C] flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm font-mono-tabular text-[#57534E] dark:text-[#B8B0A3]">
           <span>Usage:</span>
@@ -326,7 +339,11 @@ export function WriteTab({
         </div>
       </section>
 
-      {/* Editable Treatment Card */}
+      {narrative ? run.treatment?.narrative ? (
+        <VisualStoryboard run={run} clips={clips} busy={isRunning} onShot={onShot} />
+      ) : run.planning ? (
+        <p className="text-sm">Outline and {run.planning.beats.length} visual ideas saved. <button disabled={isRunning} className="underline" onClick={onClearTreatment}>Restart planning</button></p>
+      ) : null : (
       <section className="rounded-xl border border-[#DDD7CB] dark:border-[#2A2730] bg-white dark:bg-[#19171D] p-5 sm:p-6">
         <div className="flex items-start justify-between gap-3 mb-4">
           <div>
@@ -419,6 +436,8 @@ export function WriteTab({
           </button>
         </div>
       </section>
+
+      )}
 
       {/* Live Log Card */}
       <section className="rounded-xl border border-[#DDD7CB] dark:border-[#2A2730] bg-white dark:bg-[#19171D] p-5 sm:p-6">

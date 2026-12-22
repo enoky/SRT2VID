@@ -1126,7 +1126,7 @@ test('Everyday Hermetics & LTX 2.5 defaults and non-destructive settings migrati
   const exportWith = (referenceModelType: string) => ({ ...DEFAULT_EXPORT_SETTINGS, storyboard: storyboard(referenceModelType) });
   const moved = migrateLoadedSettings({ settingsSchemaVersion: 2, export: exportWith('minimax_h3_image') });
   assert.equal(moved.export.storyboard?.referenceModelType, 'minimax_h3_image_pruned');
-  assert.equal(moved.settingsSchemaVersion, 7);
+  assert.equal(moved.settingsSchemaVersion, 8);
   const kept = migrateLoadedSettings({ settingsSchemaVersion: 2, export: exportWith('flux2_klein_9b') });
   assert.equal(kept.export.storyboard?.referenceModelType, 'flux2_klein_9b');
   const chosen = migrateLoadedSettings({ settingsSchemaVersion: 3, export: exportWith('minimax_h3_image') });
@@ -1436,7 +1436,7 @@ test('Storyboard export binds recurring characters and locations to Ref2VA refer
   assert.match(weaver, /\n<Subject 2> is the place shown in <Picture 2>: Stone courtyard\./);
   // No planned images here, so the summary is the shot's first sentence (never the whole scene's idea).
   assert.match(weaver, /\nsummary:\n\[reference generation\] Wide frame of the stone courtyard as <Subject 1> threads silver yarn through a wooden loom\.\n/);
-  assert.match(weaver, /\n\[Shot 1\] Wide frame of the stone courtyard as <Subject 1> threads silver yarn.* Soft graphite lines\.\n/);
+  assert.match(weaver, /\nSoft graphite lines\.\n\[Shot 1\] Wide frame of the stone courtyard as <Subject 1> threads silver yarn/);
   assert.match(weaver, /\noverall_soundscape: soft clack of the loom, no music, no speech\.\nnon_diegetic_music: N\/A$/);
 
   const rainTask = video.tasks[clips.findIndex((c) => c.index === storyIndexes[1])];
@@ -1549,8 +1549,8 @@ test("Storyboard and shot writer follow each line's planned image: its place, it
     ['@char_C5', '@loc_L3'],
   ]);
   const climb = String(video.tasks[2].params.prompt);
-  assert.match(climb, /\nsummary:\n\[reference generation\] <Subject 1> climbing the Mountain Path above the clouds\.\n/);
-  assert.match(climb, /\[Shot 1\] Low angle as <Subject 1> climbs a limestone trail\./);
+  assert.match(climb, /\nsummary:\n\[keyframe completion \+ reference generation\] Begin with <Picture 1>\. <Subject 1> climbing the Mountain Path above the clouds\.\n/);
+  assert.match(climb, /\[Shot 1\] The shot begins from <Picture 1>\. Low angle as <Subject 1> climbs a limestone trail\./);
   assert.equal(/\b[CL]\d+\b/.test(climb), false, 'no raw IDs reach the model');
 });
 
@@ -3086,7 +3086,7 @@ test('First frames: the writer gives each clip a still frame and a motion, and a
   const bundle = buildStoryboard(run, one, DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS).storyboard;
   assert.match(String(stageOf(bundle, 'frames').tasks[0].params.prompt), new RegExp(`opening moment of a film shot\\. ${still(story[0].index).slice(0, 40)}`));
   const videoPrompt = String(stageOf(bundle, 'video').tasks[0].params.prompt);
-  assert.match(videoPrompt, /\[Shot 1\] Hands feed birch log/);
+  assert.match(videoPrompt, /\[Shot 1\] The shot begins from <Picture 1>\. Hands feed birch log/);
   assert.doesNotMatch(videoPrompt, /stack of birch logs in the left foreground/);
   assert.equal(shotPrompt(story[0]), `${still(story[0].index)} ${motion(story[0].index)}`);
   assert.equal(writesFirstFrames(run, DEFAULT_EXPORT_SETTINGS), true);
@@ -3269,11 +3269,12 @@ test('A clip with only its start frame (no cast, no place) gets the structured p
   assert.equal(clip.params.video_prompt_type, '');
   assert.equal(summary.clipsWithReferences, 0);
   const prompt = String(clip.params.prompt);
-  assert.match(prompt, /^subject_definitions:\n<Picture 1> is the first frame of \[Shot 1\]: the video opens exactly on it/);
-  assert.match(prompt, /\nsummary:\n\[reference generation\] Rainwater surges down a curb into an iron drain\.\n/);
-  assert.match(prompt, /\ndetailed_description:\n\[Shot 1\] Rainwater surges down the curb/);
+  assert.match(prompt, /^subject_definitions:\n<Picture 1> is the first frame of \[Shot 1\] at 0\.00 seconds/);
+  assert.match(prompt, /\nsummary:\n\[keyframe completion\] Begin with <Picture 1>\. Rainwater surges down a curb into an iron drain\.\n/);
+  assert.match(prompt, /\ndetailed_description:\n[^\n]+\n\[Shot 1\] The shot begins from <Picture 1>\. Rainwater surges down the curb/);
   assert.match(prompt, /\noverall_soundscape: Quiet natural ambience of the setting, no speech, no dialogue\.\nnon_diegetic_music: N\/A$/);
-  assert.doesNotMatch(prompt, /retention_analysis|<Subject/);
+  assert.match(prompt, /\nretention_analysis:\n<Picture 1> \(\[Shot 1\] first frame\): fully_preserved/);
+  assert.doesNotMatch(prompt, /<Subject/);
 });
 
 test('The treatment moves images out of a crowded symbolic place before the scenes, and tells each chunk the tally', async () => {

@@ -1,3 +1,5 @@
+import { newRunSettings, parseWordTimes } from '../utils/narrativeCut';
+import type { WordTime } from '../types';
 import { useRef, useState, type ChangeEvent } from 'react';
 import {
   CheckCircle2,
@@ -49,6 +51,7 @@ interface SetupTabProps {
     name: string;
     srtFileName: string;
     parsed: SrtParseResult;
+    wordTimes?: WordTime[];
   }) => void;
   onOpenRun: (runId: string) => void;
   onDeleteRun: (runId: string) => void;
@@ -87,6 +90,7 @@ export function SetupTab({
     overloaded?: boolean;
   }>({ state: 'idle', message: '' });
 
+  const [wordTimes, setWordTimes] = useState<WordTime[]>();
   const [srtText, setSrtText] = useState('');
   const [srtFileName, setSrtFileName] = useState('');
   const [runName, setRunName] = useState('');
@@ -198,6 +202,7 @@ export function SetupTab({
       const buffer = await file.arrayBuffer();
       const decoded = decodeSrtBytes(new Uint8Array(buffer));
       const parsed = parseSrt(decoded.text, decoded.encoding, decoded.hadBom);
+      setWordTimes(undefined);
       setSrtText(decoded.text);
       setSrtFileName(file.name);
       if (!runName.trim()) {
@@ -215,6 +220,7 @@ export function SetupTab({
   };
 
   const handleSrtTextChange = (value: string) => {
+    setWordTimes(undefined);
     setSrtText(value);
     setNarrationError('');
     if (!value.trim()) {
@@ -227,6 +233,8 @@ export function SetupTab({
     setCutPreview(null);
   };
 
+  const selected = newRunSettings(settings);
+  const narrative = selected.cut.frameGrid === 'minimax_h3' && selected.cut.h3Director === 'narrative';
   const activeGrid = getFrameGrid(settings.cut.frameGrid);
 
   const handleFrameGridChange = (id: FrameGridId) => {
@@ -236,12 +244,13 @@ export function SetupTab({
 
   const handleLoadSample = () => {
     setNarrationError('');
+    setWordTimes(undefined);
     setSrtText(SAMPLE_SRT_20);
     setSrtFileName('prague_alchemy_sample.srt');
     setRunName('Prague Alchemy Sample');
     const parsed = parseSrt(SAMPLE_SRT_20, 'utf-8', false);
     setParsedSrt(parsed);
-    const preview = planCut(parsed.cues, settings.cut, settings.branding);
+    const preview = planCut(parsed.cues, selected.cut, selected.branding);
     setCutPreview(preview);
   };
 
@@ -253,7 +262,7 @@ export function SetupTab({
     }
     setNarrationError('');
     setParsedSrt(parsed);
-    const preview = planCut(parsed.cues, settings.cut, settings.branding);
+    const preview = planCut(parsed.cues, selected.cut, selected.branding);
     setCutPreview(preview);
   };
 
@@ -273,6 +282,7 @@ export function SetupTab({
       name: finalName,
       srtFileName: finalFileName,
       parsed,
+      wordTimes: narrative ? wordTimes : undefined,
     });
   };
 
@@ -436,6 +446,43 @@ export function SetupTab({
               </p>
             </div>
 
+            {activeGrid.id === 'minimax_h3' && (
+              <div className="sm:col-span-2 space-y-3 rounded-lg border border-[#C5A059]/40 p-4 text-sm">
+                <label className="flex flex-wrap gap-3 items-center font-medium">H3 director
+                  <select className="rounded-md border border-stone-500/40 bg-white dark:bg-[#19171D] px-3 py-2"
+                    value={selected.cut.h3Director}
+                    onChange={e => onUpdateSettings({ ...settings, cut: { ...settings.cut, h3Director: e.target.value === 'legacy' ? 'legacy' : 'narrative' } })}>
+                    <option value="narrative">Narrative · script-driven visuals</option>
+                    <option value="legacy">Legacy · location-led scenes</option>
+                  </select>
+                </label>
+                {narrative && <>
+                  <p>Plan the whole story, refine the cut, then write and review each shot. The initial cut is a preview.</p>
+                  <label className="flex flex-wrap gap-3 items-center">Video description
+                    <select className="rounded-md border border-stone-500/40 bg-white dark:bg-[#19171D] px-3 py-2"
+                      value={selected.cut.h3Detail} onChange={e => onUpdateSettings({ ...settings, cut: { ...settings.cut, h3Detail: e.target.value === 'compact' ? 'compact' : 'full' } })}>
+                      <option value="full">Full · 350–500 words</option>
+                      <option value="compact">Compact · 100–160 words</option>
+                    </select>
+                  </label>
+                  <label className="block">SubGen .words.json · optional for precise reveals
+                    <input type="file" accept=".json" className="block max-w-full mt-2 file:cursor-pointer file:mr-3 file:rounded file:bg-[#C5A059]/20 file:px-3 file:py-2"
+                      onChange={async e => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        setWordTimes(undefined);
+                        if (!file) return;
+                        try {
+                          setWordTimes(parseWordTimes(await file.text()));
+                          setNarrationError('');
+                        } catch { setNarrationError('Could not read aligned words. Using SRT timing.'); }
+                      }} />
+                  </label>
+                  {wordTimes && <p>{wordTimes.length} aligned words loaded. <button type="button" className="underline" onClick={() => setWordTimes(undefined)}>Remove</button></p>}
+                </>}
+              </div>
+            )}
+
             <div>
               <label
                 htmlFor="cut-merge-min"
@@ -551,10 +598,9 @@ export function SetupTab({
                 className="w-full min-h-[44px] rounded-lg border border-[#D4CEC2] dark:border-[#34303B] bg-[#FAF8F4] dark:bg-[#121116] px-3.5 py-2 text-sm font-mono-tabular text-[#1C1917] dark:text-[#EDE8DF]"
               />
               <p id="cut-paragraph-pause-hint" className="text-xs text-[#78716C] dark:text-[#A69F93] mt-1.5">
-                A gap at least this long between two subtitles marks a new paragraph of the script. The picture
-                changes there: no clip runs across it when both sides are long enough to render, and scenes start
-                there. Give your TTS a pause between paragraphs (Chatterbox: "Pause Between Paragraphs", about
-                0.9 s); after SubGen's retiming it shows as a gap of about 0.5 s. 0 turns this off.
+                {narrative ? 'The director prefers cuts at paragraph pauses when the idea also changes.' :
+                  'The cut splits at paragraph pauses when both sides can be rendered.'}
+                {' '}A 0.9 s paragraph pause in Chatterbox leaves about 0.5 s after SubGen retiming. Set 0 to turn this off.
                 {parsedSrt && (settings.cut.paragraphPauseSeconds ?? 0) > 0 && (
                   <>
                     {' '}
@@ -882,7 +928,7 @@ export function SetupTab({
           <div className="pt-4 mt-2 border-t border-[#EAE5DA] dark:border-[#26232C] space-y-4">
             <div>
               <h3 className="text-base font-semibold text-[#1C1917] dark:text-[#F2EDE4]">
-                Creative Direction (LTX 2.5 B-Roll)
+                Creative direction · {activeGrid.label} B-roll
               </h3>
               <p className="text-xs sm:text-sm text-[#6B655E] dark:text-[#A69F93] mt-0.5">
                 Steer the visual world, symbolic boldness, and YouTube opening hooks. The defaults mix grounded daily life with bold symbolic shots from the old books.
@@ -1027,11 +1073,13 @@ export function SetupTab({
         <label className="flex items-center gap-3 min-h-[44px] cursor-pointer select-none mb-4">
           <input
             type="checkbox"
-            checked={settings.branding.enabled}
+            checked={selected.branding.enabled}
             onChange={(e) =>
               onUpdateSettings({
                 ...settings,
-                branding: { ...settings.branding, enabled: e.target.checked },
+                ...(activeGrid.id === 'minimax_h3'
+                  ? { cut: { ...settings.cut, h3Branding: e.target.checked } }
+                  : { branding: { ...settings.branding, enabled: e.target.checked } }),
               })
             }
             className="h-5 w-5 accent-[#C5A059] rounded"
@@ -1041,7 +1089,7 @@ export function SetupTab({
           </span>
         </label>
 
-        {settings.branding.enabled && (
+        {selected.branding.enabled && (
           <div className="space-y-6 pt-2 border-t border-[#EAE5DA] dark:border-[#26232C]">
             {(['intro', 'outro'] as const).map((section) => {
               const items = settings.branding[section];

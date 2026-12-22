@@ -1,3 +1,4 @@
+import { bindingErrors } from '../utils/h3';
 import { useMemo, useState } from 'react';
 import {
   AlertCircle,
@@ -112,6 +113,11 @@ export function ExportTab({
   const generateFiles = (force: boolean) => {
     if (clips.length === 0) {
       setExportMessage({ kind: 'error', text: 'There are no clips in this run to export.' });
+      return;
+    }
+    const invalid = clips.find(c => c.shot && bindingErrors(c).length);
+    if (invalid) {
+      setExportMessage({ kind: 'error', text: `Clip ${invalid.index} · ${bindingErrors(invalid)[0]}` });
       return;
     }
     if (!force && gridMismatch) {

@@ -76,6 +76,7 @@ export interface FrameToCheck {
   /** Its stage: a reference picture (a character sheet or a place) or a place's view is checked against its prompt. */
   stage: CheckedStage;
   narration: string;
+  purpose?: string;
   prompt: string;
   pictures: FramePicture[];
 }
@@ -98,6 +99,7 @@ export function picturesToCheck(storyboard: Storyboard, stages: CheckedStage[] =
       label: task.label,
       stage: name,
       narration: task.narration ?? '',
+      ...(task.purpose ? { purpose: task.purpose } : {}),
       prompt: typeof task.params.prompt === 'string' ? task.params.prompt : '',
       pictures: placeholderKeys(task.params.image_refs).map((key) => ({
         key,
@@ -217,10 +219,10 @@ export const FRAME_CHECK_SYSTEM = [
 export function frameCheckPrompt(frame: FrameToCheck, sentKeys: Set<string>): string {
   const lines: string[] = [];
   const reference = frame.stage !== 'frames';
-  const what = reference ? (frame.key.startsWith('char_') ? 'character sheet' : 'place picture') : 'frame';
+  const what = reference ? (frame.key.startsWith('char_') ? 'character sheet' : frame.key.startsWith('obj_') ? 'object study' : 'place picture') : 'frame';
   if (reference) {
     lines.push(
-      `This is a reference picture, not a frame: a ${what} (${frame.label}). Every frame of this ${frame.key.startsWith('char_') ? 'person' : 'place'} copies it, so check it against its prompt alone.`
+      `This is a reference picture, not a frame: a ${what} (${frame.label}). Every frame of this ${frame.key.startsWith('char_') ? 'person' : frame.key.startsWith('obj_') ? 'object' : 'place'} copies it, so check it against its prompt alone.`
     );
   }
   let image = 0;
@@ -235,6 +237,7 @@ export function frameCheckPrompt(frame: FrameToCheck, sentKeys: Set<string>): st
   }
   lines.push(`The ${what} to check is image ${image + 1}, the last image above.`);
   lines.push('', `The ${what}'s prompt:\n${frame.prompt}`);
+  if (frame.purpose) lines.push(`Narrative purpose: ${frame.purpose}. Check whether the still sets up this idea. Flag an unrelated or contradictory image as a prompt problem. Allow symbolic representation, intentional stillness and reveals that only happen later.`);
   if (frame.narration) lines.push('', `The narration over this shot (for context only): ${frame.narration}`);
   return lines.join('\n');
 }

@@ -1,3 +1,4 @@
+import { bindAssets, compileBase } from './h3';
 import { FPS } from '../constants';
 import type {
   ClipRecord,
@@ -175,7 +176,12 @@ export function buildQueueJson(
 
   return clips.map((clip, i) => {
     const queueId = queueIds?.[i] ?? startId + i;
-    const finalPrompt = assembleFinalPrompt(shotPrompt(clip), style, loras);
+    const base = exportSettings.modelType.trim().startsWith('minimax_h3_fl2va');
+    const raw = shotPrompt(clip);
+    const audio = base ? raw.match(/\bAudio:\s*(.*)$/i) : null;
+    const whole = assembleFinalPrompt(audio ? raw.slice(0, audio.index) : raw, style, loras);
+    const finalPrompt = base ? compileBase(clip, whole, style.sound ? clip.ambience ?? audio?.[1] : '') :
+      clip.shot ? bindAssets(whole, clip.shot.references) : whole;
     const params: WanGPQueueEntry['params'] = {
       model_type: exportSettings.modelType.trim() || 'ltx2_22B_distilled_1_1',
       settings_version: Number(exportSettings.settingsVersion) || 2.83,
@@ -214,6 +220,14 @@ export function buildBrandingOnlyQueueJson(
 }
 
 export interface ManifestClipRow {
+  shot_plan?: ClipRecord['shot'];
+  review?: ClipRecord['review'];
+  concept?: string;
+  purpose?: string;
+  second_prompt?: string;
+  cut_at_seconds?: string;
+  review_score?: string;
+  references?: string;
   render_order: number;
   queue_id: number;
   cue: number;
@@ -266,6 +280,12 @@ export function buildManifestJson(
   const totalSeconds = totalFrames / FPS;
 
   const rows: ManifestClipRow[] = clips.map((clip, i) => ({
+    ...(clip.shot ? {
+      shot_plan: clip.shot, review: clip.review,
+      concept: clip.shot.concept, purpose: clip.shot.purpose,
+      second_prompt: clip.secondPrompt ?? '', cut_at_seconds: String(clip.shot.cut?.seconds ?? ''),
+      review_score: String(clip.review?.score ?? ''), references: clip.shot.references.map(a => a.id).join(' '),
+    } : {}),
     render_order: clip.index,
     queue_id: startId + i,
     cue: clip.firstCue,
@@ -293,7 +313,8 @@ export function buildManifestJson(
   const storyRows = clips.filter((c) => c.source !== 'brand' && c.prompt.trim());
 
   return {
-    generated_by: 'LTX Prompt Queue',
+    ...(run.treatment?.narrative ? { narrative: run.treatment.narrative } : {}),
+    generated_by: 'SRT2VID',
     srt_file_name: run.srtFileName,
     model_type: exportSettings.modelType,
     resolution: exportSettings.resolution,
@@ -330,7 +351,7 @@ function escapeCsvCell(value: string | number): string {
 }
 
 export function buildManifestCsv(rows: ManifestClipRow[]): string {
-  const headers: Array<keyof ManifestClipRow> = [
+  const headers: Array<Exclude<keyof ManifestClipRow, 'shot_plan' | 'review'>> = [
     'render_order',
     'queue_id',
     'cue',
@@ -355,9 +376,10 @@ export function buildManifestCsv(rows: ManifestClipRow[]): string {
     'narration',
   ];
 
+  if (rows.some(r => r.concept)) headers.push('concept', 'purpose', 'second_prompt', 'cut_at_seconds', 'review_score', 'references');
   const lines = [
     headers.join(','),
-    ...rows.map((row) => headers.map((h) => escapeCsvCell(row[h])).join(',')),
+    ...rows.map((row) => headers.map((h) => escapeCsvCell(row[h] ?? '')).join(',')),
   ];
 
   // UTF-8 BOM for spreadsheet apps

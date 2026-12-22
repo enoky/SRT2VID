@@ -1,3 +1,5 @@
+import { planNarrative } from './narrative';
+import { checkDirected, writeDirected } from './directedShots';
 import { SYSTEM_IMAGES, SYSTEM_LOOK, SYSTEM_MORE_PLACES, SYSTEM_PLACE_KINDS, SYSTEM_PLACE_LAYOUTS, SYSTEM_SCENES, forVideoModel, shotsSystemPrompt } from '../constants';
 import type {
   AskJsonFn,
@@ -437,10 +439,12 @@ export async function runWriteTreatment(params: {
   modelSettings: ModelSettings;
   askJson: AskJsonFn;
   onLog: (level: 'info' | 'warn' | 'error', message: string) => void;
+  onCheckpoint?: (draft: import('../types').NarrativeDraft) => Promise<void>;
   onProgress?: (detail: string) => void;
   signal?: AbortSignal;
 }): Promise<WriteTreatmentResult> {
   const { run, clips, modelSettings, askJson, onLog, onProgress, signal } = params;
+  if (run.cutSettings.frameGrid === 'minimax_h3' && run.cutSettings.h3Director === 'narrative') return planNarrative(params);
   const storyCues = getStoryCues(run.cues, run.brandingApplied, run.introCueEnd, run.outroCueStart);
   // The planners are told which video model renders the run's clips.
   const grid = run.cutSettings.frameGrid;
@@ -1115,6 +1119,7 @@ export function withIntroductions(treatment: Treatment, clips: ClipRecord[]): Tr
 }
 
 export function recheckAllClips(clips: ClipRecord[], treatment: Treatment | null): ClipRecord[] {
+  if (treatment?.narrative) return clips.map(checkDirected);
   const styleFixed = treatment?.styleFixed ?? '';
   const scenes = treatment?.scenes ?? [];
   const characters = treatment?.characters ?? [];
@@ -1310,6 +1315,7 @@ export async function runWritePrompts(params: {
   /** The run's frame grid: the writer is told which video model renders the clips. */
   frameGrid?: FrameGridId;
 }): Promise<{ clips: ClipRecord[]; stoppedByCap: boolean; aborted: boolean }> {
+  if (params.treatment.narrative) return writeDirected(params);
   const { modelSettings, askJson, onSceneComplete, onLog, signal, appearanceFromReferences, firstFrames, cameraViews } = params;
   const treatment = withIntroductions(params.treatment, params.clips);
   const workingClips = assignSceneNumbers(
@@ -1467,6 +1473,7 @@ export async function runRepairFlagged(params: {
   cameraViews?: boolean;
   frameGrid?: FrameGridId;
 }): Promise<{ clips: ClipRecord[]; asked: number; improved: number; left: number; scenes: number; stoppedByCap: boolean; aborted: boolean }> {
+  if (params.treatment.narrative) return writeDirected(params, 'repair');
   const { modelSettings, askJson, onSceneComplete, onLog, signal, appearanceFromReferences, firstFrames, cameraViews } = params;
   const treatment = withIntroductions(params.treatment, params.clips);
   // Start from a fresh check, so the repair answers today's rules and the clips as they are now.
@@ -1543,6 +1550,9 @@ export async function runRegenerateSingleClip(params: {
   /** The run's frame grid: the writer is told which video model renders the clips. */
   frameGrid?: FrameGridId;
 }): Promise<ClipRecord[]> {
+  if (params.treatment.narrative) {
+    return (await writeDirected({ ...params, clips: params.allClips, onSceneComplete: () => {} }, params.targetClipIndex)).clips;
+  }
   const { allClips, targetClipIndex, modelSettings, askJson, onLog, signal, appearanceFromReferences, firstFrames, cameraViews } = params;
   const treatment = withIntroductions(params.treatment, allClips);
   const target = allClips.find((c) => c.index === targetClipIndex);

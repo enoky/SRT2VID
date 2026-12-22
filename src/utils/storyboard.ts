@@ -1,3 +1,5 @@
+import { assetKey, compileReference, directedVideo, directedFrame, token } from './h3';
+import type { VisualAsset } from '../types';
 /**
  * Builds the storyboard bundle for a chained WanGP queue runner: a first stage of reference images
  * (one per character seen in more than one clip or marked recurring, and per location), then, in first-frame
@@ -53,7 +55,6 @@ export const STORYBOARD_VERSION = 2;
 export const STORYBOARD_FILE = 'storyboard.json';
 export { MAX_CHARACTERS_PER_CLIP, charactersInClip } from './clipCharacters';
 
-const SILENT_SOUNDSCAPE = 'Quiet natural ambience of the setting, no speech, no dialogue.';
 
 export interface StoryboardTask {
   /** Unique across the whole storyboard; file-name safe. The runner names the task's result after it. */
@@ -61,6 +62,7 @@ export interface StoryboardTask {
   label: string;
   /** Frame and video tasks: the clip's narration, for the runner's captions while the frames are checked. */
   narration?: string;
+  purpose?: string;
   /** Video tasks only: the queue id the manifest gives this clip. */
   queue_id?: number;
   params: Record<string, unknown>;
@@ -83,6 +85,7 @@ export interface Storyboard {
 }
 
 export interface StoryboardSummary {
+  objectReferences?: number;
   characterReferences: number;
   locationReferences: number;
   clipsWithReferences: number;
@@ -267,17 +270,13 @@ export function buildRef2vaPrompt(
   subjects: Subject[],
   clipIdea: string,
   audio: string,
-  startFrame = false
+  startFrame = false,
+  style = ''
 ): string {
   const definitions: string[] = [];
   const retention: string[] = [];
   // A start image comes before the references: it is <Picture 1> and the subjects' pictures follow it.
   const offset = startFrame ? 1 : 0;
-  if (startFrame) {
-    definitions.push(
-      '<Picture 1> is the first frame of [Shot 1]: the video opens exactly on it, keeping its layout, camera angle, people, objects and light, and moves on from there.'
-    );
-  }
   subjects.forEach((subject, i) => {
     const label = `<Subject ${i + 1}>`;
     const picture = `<Picture ${i + 1 + offset}>`;
@@ -304,18 +303,7 @@ export function buildRef2vaPrompt(
   const bound = bindTags(description, subjects).replace(/\s*\n+\s*/g, ' ').trim();
   // What this clip shows (its planned images), never the whole scene's idea: the model reads it as this shot.
   const summary = firstSentence(bindTags(clipIdea, subjects), 400) || firstSentence(bound);
-  return [
-    'subject_definitions:',
-    ...definitions,
-    'summary:',
-    `[reference generation] ${summary}`,
-    // With no reference pictures (only a start frame) there is nothing to retain.
-    ...(retention.length > 0 ? ['retention_analysis:', ...retention] : []),
-    'detailed_description:',
-    `[Shot 1] ${bound}`,
-    `overall_soundscape: ${audio.trim() || SILENT_SOUNDSCAPE}`,
-    'non_diegetic_music: N/A',
-  ].join('\n');
+  return compileReference({ definitions, retention, summary, style, first: bound, start: startFrame, audio });
 }
 
 function treatmentStyle(treatment: Treatment, style: StyleSettings): string {
@@ -919,6 +907,7 @@ export function buildStoryboard(
   const locationsById = new Map(treatment.locations.map((l) => [l.id, l]));
   const exactText = (text: string) => withoutDoubledWords(withExactTags(text, treatment.characters));
 
+  const usedAssets = new Map<string, VisualAsset>();
   const usedCharacters = new Map<string, TreatmentCharacter>();
   const usedLocations = new Map<string, TreatmentLocation>();
   const usedViews = new Map<string, { location: TreatmentLocation; view: LocationView }>();
@@ -930,6 +919,7 @@ export function buildStoryboard(
   const plans = clips.map((clip) => {
     const isBrand = clip.brandSlot !== undefined || clip.source === 'brand';
     const scene = isBrand ? undefined : sceneOfClip(clip, treatment);
+    if (clip.shot) return { scene, beats: [], characters: [], location: undefined, placeNamed: false };
     const beats: ClipBeat[] = isBrand ? [] : clipBeats(clip, treatment, scene);
     const setting = isBrand ? undefined : locationsById.get(clipSettingFor(clip, treatment, scene, beats) || '');
     // People whose lines are set in another place are not expected in this clip.
@@ -1001,6 +991,55 @@ export function buildStoryboard(
     const isBrand = clip.brandSlot !== undefined || clip.source === 'brand';
     // An intro or outro clip keeps its own plain prompt; every story clip opens on a frame drawn for it.
     const startFrame = settings.firstFrames && !isBrand && Boolean(clip.prompt.trim());
+    if (clip.shot && !isBrand) {
+      const refs = clip.shot.references.filter(a => settings.includeLocations || a.kind !== 'location');
+      for (const a of refs) usedAssets.set(a.id, a);
+      const refKeys = (items: VisualAsset[]) => items.map(a => '@' + assetKey(a));
+      const shotStyle = (line: string, text: string) => styleForLight(placeStyle(line, undefined,
+        refs.some(a => a.kind === 'character' && text.includes(token(a)))), text);
+      const styleLine = assembleFinalPrompt(shotStyle(style.line.trim() || visualStyle,
+        [clip.framePrompt, clip.prompt, clip.secondPrompt].join(' ')) || 'Clear, deliberate framing.', { ...style, line: '' }, loras);
+      const prompt = directedVideo(clip, refs, startFrame, styleLine);
+      const params: Record<string, unknown> = {
+        model_type: settings.videoModelType.trim(), settings_version: settingsVersion, prompt,
+        video_length: clip.frames, resolution: exportSettings.resolution.trim(),
+        video_prompt_type: refs.length ? 'I' : '',
+      };
+      if (loras.length) {
+        params.activated_loras = loras.map(l => l.file);
+        params.loras_multipliers = loras.map(l => l.strength).join(' ');
+      }
+      if (refs.length) {
+        params.image_refs = refKeys(refs);
+        withRefs++;
+      }
+      const meta = { narration: narrationOf(clip), purpose: clip.shot.purpose };
+      if (startFrame) {
+        const key = frameKey(queueId);
+        // A reveal's subject must never leak into the opening picture.
+        const opening = refs.filter(a => clip.framePrompt?.includes(token(a)));
+        const images = refKeys(opening);
+        const previous = clips[i - 1];
+        const carry = Boolean(settings.continuityFrames && clip.shot.continuity === 'continue' &&
+          previous?.shot && !previous.shot.cut && frameTasks.at(-1)?.key === frameKey(queueId - 1));
+        if (carry) {
+          images.push('@' + frameKey(queueId - 1));
+          continuityFrames++;
+        }
+        frameTasks.push({
+          key, label: `First frame of clip ${clip.index} (cues ${clip.firstCue}-${clip.lastCue})`, ...meta,
+          params: {
+            ...imageParams(directedFrame(clip, opening, carry, shotStyle(visualStyle, clip.framePrompt || '')), exportSettings.resolution),
+            video_prompt_type: images.length ? 'I' : '',
+            ...(images.length ? { image_refs: images } : {}),
+          },
+        });
+        params.image_prompt_type = 'S';
+        params.image_start = '@' + key;
+      }
+      return { key: clipKey(queueId), label: `Clip ${clip.index} (cues ${clip.firstCue}-${clip.lastCue})`,
+        ...meta, queue_id: queueId, params };
+    }
     // Starting on its frame, a clip written as frame + motion needs only the motion; otherwise the whole shot.
     // A tag Gemini paraphrased goes back to its exact words, so it binds to its picture as <Subject N>.
     const videoText = exactText(startFrame ? clip.prompt : shotPrompt(clip));
@@ -1032,9 +1071,10 @@ export function buildStoryboard(
     if (subjects.length > 0 || startFrame) {
       // Split the sound sentence off first: a style line added at the end must stay in the description.
       const { description, audio } = splitAudioSentence(videoText);
-      const shot = assembleFinalPrompt(description, clipStyle, loras);
+      const shot = description;
+      const treatmentLine = assembleFinalPrompt(clipStyle.line.trim() || visualStyle || 'Clear, deliberate framing.', { ...clipStyle, line: '' }, loras);
       const clipIdea = clipSummary(beats, treatment, location?.id);
-      params.prompt = buildRef2vaPrompt(shot, subjects, clipIdea, audio || ambienceOf(location), startFrame);
+      params.prompt = buildRef2vaPrompt(shot, subjects, clipIdea, audio || ambienceOf(location), startFrame, treatmentLine);
     }
     if (subjects.length > 0) {
       withRefs += 1;
@@ -1103,7 +1143,23 @@ export function buildStoryboard(
   });
 
   // Keep the treatment's order, so C1 comes before C2 whatever clip used it first.
+  const assets = [...usedAssets.values()];
   const referenceTasks: StoryboardTask[] = [
+    ...assets.map(a => {
+      const setup = {
+        character: 'Single full-length character against a plain background, neutral posture.',
+        location: 'Wide establishing view of the empty place, clear spatial layout, no people.',
+        object: 'Single isolated object on a neutral background, its form and materials clearly visible.',
+      }[a.kind];
+      return {
+        key: assetKey(a), label: `${a.name} (${a.id})`,
+        params: imageParams([setup, endWithPeriod(a.name + '. ' + a.description),
+          endWithPeriod(a.kind === 'character' ? characterSheetStyle(visualStyle) :
+            styleForLight(placeStyle(visualStyle, a.kind === 'object' ? 'emblem' : 'story'), a.description)),
+          'No lettering, captions or borders.'].join(' '),
+          a.kind === 'character' ? settings.characterResolution : settings.locationResolution),
+      };
+    }),
     ...treatment.characters
       .filter((c) => usedCharacters.has(c.id))
       .map((c) => ({
@@ -1162,14 +1218,15 @@ export function buildStoryboard(
       ],
     },
     summary: {
-      characterReferences: usedCharacters.size,
-      locationReferences: usedLocations.size,
+      characterReferences: usedCharacters.size + assets.filter(a => a.kind === 'character').length,
+      ...(treatment.narrative ? { objectReferences: assets.filter(a => a.kind === 'object').length } : {}),
+      locationReferences: usedLocations.size + assets.filter(a => a.kind === 'location').length,
       clipsWithReferences: withRefs,
       clipsWithoutReferences: clips.length - withRefs,
       firstFrames: frameTasks.length,
       continuityFrames,
       placeFrames,
-      consistencyNotes: [...consistencyNotes(clips, plans, settings), ...swappedSideNotes(swappedSides), ...offViewNotes(offViewFrames)],
+      consistencyNotes: treatment.narrative ? [] : [...consistencyNotes(clips, plans, settings), ...swappedSideNotes(swappedSides), ...offViewNotes(offViewFrames)],
       viewReferences: viewTasks.length,
     },
   };

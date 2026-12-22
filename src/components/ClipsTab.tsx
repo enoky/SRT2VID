@@ -27,7 +27,7 @@ interface ClipsTabProps {
    * newFrame is the first frame's still description and newView the key of the view it is seen from ('' for
    * none), given only for a clip written with a frame.
    */
-  onSaveClipEdit: (clipIndex: number, newPrompt: string, newFrame?: string, newView?: string) => void;
+  onSaveClipEdit: (clipIndex: number, newPrompt: string, newFrame?: string, newView?: string, second?: string) => void;
   onRegenerateClip: (clipIndex: number) => void;
 }
 
@@ -44,6 +44,7 @@ export function ClipsTab({
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [drafts, setDrafts] = useState<Record<number, string>>({});
+  const [seconds, setSeconds] = useState<Record<number, string>>({});
   const [frameDrafts, setFrameDrafts] = useState<Record<number, string>>({});
   const [viewDrafts, setViewDrafts] = useState<Record<number, string>>({});
   const [savedClipId, setSavedClipId] = useState<number | null>(null);
@@ -52,6 +53,7 @@ export function ClipsTab({
   useEffect(() => {
     setDrafts({});
     setFrameDrafts({});
+    setSeconds({});
     setViewDrafts({});
     setPage(1);
   }, [run?.id]);
@@ -79,7 +81,7 @@ export function ClipsTab({
     return { all: clips.length, errors, flagged, unwritten, failed, manual };
   }, [clips]);
 
-  const varietyStats = useMemo(() => analyzeVisualVariety(clips), [clips]);
+  const varietyStats = useMemo(() => analyzeVisualVariety(clips.filter(c => !c.shot?.callback)), [clips]);
   const repeatedMotifs = useMemo(
     () => varietyStats.filter((m) => m.saturated || m.count >= 3).slice(0, 5),
     [varietyStats]
@@ -274,18 +276,19 @@ export function ClipsTab({
             const currentPrompt =
               drafts[clip.index] !== undefined ? drafts[clip.index] : clip.prompt;
             // A clip written as a first frame and a motion from it shows both, each editable.
-            const hasFrame = Boolean(clip.writtenForFirstFrame);
+            const hasFrame = Boolean(clip.writtenForFirstFrame || clip.shot);
+            const second = seconds[clip.index] ?? clip.secondPrompt ?? '';
             const currentFrame =
               frameDrafts[clip.index] !== undefined ? frameDrafts[clip.index] : clip.framePrompt || '';
             // The fixed views of the clip's story place the frame can be seen from.
-            const views = hasFrame && run.treatment ? clipSettingViews(clip, run.treatment) : [];
+            const views = hasFrame && !clip.shot && run.treatment ? clipSettingViews(clip, run.treatment) : [];
             const currentView = viewDrafts[clip.index] !== undefined ? viewDrafts[clip.index] : clip.view || '';
-            const isDirty =
+            const isDirty = second !== (clip.secondPrompt ?? '') ||
               (drafts[clip.index] !== undefined && drafts[clip.index] !== clip.prompt) ||
               (frameDrafts[clip.index] !== undefined && frameDrafts[clip.index] !== (clip.framePrompt || '')) ||
               (viewDrafts[clip.index] !== undefined && viewDrafts[clip.index] !== (clip.view || ''));
-            const words = countWords(currentPrompt);
-            const target = targetWords(clip.actualSeconds);
+            const words = countWords(currentPrompt + " " + second);
+            const target = clip.shot ? (run.treatment?.narrative?.detail === 'compact' ? '100–160' : '350–500') : targetWords(clip.actualSeconds);
             const isRegenerating = regeneratingClipIndex === clip.index;
 
             return (
@@ -429,6 +432,7 @@ export function ClipsTab({
                   </div>
                 )}
 
+                {clip.shot && <p className="text-sm">{clip.shot.purpose} {clip.shot.references.map(a => `{${a.id}} ${a.name}`).join(' · ')}</p>}
                 {/* Editable prompt textarea */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2 text-xs text-[#78716C] dark:text-[#A69F93]">
@@ -451,6 +455,11 @@ export function ClipsTab({
                   />
                 </div>
 
+                {(clip.shot?.cut || clip.secondPrompt) && <label className="block text-sm">
+                  {clip.shot?.cut ? `Second shot · +${clip.shot.cut.seconds.toFixed(2)} s` : 'Unplanned second shot · clear to remove'}
+                  <textarea className="w-full mt-2 rounded-lg border border-stone-400/50 p-3" rows={4} value={second}
+                    onChange={e => setSeconds({ ...seconds, [clip.index]: e.target.value })} />
+                </label>}
                 {/* Red (error) and Amber (warning) flag chips */}
                 {clip.issues.length > 0 && (
                   <div className="flex flex-wrap gap-2" aria-label={`Flags for clip ${clip.index}`}>
@@ -487,12 +496,14 @@ export function ClipsTab({
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
+                      disabled={isBusy || !isDirty || (run.cutSettings.frameGrid === 'minimax_h3' && run.cutSettings.h3Director === 'narrative' && !run.treatment && !clip.brandSlot)}
                       onClick={() => {
                         onSaveClipEdit(
                           clip.index,
                           currentPrompt,
                           hasFrame ? currentFrame : undefined,
-                          hasFrame ? currentView : undefined
+                          hasFrame ? currentView : undefined,
+                          second
                         );
                         setDrafts((prev) => {
                           const next = { ...prev };
@@ -505,6 +516,11 @@ export function ClipsTab({
                           return next;
                         });
                         setViewDrafts((prev) => {
+                          const next = { ...prev };
+                          delete next[clip.index];
+                          return next;
+                        });
+                        setSeconds(prev => {
                           const next = { ...prev };
                           delete next[clip.index];
                           return next;
@@ -528,7 +544,7 @@ export function ClipsTab({
                     {clip.source !== 'brand' && (
                       <button
                         type="button"
-                        disabled={isBusy || !run.treatment}
+                        disabled={isBusy || !run.treatment || Boolean(clip.shot && clip.source === 'manual')}
                         onClick={() => onRegenerateClip(clip.index)}
                         aria-label={`Regenerate clip ${clip.index}`}
                         className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-[#D4CEC2] dark:border-[#34303B] hover:bg-[#F3EFE7] dark:hover:bg-[#232028] disabled:opacity-45 px-4 py-2 text-sm font-medium text-[#3F3A35] dark:text-[#D9D3C7] whitespace-nowrap shrink-0"

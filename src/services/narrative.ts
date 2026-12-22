@@ -4,6 +4,7 @@ import type {
 } from '../types';
 import { getStoryCues, resolveCreativeDirection } from '../utils/treatment';
 import { buildClipRecordsFromCut, planCut } from '../utils/cut';
+import { screenContentIn } from '../utils/checker';
 import { internalCut } from '../utils/narrativeCut';
 import { REF2VA_MAX_IMAGES } from '../constants';
 
@@ -26,8 +27,9 @@ point, what must be seen, what to avoid and how the image develops or contrasts 
 a shot already underway. Maintain physical facts until the narration changes them. Keep the lower edge simple without mentioning captions or production instructions.
 Show a contrast where the words place it. If someone imagines being elsewhere, show what they experience there.
 Do not substitute scenery behind a seated observer for an explicit action in that other place.
-Avoid relying on readable dates, screens or words. Show the physical effect of a deadline or message.
-Vary lighting, perspective and tangible behavior with the argument. Use recurring props only when they carry meaning.
+Keep interfaces out of image and mustShow. Turn devices away or show only light. Show the physical effect of a deadline or message.
+Let light track the emotional arc. Reserve golden light for a meaningful turn. Use cool shadows, overcast
+sky, hard midday light or indirect interior light where motivated. Avoid repeating the same glow in every setting. Use recurring props only when they carry meaning.
 Show a concrete event directly. For a quotation depict its effect or instruction. Show a historical period through credible
 tools and behavior. For abstract claims consider several interpretations silently, then choose a physical analogy that
 demonstrates the actual relationship. Use matched composition, scale or juxtaposition for comparisons. Let stillness
@@ -38,7 +40,7 @@ contrast for a decisive juxtaposition that needs a cut if merged. Set reveal to 
 absolutely requires a second shot, including a sudden shift from physical setting to imagined action. Then copy the exact words starting the second image, ideally 2-5 words.
 References are optional stable asset IDs (C1 for a person, L1 for a place, O1 for an object). Reuse IDs for the same asset. Default to no more than three references per cue.
 Include only recurring things whose appearance matters, or an identifiable historical subject. Spell out their names in the
-image in natural language, with no codes or brace tokens. IDs go only in references. Never assign one ID to different things. Ordinary gestures, incidental people, unique landscapes and metaphors need no sheet. Keep the list minimal.
+image in natural language, with no codes or brace tokens. IDs go only in references. Never assign one ID to different things. Give distinctly older or younger incarnations separate character IDs. Ordinary gestures, incidental people, unique landscapes and metaphors need no sheet. Keep the list minimal.
 Continuity independent means a fresh composition, identity preserves identifying traits, place preserves geography,
 continue requests the immediately preceding picture only when its physical state must carry forward. Never continue
 across a change of world, viewpoint requiring fresh staging, metaphor, flashback or time jump.`;
@@ -46,7 +48,23 @@ across a change of world, viewpoint requiring fresh staging, metaphor, flashback
 const design = `The images are chosen. Supply exactly one visual asset per requested ID, matching the prefix C character,
 L location or O object. No additional assets. Describe only stable visible traits, materials, proportions and colors.
 Characters need distinctive, period-appropriate clothing and features. Places need spatial layout without occupants.
-Objects need shape and scale. Leave pose, momentary lighting and camera flexible. Avoid lettering and production directions.`;
+Keep screens blank and window light diffuse. Avoid permanent exterior views and transient prop states. Objects need shape and scale. Leave pose, momentary lighting and camera flexible. Avoid lettering and production directions.`;
+
+/** Catch contradictions before grouping cues and committing to reference sheets. */
+export function stagingRisks(b: VisualBeat) {
+  const risks: string[] = [];
+  const cast = b.references.some(id => id.startsWith('C'));
+  if (cast && !b.reveal.trim() && new Set(b.references.filter(id => id.startsWith('L'))).size > 1) {
+    risks.push('Separate incompatible places with a phrase reveal, or stage the action entirely at the destination. Keep a single physical instance of each person.');
+  }
+  if (screenContentIn(b.image + ' ' + b.mustShow)) {
+    risks.push('Convey screen activity through reflected light, posture and physical props. Remove interface content from image and mustShow.');
+  }
+  if (cast && /\b(?:[Oo]lder|[Yy]ounger|[Ee]lderly)\b(?:,? [a-z-]+){0,2} [A-Z][a-z]+/.test(b.image)) {
+    risks.push('If a recurring character is shown at a different age, assign that incarnation a separate stable ID. Preserve the family resemblance.');
+  }
+  return risks;
+}
 
 interface Planning {
   run: RunRecord;
@@ -85,7 +103,6 @@ export async function planNarrative({ run, clips, askJson, modelSettings, onLog,
   if (expected !== cues.at(-1)!.number + 1) throw new Error('Outline omits the ending. Retry planning.');
   const plan: NarrativeDraft = draft ?? { version: 1, outline, beats: [] };
   if (!draft) await onCheckpoint?.(structuredClone(plan));
-  const ids = new Set(plan.beats.flatMap(b => b.references));
   while (plan.beats.length < cues.length) {
     const start = plan.beats.length;
     const batch = cues.slice(start, start + 32);
@@ -100,13 +117,49 @@ export async function planNarrative({ run, clips, askJson, modelSettings, onLog,
       !b.meaning.trim() || b.references.some(id => !/^[CLO][1-9]\d*$/.test(id)))) {
       throw new Error(`Incomplete visual plan for ${label}. Retry to resume this batch.`);
     }
-    for (const b of beats) {
-      for (const id of b.references) ids.add(id);
-      plan.beats.push(b);
-    }
+    plan.beats.push(...beats);
     await onCheckpoint?.(structuredClone(plan));
   }
 
+  // One targeted pass per plan. Never spend this call on prose-only repairs.
+  if (!plan.stagingReviewed) {
+    const flagged = plan.beats.filter(b => stagingRisks(b).length);
+    const registry = new Map<string, string>();
+    for (const b of plan.beats) {
+      for (const id of b.references) if (!registry.has(id)) registry.set(id, b.image);
+    }
+    for (let i = 0; i < flagged.length; i += 32) {
+      const group = flagged.slice(i, i + 32);
+      const label = 'Checking staging for cues ' + group.map(b => b.cue).join(', ');
+      onProgress?.(label);
+      const { beats } = await askJson<{ beats: VisualBeat[] }>(director + '\n' + visualize + `
+Correct only the supplied risks. Preserve narration, existing timing anchors and unrelated references.
+Use the same new ID for every occurrence of the same age variant. Leave intentional comparisons intact.
+If the previous cue already shows the starting place, prefer opening directly on the destination.
+Return one complete replacement beat per requested cue in the given order.`,
+        JSON.stringify({ outline, style: context.style,
+          registry: Object.fromEntries(registry),
+          requested: group.map(b => ({ ...run.cues[b.cue - 1], beat: b, risks: stagingRisks(b),
+            previousImage: plan.beats.find(p => p.cue === b.cue - 1)?.image })) }),
+        'beats', { thinking, maxOutputTokens: 22000, label, signal });
+      for (const old of group) {
+        const matches = beats.filter(b => b.cue === old.cue);
+        const revised = matches[0];
+        if (matches.length !== 1 || !revised.image.trim() || !revised.meaning.trim() ||
+            revised.references.some(id => !/^[CLO][1-9]\d*$/.test(id)) ||
+            (old.reveal && old.reveal !== revised.reveal) ||
+            (revised.reveal && !run.cues[old.cue - 1].text.toLowerCase().includes(revised.reveal.toLowerCase()))) {
+          onLog('warn', `Kept original staging for cue ${old.cue}. Check the references and reveal.`);
+          continue;
+        }
+        for (const id of revised.references) if (!registry.has(id)) registry.set(id, revised.image);
+        plan.beats[plan.beats.indexOf(old)] = revised;
+      }
+    }
+    plan.stagingReviewed = true;
+    if (flagged.length) await onCheckpoint?.(structuredClone(plan));
+  }
+  const ids = new Set(plan.beats.flatMap(b => b.references));
   onProgress?.('Designing reusable people, places and objects…');
   const { assets } = ids.size ? await askJson<{ assets: VisualAsset[] }>(director + '\n' + design,
     JSON.stringify({ ...context, ids: [...ids], images: plan.beats.filter(b => b.references.length).map(b => [b.references, b.image]) }),

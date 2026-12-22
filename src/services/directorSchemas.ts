@@ -25,6 +25,10 @@ export const directorSchemas = {
     id: str, kind: choice('character', 'location', 'object'), name: str, description: str,
   })) }),
   directedShots: record({ shots: list(record({ clip: num, frame: str, prompt: str, second: str, ambience: str })) }),
+  directedShotsFull: record({ shots: list(record({
+    clip: num, frame: str, prompt: str, action: str, ending: str,
+    second: str, secondAction: str, secondEnding: str, ambience: str,
+  })) }),
   critique: record({ reviews: list(record({
     clip: num, relevance: num, clarity: num, interest: num, education: num,
     progression: num, continuity: num, problem: str, blocker: str,

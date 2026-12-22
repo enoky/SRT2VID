@@ -125,5 +125,5 @@ Open [http://localhost:3000](http://localhost:3000) in your browser.
 ## Tech Stack & Architecture
 
 - **Frontend**: React 19, TypeScript, Vite, Tailwind CSS v4, Lucide icons, JSZip
-- **Backend Proxy**: Express + `@google/genai` SDK (`server.ts`) enforcing server-side API key isolation, structured JSON response schemas (`narrative`, `beats`, `library`, `directedShots`, `critique`, `alternative` and the legacy schemas), and clean 429/503 error classification
+- **Backend Proxy**: Express + `@google/genai` SDK (`server.ts`) enforcing server-side API key isolation, structured JSON response schemas (`narrative`, `beats`, `library`, `directedShots`, `directedShotsFull`, `critique`, `alternative` and the legacy schemas), and clean 429/503 error classification
 - **Persistence**: Client-side IndexedDB (`settings`, `runs`, `clipSets`) with non-destructive schema migrations

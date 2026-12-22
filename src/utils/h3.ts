@@ -72,7 +72,9 @@ export function directedVideo(clip: ClipRecord, refs: VisualAsset[], start: bool
       'fully_preserved - keep identifying visible features while allowing the requested action';
     return `${subjects[i]} (appears in ${shots.join(', ')}): ${how}.`;
   });
-  const summary = (subjects.length ? `Follow ${subjects.join(', ')}. ` : '') + clip.shot!.concept;
+  // The concept is an editing brief. Only summarize the reviewed render directions.
+  const opening = (s: string) => sentence(clean(s).split(/(?<=[.!?])\s+/)[0]);
+  const summary = opening(clip.prompt) + (clip.shot!.cut ? ' After the cut, ' + opening(second) : '');
   return compileReference({ definitions, retention, summary: bind(summary), style, first: bind(first), start, clip, audio: clip.ambience, second: bind(second) });
 }
 
@@ -102,6 +104,9 @@ export function bindingErrors(clip: ClipRecord): string[] {
   const motion = [clip.prompt, clip.secondPrompt].join(' ');
   const text = [motion, clip.ambience, clip.framePrompt, clip.shot.concept, ...references.map(a => a.name + ' ' + a.description)].join(' ');
   for (const a of references) {
+    if (cut && clip.framePrompt?.includes(token(a)) && !clip.prompt.includes(token(a)) && clip.secondPrompt?.includes(token(a))) {
+      errors.push('Second-shot reference appears in opening frame: ' + token(a));
+    }
     if (!motion.includes(token(a))) errors.push('Missing reference in video direction: ' + token(a));
   }
   const expanded = bindAssets(text, references);

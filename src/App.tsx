@@ -506,7 +506,7 @@ export default function App() {
       appendLog(
         'info',
         result.asked === 0 && !result.aborted && !result.stoppedByCap
-          ? 'No AI-written clip has a blocking error. Nothing to repair.'
+          ? 'No AI-written clip needs repair.'
           : `Repair: wrote ${plural(result.asked, 'flagged clip')} again in ${plural(result.scenes, 'scene')}; ${result.improved} improved${
               result.left > 0 ? `, ${result.left} still blocked (edit on the Clips tab)` : ', none left blocked'
             }.`

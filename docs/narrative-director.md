@@ -2,7 +2,7 @@
 
 ## Planning and editing
 
-The narrative director defaults to a full description of 350–500 words per video task. Compact mode targets 100–160 words. Both use a separate opening still. These targets describe the same amount of action. The longer version spends more words on staging, motion and physical response. The default follows [MiniMax's guide](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_ref_en.md) and remains subject to render testing.
+The narrative director defaults to a full description of 350–500 words per video task. Compact mode targets 100–160 words. Both use a separate opening still. Filter the storyboard by motion word count to inspect misses. A length miss alone does not trigger paid rewrites. These targets describe the same amount of action. The longer version spends more words on staging, motion and physical response. The default follows [MiniMax's guide](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_ref_en.md) and remains subject to render testing.
 
 The outline covers the entire timed script. Each batch of up to 32 cues receives the outline, earlier motifs and reference IDs, adjacent images and upcoming narration. The library describes only the selected assets. The director can use a single shot for several cues, change visual worlds in a passage, or hold an image across a deliberate pause.
 
@@ -12,13 +12,13 @@ A new H3 run starts without stock branding. Previously customized brand sequence
 
 ## Timing
 
-Use the SRT and word timings from the same SubGen transcription and padding pass. Import the SRT first. Replacing its text clears the optional alignment. Rows are `[word, startSeconds, endSeconds]`. Unaligned words are skipped. Matching the quoted phrase within the subtitle and near its estimated position enables a word-timed cut. Ambiguous matches fall back to the word position estimated from SRT text. A contrast between merged cues uses the second cue's start time.
+Use the SRT and word timings from the same SubGen transcription and padding pass. Import the SRT first. Replacing its text clears the optional alignment. Rows are `[word, startSeconds, endSeconds]`. Unaligned words are skipped. Matching the quoted phrase within the subtitle and near its estimated position enables a word-timed cut. Ambiguous matches fall back to the word position estimated from SRT text. A change of setup or contrast between merged cues uses the second cue's start time.
 
 The editor prefers separate shots at important boundaries. Each H3 task contains 107–362 frames on the 17k+5 grid at 24 fps. A merged task can contain one additional shot at a local frame boundary, leaving at least one second on either side. This is a requested model transition. Check actual timing after rendering. Clear an unreliable cut under **Direct this shot** and rewrite the clip.
 
 ## Review
 
-Writing and review use batches of up to five clips. Scores from zero to five are weighted by relevance (35%), clarity (20%), interest (15%), educational value (15%), progression (10%) and continuity (5%). A score below 75/100, relevance below 4/5 or a blocking problem triggers up to two repair attempts. A candidate cannot lower relevance. Remaining subjective concerns are warnings. Review scores are model judgments, not human evaluations of rendered footage.
+Writing and review use batches of up to five clips. Scores from zero to five are weighted by relevance (35%), clarity (20%), interest (15%), educational value (15%), progression (10%) and continuity (5%). A concrete review finding triggers up to two repair attempts even at a high score. Blocking errors, scores below 75/100 and relevance below 4/5 also trigger repair. Use **Repair flagged clips** to retry remaining findings on saved runs. Existing written runs keep their original timing. Start a new run for a fresh cut. A candidate cannot lower relevance. Remaining subjective concerns are warnings. Review scores are model judgments, not human evaluations of rendered footage.
 
 The outline, completed beat batches, treatment, written batches and reviews are saved locally. On a stop, reload or spending limit, **Write the prompts** resumes from saved work. The call estimate excludes repair rounds and retries. API usage is recorded from Gemini responses. For a different plan or director, create a separate run.
 

@@ -1,4 +1,5 @@
-import { assetKey, compileReference, directedVideo, directedFrame, token } from './h3';
+import { artStyle, carryConflict } from './semantic';
+import { assetDescription, assetKey, compileReference, directedVideo, directedFrame, token } from './h3';
 import type { VisualAsset } from '../types';
 /**
  * Builds the storyboard bundle for a chained WanGP queue runner: a first stage of reference images
@@ -903,7 +904,9 @@ export function buildStoryboard(
   const loras: LoraSpec[] = settings.applyLoras ? parseLoras(exportSettings.lorasText) : [];
   const startId = Number.isFinite(exportSettings.firstQueueId) ? Math.trunc(exportSettings.firstQueueId) : 1;
   const settingsVersion = Number(exportSettings.settingsVersion) || 2.83;
-  const visualStyle = treatmentStyle(treatment, style);
+  const semantic = !!treatment.narrative?.storyReview;
+  const directedStyle = semantic ? artStyle(style) : style;
+  const visualStyle = treatmentStyle(treatment, directedStyle);
   const locationsById = new Map(treatment.locations.map((l) => [l.id, l]));
   const exactText = (text: string) => withoutDoubledWords(withExactTags(text, treatment.characters));
 
@@ -997,7 +1000,7 @@ export function buildStoryboard(
       const refKeys = (items: VisualAsset[]) => items.map(a => '@' + assetKey(a));
       const shotStyle = (line: string, text: string) => styleForLight(placeStyle(line, undefined,
         refs.some(a => a.kind === 'character' && text.includes(token(a)))), text);
-      const styleLine = assembleFinalPrompt(shotStyle(style.line.trim() || visualStyle,
+      const styleLine = assembleFinalPrompt(shotStyle(directedStyle.line.trim() || visualStyle,
         [clip.framePrompt, clip.prompt, clip.secondPrompt].join(' ')) || 'Clear, deliberate framing.', { ...style, line: '' }, loras);
       const prompt = directedVideo(clip, refs, startFrame, styleLine);
       const params: Record<string, unknown> = {
@@ -1021,7 +1024,7 @@ export function buildStoryboard(
         const images = refKeys(opening);
         const previous = clips[i - 1];
         const carry = Boolean(settings.continuityFrames && clip.shot.continuity === 'continue' &&
-          previous?.shot && !previous.shot.cut && frameTasks.at(-1)?.key === frameKey(queueId - 1));
+          previous?.shot && !carryConflict(previous, clip) && images.length < REF2VA_MAX_IMAGES && frameTasks.at(-1)?.key === frameKey(queueId - 1));
         if (carry) {
           images.push('@' + frameKey(queueId - 1));
           continuityFrames++;
@@ -1153,7 +1156,7 @@ export function buildStoryboard(
       }[a.kind];
       return {
         key: assetKey(a), label: `${a.name} (${a.id})`,
-        params: imageParams([setup, endWithPeriod(a.name + '. ' + a.description),
+        params: imageParams([setup, endWithPeriod(a.name + '. ' + assetDescription(a)),
           endWithPeriod(a.kind === 'character' ? characterSheetStyle(visualStyle) :
             styleForLight(placeStyle(visualStyle, a.kind === 'object' ? 'emblem' : 'story'), a.description)),
           'No lettering, captions or borders.'].join(' '),

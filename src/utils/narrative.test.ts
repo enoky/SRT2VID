@@ -16,6 +16,9 @@ import { bindingErrors } from './h3';
 import { internalCut, newRunSettings, parseWordTimes } from './narrativeCut';
 import { parseSrt } from './srt';
 import { buildStoryboard } from './storyboard';
+import { artStyle, carryConflict, chooseAssets, conceptChecks, referenceProblems, repetition, storyDigest } from './semantic';
+import { auditClips, compiledProblems } from './storyAudit';
+import type { StoryFinding, VisualAsset } from '../types';
 
 const settings = structuredClone(DEFAULT_APP_SETTINGS);
 settings.cut.frameGrid = 'minimax_h3';
@@ -37,6 +40,7 @@ function prepare(cues: SrtCue[] = sample) {
   const askJson: AskJsonFn = async <T>(system: string, user: string, schema: string) => {
     assert.ok(RESPONSE_SCHEMAS[schema]);
     const { requested } = JSON.parse(user);
+    if (schema === 'storyReview') return { findings: [] } as T;
     if (schema === 'narrative') return { title: 'Scope', argument: 'Reach', arc: 'Expansion', motifs: ['ocean'],
       passages: [{ first: 1, last: cues.length, pace: 'idea', purpose: 'Contrast', essential: 'reach' }] } as T;
     if (schema === 'beats') return { beats: requested.map(beat) } as T;
@@ -162,7 +166,7 @@ test('A saved outline resumes without replanning, missing cue responses fail clo
     askJson: async <T>(...args: Parameters<AskJsonFn>) => args[2] === 'beats' ? { beats: [] } as T : p.askJson<T>(...args) }), /Incomplete/);
   assert.ok(draft);
   const result = await runWriteTreatment({ ...p, run: { ...p.run, planning: draft },
-    askJson: async (...args) => { assert.equal(args[2], 'beats'); return p.askJson(...args); } });
+    askJson: async (...args) => { assert.ok(['beats', 'storyReview'].includes(args[2])); return p.askJson(...args); } });
   assert.equal(result.treatment.narrative?.beats.length, 3);
 });
 
@@ -383,4 +387,215 @@ test('Full prose joins each shot independently, compact mode keeps the original 
     assert.equal(result.clips[0].prompt, detail === 'full' ? 'Fingers curl. The hand opens. It rests.' : 'Fingers curl.');
     assert.equal(result.clips[0].secondPrompt, detail === 'full' ? 'A wave rises. It breaks. Foam settles.' : 'A wave rises.');
   }
+});
+
+
+const character = (id: string, ageStage: string): VisualAsset => ({
+  id, ageStage, kind: 'character', name: 'Traveler', identity: 'traveler', description: ageStage + ' in simple brown leather sandals.',
+});
+
+test('Cue 102 divides sequential age variants at the aligned phrase and samples both parts', async () => {
+  const p = prepare([cue(1, 0, 11, 'First as a child and then as an elder.')]);
+  p.run.wordTimes = [['and', 5.25, 5.5], ['then', 5.5, 6]];
+  const b: VisualBeat = { ...beat(p.run.cues[0]), temporalMode: 'sequence', reveal: 'and then',
+    image: 'First a child, then an elder.', before: 'A child kneels.', after: 'An elder sits.',
+    beforeRefs: ['C1'], afterRefs: ['C2'], references: ['C1','C2'] };
+  const assets = [character('C1','child'), character('C2','elder')];
+  const result = await runWriteTreatment({ ...p, askJson: async <T>(...args: Parameters<AskJsonFn>) => {
+    if (args[2] === 'beats') return { beats: [b] } as T;
+    if (args[2] === 'library') return { assets } as T;
+    return p.askJson<T>(...args);
+  } });
+  const { clips, treatment } = result;
+  assert.deepEqual(clips.map(c => c.shot?.concept), [b.before, b.after]);
+  assert.equal(clips[0].cueEnd, 5.25);
+  assert.ok(clips.every(c => !c.shot?.cut && isLegalFrameCount(c.frames, FRAME_GRIDS.minimax_h3)));
+  assert.equal(clips[0].timelineOut, clips[1].timelineIn);
+  assert.deepEqual(clips.map(c => c.shot!.references.map(a => a.id)), [['C1'],['C2']]);
+  for (const c of clips) c.prompt = c.framePrompt = '{C' + c.index + '} pauses.';
+  const { storyboard } = buildStoryboard({ ...p.run, treatment }, clips, DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS);
+  const { selectSample } = await import('../../scripts/render-sample.mjs');
+  const sample = selectSample(storyboard, { clips: clips.map(c => ({ cue: 1, cue_last: 1, queue_id: c.index })) }, [1]);
+  assert.equal(sample.matches.length, 2);
+  assert.equal(sample.storyboard.stages.at(-1)!.tasks.length, 2);
+  assert.deepEqual(compiledProblems(storyboard, clips), []);
+});
+
+test('Cues 8, 44, 45, 58 and 103 require compatible ages. Cues 73 and 86 distinguish geography and comparison.', async () => {
+  const { clips } = await runWriteTreatment(prepare());
+  const c = clips[1];
+  c.shot!.references = [character('C1','young adult')];
+  for (const prompt of ['A small child version of {C1}.', 'The elderly {C1} sits.', '{C1} is flanked by his child self and elderly self.']) {
+    assert.ok(referenceProblems({ ...c, prompt }).length);
+  }
+  c.shot!.references.push(character('C2','child'), character('C3','elder'));
+  assert.deepEqual(referenceProblems({ ...c, prompt: 'Adult {C1}, child {C2} and elderly {C3}.' }), []);
+  c.shot!.references = [{ id: 'L1', kind: 'location', name: 'Beach', description: 'Golden dunes and shoreline.' }];
+  assert.ok(referenceProblems({ ...c, prompt: 'Open sea {L1} outside the wooden hull.' }).length);
+  assert.deepEqual(referenceProblems({ ...c, prompt: 'Water washes up on {L1}.' }), []);
+  const comparison = { ...beat(sample[0]), temporalMode: 'comparison' as const, image: 'Two eras side by side in a diptych.' };
+  assert.deepEqual(conceptChecks(comparison), []);
+  assert.ok(conceptChecks({ ...comparison, temporalMode: 'sequence' }).length);
+  assert.ok(conceptChecks({ ...comparison, temporalMode: 'simultaneous', reveal: 'then' }).length);
+});
+
+test('Clips 42 and 48 never inherit a seated pose or a group in place of one standing person', async () => {
+  const { clips: [a,b] } = await runWriteTreatment(prepare());
+  a.shot!.cut = undefined;
+  b.shot!.continuity = 'continue';
+  b.framePrompt = 'Hermes stands alone.';
+  a.framePrompt = 'Hermes sits beside the teacher.';
+  assert.match(carryConflict(a,b), /poses/);
+  a.framePrompt = 'Three figures stand together.';
+  assert.match(carryConflict(a,b), /cast/);
+  a.framePrompt = b.framePrompt;
+  a.states = { opening: 'standing', ending: 'seated', unchanged: false };
+  b.states = { opening: 'seated', ending: 'seated', unchanged: true };
+  assert.ok(carryConflict(a,b));
+  a.states = b.states = { opening: 'standing', ending: 'standing', unchanged: true };
+  assert.equal(carryConflict(a,b), '');
+});
+
+test('One review targets weak demonstrations, keeps good motifs, resumes after a cap and rejects bad repairs', async () => {
+  const examples = [
+    ['Picture every age at once.', 'Three ages beneath the same tree.'],
+    ['Grow beyond time.', 'Seasons change around a fixed silhouette.'],
+    ['Hold the cosmos as a thought.', 'A star field rests in a translucent silhouette.'],
+    ['Collect fire, water, dry and moist.', 'Flame, droplets, dry leaves and water.'],
+    ['Hold earth, sea and sky at once.', 'A vertical composition spans seabed, hillside and sky.'],
+    ['Keep the marked week in view.', 'One red circle on the same calendar.'],
+    ['The sky is mirrored in the basin.', 'A reflection in the basin.'],
+    ['The feet remain on earth.', 'Feet stay planted.'],
+  ];
+  const p = prepare(examples.map(([text], i) => cue(i+1,i*7,i*7+6,text)));
+  let checkpoint: NarrativeDraft | undefined, reviews = 0, attempts = 0;
+  const askJson: AskJsonFn = async <T>(...args: Parameters<AskJsonFn>) => {
+    const json = JSON.parse(args[1]);
+    if (args[2] === 'storyReview') {
+      reviews++;
+      assert.equal(json.rows.length, examples.length);
+      return { findings: examples.slice(0,6).map(([,correction], i): StoryFinding => ({
+        cue: i+1, category: 'meaning', severity: 'blocking', reason: 'The image misses the relationship.',
+        correction, preserve: 'The teaching.',
+      })) } as T;
+    }
+    if (args[2] === 'beats' && json.requested[0].risks) {
+      if (++attempts === 1) throw new SpendingCapError('stop');
+      assert.deepEqual(json.requested.map((r: SrtCue) => r.number), [1,2,3,4,5,6]);
+      return { beats: json.requested.map((r: SrtCue & { beat: VisualBeat; risks: string[] }) => {
+        assert.ok(r.risks.some(v => v.includes(examples[r.number-1][1])));
+        return { ...r.beat, image: examples[r.number-1][1], references: r.number === 6 ? ['BAD'] : [] };
+      }) } as T;
+    }
+    return p.askJson<T>(...args);
+  };
+  await assert.rejects(runWriteTreatment({ ...p, askJson, onCheckpoint: async d => { checkpoint = d; } }), SpendingCapError);
+  const result = await runWriteTreatment({ ...p, run: { ...p.run, planning: checkpoint }, askJson });
+  assert.equal(reviews, 1);
+  assert.equal(result.clips[1].shot!.concept, examples[1][1]);
+  assert.equal(result.clips[6].shot!.concept, examples[6][0]);
+  assert.deepEqual(result.treatment.narrative!.storyReview?.repaired, [1,2,3,4,5]);
+  assert.ok(checkDirected({ ...result.clips[5], prompt: 'A traveler.', framePrompt: 'A traveler.', review: rate(high) }).issues.some(i => i.severity === 'error'));
+});
+
+test('Critical semantic omissions override numerical praise, length alone does not', async () => {
+  const { clips } = await runWriteTreatment(prepare());
+  const c = { ...clips[1], prompt: 'A person thinks.', framePrompt: 'A quiet face.', review: rate({ ...high, coverage: 1 }) };
+  assert.equal(c.review.score, 100);
+  assert.ok(checkDirected(c).issues.some(i => i.severity === 'error'));
+  assert.throws(() => rate({ ...high, temporalAccuracy: 6 }));
+  assert.deepEqual(checkDirected({ ...c, review: rate(high) }).issues, []);
+});
+
+test('Motivated repetition is advisory. Long scripts retain passage context and risky cues.', async () => {
+  const { treatment, clips } = await runWriteTreatment(prepare());
+  const plan = treatment.narrative!;
+  plan.beats = Array.from({length: 100}, (_, i) => ({ ...beat(sample[0]), cue: i+1, image: 'An extended pause. '.repeat(40),
+    signature: { subject: 'person', action: 'rest', environment: 'room', framing: 'close', viewpoint: 'level', lighting: 'soft', palette: 'cool' } }));
+  const flags = repetition(plan.beats);
+  assert.ok(flags.some(f => f.category === 'lighting'));
+  assert.ok(flags.every(f => f.severity === 'advisory'));
+  const digest = JSON.parse(storyDigest(plan, new Map(), [], [97], 16000));
+  assert.ok(digest.passages.length && digest.risks[0][0] === 97);
+  const before = structuredClone(clips);
+  auditClips(clips,plan);
+  assert.deepEqual(clips,before);
+});
+
+test('Final H3 output removes compulsory lighting and shoe conflicts, checks dependencies and protects custom art', async () => {
+  const p = prepare();
+  const { treatment, clips } = await runWriteTreatment(p);
+  const c = clips[1];
+  c.shot!.references = [character('C1','adult')];
+  c.framePrompt = c.prompt = '{C1} stands barefoot in the surf.';
+  const { storyboard } = buildStoryboard({ ...p.run,treatment }, [c], DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS);
+  const tasks = storyboard.stages.flatMap(g => g.tasks);
+  for (const t of tasks) assert.doesNotMatch(String(t.params.prompt), /warm rim light|gentle glow/i);
+  for (const t of tasks.slice(1)) assert.doesNotMatch(String(t.params.prompt), /sandals/);
+  assert.equal(artStyle({ ...DEFAULT_STYLE_SETTINGS, line: 'Cold blue.' }).line, 'Cold blue.');
+  assert.deepEqual(compiledProblems(storyboard,[c]), []);
+  tasks.at(-1)!.params.image_start = '@missing';
+  tasks.at(-1)!.params.prompt += ' <Subject 99>';
+  assert.equal(compiledProblems(storyboard,[c]).length, 2);
+});
+
+test('Essential references precede decorative assets and overflow remains explicit', () => {
+  const refs = Array.from({length:10}, (_, i) => character('C'+(i+1),'adult'));
+  const b = { ...beat(sample[0]), references: refs.map(a => a.id), essentialRefs: ['C10'] };
+  const picked = chooseAssets([b],refs);
+  assert.equal(picked.references[0].id,'C10');
+  assert.equal(picked.references.length,8);
+  assert.equal(picked.overflow,false);
+  assert.equal(chooseAssets([{ ...b, essentialRefs:b.references }],refs).overflow,true);
+});
+
+test('A malformed review cannot replace the checkpoint or target nonexistent cues', async () => {
+  const p = prepare();
+  let saved: NarrativeDraft | undefined;
+  await assert.rejects(runWriteTreatment({ ...p, onCheckpoint: async d => { saved = d; },
+    askJson: async <T>(...args: Parameters<AskJsonFn>) => args[2] === 'storyReview' ?
+      { findings: [{ cue: 404, category: 'meaning', severity: 'blocking', reason: 'Wrong cue.', correction: 'Change it.' }] } as T :
+      p.askJson<T>(...args) }), /Invalid whole-story review/);
+  assert.equal(saved?.beats.length, 3);
+  assert.equal(saved?.storyReview, undefined);
+});
+
+test('Short ordered instructions retain one timed cut and keep destination assets out of the opening', async () => {
+  const p = prepare([cue(1, 0, 5, 'Place the seed then water the tray.')]);
+  const sequence = { ...beat(p.run.cues[0]), temporalMode: 'sequence', reveal: 'then water',
+    before: 'A seed.', after: 'A watering can.', references: ['O1'], beforeRefs: [], afterRefs: ['O1'] };
+  const result = await runWriteTreatment({ ...p, askJson: async <T>(...args: Parameters<AskJsonFn>) => {
+    if (args[2] === 'beats') return { beats: [sequence] } as T;
+    if (args[2] === 'library') return { assets: [{ id: 'O1', kind: 'object', name: 'Can', description: 'Tin watering can.' }] } as T;
+    return p.askJson<T>(...args);
+  } });
+  assert.equal(result.clips.length, 1);
+  const c = result.clips[0];
+  assert.equal(c.shot!.cut?.source, 'estimated');
+  assert.deepEqual(c.shot!.secondOnly, ['O1']);
+  c.prompt = 'A seed drops.';
+  c.framePrompt = 'The seed beside {O1}.';
+  c.secondPrompt = 'Water flows from {O1}.';
+  assert.ok(bindingErrors(c).some(e => e.includes('Premature')));
+  c.framePrompt = 'A seed.';
+  assert.deepEqual(bindingErrors(c), []);
+});
+
+test('Historical, scientific, conditional and meditative scripts keep their claims and advisory holds without repairs', async () => {
+  const lines = ['In 1843 she publishes the notes.', 'The moon blocks sunlight, casting a shadow.',
+    'If the shadow passed here, the sky might darken.', 'Do not move your hands.', 'Wait for one breath.'];
+  const p = prepare(lines.map((line,i) => cue(i+1,i*7,i*7+6,line)));
+  let batches = 0;
+  const result = await runWriteTreatment({ ...p, askJson: async <T>(...args: Parameters<AskJsonFn>) => {
+    if (args[2] === 'beats') batches++;
+    if (args[2] === 'storyReview') {
+      assert.deepEqual(JSON.parse(args[1]).rows.map((row: string[]) => row[1]), lines);
+      return { findings: [{ cue: 5, category: 'variety', severity: 'advisory', reason: 'Deliberate hold.',
+        correction: 'Keep stillness.', preserve: 'Rest.' }] } as T;
+    }
+    return p.askJson<T>(...args);
+  } });
+  assert.equal(batches,1);
+  assert.equal(result.clips.at(-1)?.shot?.findings?.[0].severity, 'advisory');
+  assert.deepEqual(result.treatment.narrative!.beats.map(b => b.image), lines);
 });

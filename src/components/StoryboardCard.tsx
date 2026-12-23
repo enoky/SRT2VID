@@ -1,3 +1,4 @@
+import { compiledProblems } from '../utils/storyAudit';
 import { bindingErrors } from '../utils/h3';
 import { useMemo, useState } from 'react';
 import { AlertCircle, Archive, CheckCircle2, Users } from 'lucide-react';
@@ -56,7 +57,7 @@ export function StoryboardCard({
     onUpdateExportSettings({ ...exportSettings, storyboard: { ...settings, ...patch } });
 
   const narrative = !!run.treatment?.narrative;
-  const problems = useMemo(() => [
+  const initialProblems = useMemo(() => [
     ...checkStoryboard(run, exportSettings),
     ...clips.flatMap(c => c.prompt ? bindingErrors(c).map(msg => `Clip ${c.index} · ${msg}`) : []),
   ], [run, exportSettings, clips]);
@@ -64,6 +65,10 @@ export function StoryboardCard({
     () => (run.treatment && clips.length > 0 ? buildStoryboard(run, clips, exportSettings, styleSettings) : null),
     [run, clips, exportSettings, styleSettings]
   );
+
+  const problems = useMemo(() => narrative && preview
+    ? [...new Set([...initialProblems, ...compiledProblems(preview.storyboard, clips)])] : initialProblems,
+    [initialProblems, narrative, preview, clips]);
 
   const download = async (force: boolean) => {
     setMessage(null);

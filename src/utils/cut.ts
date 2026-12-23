@@ -1,5 +1,4 @@
-import { editorialGroups } from './narrativeCut';
-import type { NarrativeDraft } from '../types';
+import { editorialGroups, phraseTime } from './narrativeCut';
 import { FPS } from '../constants';
 import type {
   BrandingSettings,
@@ -7,6 +6,8 @@ import type {
   CutClipPlan,
   CutPlanResult,
   CutSettings,
+  NarrativeDraft,
+  WordTime,
   SrtCue,
 } from '../types';
 import { getFrameGrid, legalFramesAtLeast, maxCutFrames, nearestLegalFrames } from './frameGrid';
@@ -48,7 +49,8 @@ export function planCut(
   branding: BrandingSettings,
   sceneStarts: number[] = [],
   placeBreaks: number[] = [],
-  draft?: NarrativeDraft
+  draft?: NarrativeDraft,
+  timings: WordTime[] = []
 ): CutPlanResult {
   const grid = getFrameGrid(cutSettings.frameGrid);
   const gridMinSeconds = grid.minFrames / FPS;
@@ -300,7 +302,14 @@ export function planCut(
     const mergedNarration = group.slots.map((s) => s.cue.text).join(' ');
 
     // Branded forced groups stay one clip; story clips longer than maxSpanSeconds split evenly
-    const partTotal =
+    const beat = draft && !group.brandSlot && group.slots.length === 1
+      ? draft.beats.find(b => b.cue === firstSlot.cue.number) : undefined;
+    const anchor = beat?.before && beat.after && beat.temporalMode !== 'simultaneous'
+      ? phraseTime(firstSlot.cue, beat.reveal, timings) : undefined;
+    const offset = anchor ? anchor.seconds - firstSlot.slotStart : 0;
+    const split = offset >= gridMinSeconds && groupSlotSeconds - offset >= gridMinSeconds &&
+      Math.max(offset, groupSlotSeconds - offset) <= maxFramesAllowed / FPS;
+    const partTotal = split ? 2 :
       !group.brandSlot && groupSlotSeconds > maxSpanSeconds
         ? Math.ceil(groupSlotSeconds / maxSpanSeconds)
         : 1;
@@ -309,9 +318,10 @@ export function planCut(
       splitCount++;
     }
 
-    const partTarget = partTotal > 1 ? groupSlotSeconds / partTotal : groupSlotSeconds;
-
     for (let partIndex = 1; partIndex <= partTotal; partIndex++) {
+      const partTarget = split ? (partIndex === 1 ? offset : groupSlotSeconds - offset) : groupSlotSeconds / partTotal;
+      const start = split && partIndex === 2 ? anchor!.seconds : firstSlot.cue.start;
+      const end = split && partIndex === 1 ? anchor!.seconds : lastSlot.cue.end;
       const want = cutSettings.correctDrift ? partTarget - drift : partTarget;
       // The last clip rounds up, so the video never ends before the audio: the joiner trims what runs over.
       // (The tolerance keeps float noise in an exact frame count from adding a frame.)
@@ -338,12 +348,13 @@ export function planCut(
         lastCue: lastSlot.cue.number,
         partIndex,
         partTotal,
+        ...(split ? { phrasePart: partIndex === 1 ? 'before' as const : 'after' as const } : {}),
         narration: mergedNarration,
-        cueStart: firstSlot.cue.start,
-        cueEnd: lastSlot.cue.end,
-        slotStart: firstSlot.slotStart,
-        slotEnd: lastSlot.slotEnd,
-        cueSeconds: partTotal > 1 ? groupCueSeconds / partTotal : groupCueSeconds,
+        cueStart: start,
+        cueEnd: end,
+        slotStart: split && partIndex === 2 ? start : firstSlot.slotStart,
+        slotEnd: split && partIndex === 1 ? end : lastSlot.slotEnd,
+        cueSeconds: split ? end - start : partTotal > 1 ? groupCueSeconds / partTotal : groupCueSeconds,
         slotSeconds: partTarget,
         targetSeconds: partTarget,
         frames,

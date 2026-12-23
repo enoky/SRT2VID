@@ -203,6 +203,7 @@ export interface AppSettings {
 }
 
 export interface CutClipPlan {
+  phrasePart?: 'before' | 'after';
   index: number; // 1-based render order
   firstCue: number;
   lastCue: number;
@@ -263,6 +264,7 @@ export interface ClipIssue {
 }
 
 export interface ClipRecord extends CutClipPlan {
+  states?: { opening: string; ending: string; unchanged: boolean };
   shot?: ShotPlan;
   secondPrompt?: string;
   ambience?: string;
@@ -441,7 +443,7 @@ export interface LoraSpec {
 }
 
 export type SchemaId =
-  | 'narrative' | 'beats' | 'library' | 'directedShots' | 'directedShotsFull' | 'critique' | 'alternative'
+  | 'narrative' | 'storyReview' | 'beats' | 'library' | 'directedShots' | 'directedShotsFull' | 'critique' | 'alternative'
   | 'ping'
   | 'look'
   | 'places'
@@ -476,7 +478,16 @@ export type AskJsonFn = <T>(
 ) => Promise<T>;
 
 export type WordTime = [word: string, start: number | null, end: number | null];
+export interface StoryFinding {
+  cue: number;
+  category: 'meaning' | 'timing' | 'identity' | 'location' | 'continuity' | 'variety' | 'lighting';
+  severity: 'blocking' | 'major' | 'advisory';
+  reason: string;
+  correction: string;
+  preserve: string;
+}
 export interface Passage {
+  treatment?: string;
   first: number;
   last: number;
   purpose: string;
@@ -493,6 +504,19 @@ export interface Outline {
 }
 
 export interface VisualBeat {
+  visualClaim?: string;
+  visualEvidence?: string;
+  requiredElements?: string[];
+  temporalMode?: 'moment' | 'sequence' | 'simultaneous' | 'comparison' | 'transformation';
+  depictionMode?: 'literal' | 'historical' | 'metaphor' | 'symbolic' | 'demonstration' | 'reaction';
+  emotionalIntent?: string;
+  signature?: { subject: string; environment: string; action: string; framing: string; viewpoint: string; lighting: string; palette: string };
+  essentialRefs?: string[];
+  // Shot-specific imagery and references on either side of reveal.
+  before?: string;
+  after?: string;
+  beforeRefs?: string[];
+  afterRefs?: string[];
   cue: number;
   meaning: string;
   image: string;
@@ -509,6 +533,12 @@ export interface VisualBeat {
 }
 
 export interface VisualAsset {
+  identity?: string;
+  ageStage?: string;
+  wardrobe?: string;
+  environment?: string;
+  period?: string;
+  constraints?: string;
   id: string;
   kind: 'character' | 'location' | 'object';
   name: string;
@@ -517,6 +547,7 @@ export interface VisualAsset {
 
 export interface NarrativeDraft {
   stagingReviewed?: boolean;
+  storyReview?: { findings: StoryFinding[]; processed: number[]; repaired: number[] };
   version: 1;
   outline: Outline;
   beats: VisualBeat[];
@@ -528,6 +559,13 @@ export interface NarrativePlan extends NarrativeDraft {
 }
 
 export interface ShotPlan {
+  semantic?: boolean;
+  edited?: boolean;
+  lighting?: string;
+  findings?: StoryFinding[];
+  evidence?: string[];
+  secondOnly?: string[];
+  splitRole?: 'before' | 'after';
   version: 1;
   concept: string;
   purpose: string;
@@ -539,6 +577,11 @@ export interface ShotPlan {
 }
 
 export interface SemanticReview {
+  coverage?: number;
+  temporalAccuracy?: number;
+  referenceFit?: number;
+  plausibility?: number;
+  passageProgression?: number;
   version: 1;
   relevance: number;
   clarity: number;

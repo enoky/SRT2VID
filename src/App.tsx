@@ -669,8 +669,20 @@ export default function App() {
         JSON.stringify(old.references) !== JSON.stringify(shot.references) ||
         old.continuity !== shot.continuity || old.cut?.seconds !== shot.cut?.seconds;
       if (changed && old.locked) return;
+      const conceptChanged = old.concept !== shot.concept || old.purpose !== shot.purpose;
+      const editedShot = {
+        ...shot, edited: true,
+        findings: conceptChanged ? [] : shot.findings?.filter(f => {
+          if (f.category === 'timing') return old.cut?.seconds === shot.cut?.seconds;
+          if (f.category === 'continuity') return old.continuity === shot.continuity;
+          if (f.category === 'identity' || f.category === 'location') return JSON.stringify(old.references) === JSON.stringify(shot.references);
+          return true;
+        }),
+        evidence: conceptChanged ? [] : shot.evidence,
+        secondOnly: conceptChanged || !shot.cut ? [] : shot.secondOnly?.filter(id => shot.references.some(a => a.id === id)),
+      };
       const next = activeClipsRef.current.map(c => c.index !== index ? c : changed ? {
-        ...c, shot, prompt: '', framePrompt: undefined, secondPrompt: undefined, ambience: undefined,
+        ...c, shot: editedShot, states: undefined, prompt: '', framePrompt: undefined, secondPrompt: undefined, ambience: undefined,
         status: 'pending' as const, source: 'pending' as const, issues: [], review: undefined,
         repairAttempts: undefined, rewritten: false, error: undefined,
       } : { ...c, shot });
@@ -695,7 +707,7 @@ export default function App() {
       c.index === clipIndex
         ? {
             ...c,
-            prompt: trimmed,
+            prompt: trimmed, states: undefined,
             review: undefined,
             ...(second !== undefined ? { secondPrompt: second.trim() || undefined } : {}),
             ...(newFrame !== undefined ? { framePrompt: newFrame.replace(/\s+/g, ' ').trim() } : {}),

@@ -1,3 +1,4 @@
+import { artStyle } from './semantic';
 import { bindAssets, compileBase } from './h3';
 import { FPS } from '../constants';
 import type {
@@ -179,7 +180,7 @@ export function buildQueueJson(
     const base = exportSettings.modelType.trim().startsWith('minimax_h3_fl2va');
     const raw = shotPrompt(clip);
     const audio = base ? raw.match(/\bAudio:\s*(.*)$/i) : null;
-    const whole = assembleFinalPrompt(audio ? raw.slice(0, audio.index) : raw, style, loras);
+    const whole = assembleFinalPrompt(audio ? raw.slice(0, audio.index) : raw, clip.shot?.semantic ? artStyle(style) : style, loras);
     const finalPrompt = base ? compileBase(clip, whole, style.sound ? clip.ambience ?? audio?.[1] : '') :
       clip.shot ? bindAssets(whole, clip.shot.references) : whole;
     const params: WanGPQueueEntry['params'] = {
@@ -305,7 +306,7 @@ export function buildManifestJson(
     drift_after: Number(clip.driftAfter.toFixed(4)),
     drift_after_frames: Math.round(clip.driftAfter * FPS),
     flags: formatFlagsSummary(clip.issues),
-    prompt: assembleFinalPrompt(clip.prompt, style, loras),
+    prompt: assembleFinalPrompt(clip.prompt, clip.shot?.semantic ? artStyle(style) : style, loras),
     frame_prompt: clip.framePrompt || '',
     narration: clip.narration,
     for_references: clip.writtenForReferences === undefined ? '' : clip.writtenForReferences ? 'yes' : 'no',
@@ -331,7 +332,7 @@ export function buildManifestJson(
     peak_drift_seconds: Number(run.cutSummary.peakDriftSeconds.toFixed(4)),
     cut_settings: run.cutSettings,
     loras,
-    style_line: style.line,
+    style_line: run.treatment?.narrative?.storyReview ? artStyle(style).line : style.line,
     // Which way the prompts were written: people by tag with their look left to the reference picture, or not.
     prompts_written_for_references: {
       yes: storyRows.filter((c) => c.writtenForReferences === true).length,

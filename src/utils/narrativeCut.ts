@@ -78,28 +78,31 @@ export function parseWordTimes(text: string): WordTime[] {
 
 const words = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
+// Absolute time, shared by the partitioner and the internal-cut fallback.
+export function phraseTime(cue: SrtCue, anchor: string, timings: WordTime[] = []): ShotPlan['cut'] {
+  const text = words(cue.text), phrase = words(anchor);
+  if (!phrase.length) return;
+  const positions = text.map((_, i) => i).filter(i => phrase.every((w, k) => text[i + k] === w));
+  if (positions.length !== 1 || !positions[0]) return;
+  const estimated = cue.start + (cue.end - cue.start) * positions[0] / text.length;
+  const local = timings.filter(([, t]) => t != null && t >= cue.start - 0.15 && t < cue.end)
+    .flatMap(([word, t]) => words(word).map(w => ({ w, t })));
+  const matches = local.filter(({ t }, j) => t != null && Math.abs(t - estimated) < 1.5 &&
+    phrase.every((w, k) => local[j + k]?.w === w));
+  const time = matches.length === 1 ? matches[0].t : null;
+  return { seconds: time ?? estimated, cue: cue.number, phrase: anchor, source: time == null ? 'estimated' : 'word' };
+}
+
 export function internalCut(
   clip: ClipRecord, draft: NarrativeDraft, cues: SrtCue[], timings: WordTime[] = [],
 ): ShotPlan['cut'] {
+  if (clip.phrasePart) return;
   const options: NonNullable<ShotPlan['cut']>[] = [];
   for (const beat of draft.beats) {
     if (beat.cue < clip.firstCue || beat.cue > clip.lastCue) continue;
     const cue = cues[beat.cue - 1];
-    if (beat.reveal) {
-      const text = words(cue.text);
-      const phrase = words(beat.reveal);
-      const i = text.findIndex((_, i) => phrase.every((w, k) => text[i + k] === w));
-      if (i > 0 && phrase.length) {
-        const estimated = cue.start + (cue.end - cue.start) * i / text.length;
-        const local = timings.filter(([, t]) => t != null && t >= cue.start - 0.15 && t < cue.end)
-          .flatMap(([word, t]) => words(word).map(w => ({ w, t })));
-        const matches = local.filter(({ t }, j) => t != null && Math.abs(t - estimated) < 1.5 &&
-          phrase.every((w, k) => local[j + k]?.w === w));
-        const time = matches.length === 1 ? matches[0].t : null;
-        options.push({ seconds: (time ?? estimated) - clip.timelineIn, cue: beat.cue, phrase: beat.reveal,
-          source: time == null ? 'estimated' : 'word' });
-      }
-    }
+    const reveal = phraseTime(cue, beat.reveal, timings);
+    if (reveal) options.push({ ...reveal, seconds: reveal.seconds - clip.timelineIn });
     if (beat.boundary !== 'continue' && beat.cue !== clip.firstCue) {
       options.push({ seconds: cue.start - clip.timelineIn, cue: beat.cue, phrase: cue.text, source: 'cue' });
     }

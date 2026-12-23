@@ -1,6 +1,5 @@
-import { VisualStoryboard } from './VisualStoryboard';
 import type { ShotPlan } from '../types';
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -20,6 +19,8 @@ import { needsLayout, placeShareWarnings, poseTagWarnings, serializeTreatment, s
 import { needsRepair } from '../services/directedShots';
 import { promptReadiness } from '../utils/repair';
 import { HelpPopover } from './HelpPopover';
+
+const VisualStoryboard = lazy(() => import('./VisualStoryboard').then(m => ({ default: m.VisualStoryboard })));
 
 interface WriteTabProps {
   run: RunRecord | null;
@@ -110,7 +111,7 @@ export function WriteTab({
     : readiness.repairable;
   const remaining = clips.filter(c => !c.brandSlot && c.source !== 'manual' && !c.prompt).length;
   const reviewOnly = clips.filter(c => c.shot && c.source === 'ai' && !c.review).length;
-  const planningCalls = run.treatment ? 0 : Number(!run.planning) +
+  const planningCalls = run.treatment ? 0 : Number(!run.planning) + Number(!run.planning?.storyReview && !run.planning?.stagingReviewed) +
     Math.ceil((run.cues.length - (run.planning?.beats.length ?? 0)) / 32) + 1;
   const totalClips = clips.length;
   const doneClips = clips.filter((c) => c.prompt.trim().length > 0 && c.status !== 'failed').length;
@@ -344,7 +345,9 @@ export function WriteTab({
       </section>
 
       {narrative ? run.treatment?.narrative ? (
-        <VisualStoryboard run={run} clips={clips} busy={isRunning} onShot={onShot} />
+        <Suspense fallback={<p>Loading storyboard…</p>}>
+          <VisualStoryboard run={run} clips={clips} busy={isRunning} onShot={onShot} />
+        </Suspense>
       ) : run.planning ? (
         <p className="text-sm">Outline and {run.planning.beats.length} visual ideas saved. <button disabled={isRunning} className="underline" onClick={onClearTreatment}>Restart planning</button></p>
       ) : null : (

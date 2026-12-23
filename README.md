@@ -6,7 +6,7 @@ Create frame-accurate WanGP B-roll from voiceover subtitles. Choose **MiniMax H3
 
 1. Load the SRT, select MiniMax H3 and optionally add SubGen's matching `.words.json`. Fixed branding is opt-in for new H3 runs. The original cut is a preview.
 2. In Write, choose **Plan storyboard** to inspect the visual argument first, or **Write the prompts** to run through planning, writing, review and targeted repair automatically.
-3. Open **Direct this shot** to edit an idea, choose references, mark a motif, lock the concept or ask for a different interpretation. Changing the concept clears that clip's generated text. Run **Write the prompts** to refill it. Use Clips for hand-written prompt changes.
+3. Inspect **Narrative quality** for visual evidence, timing, repetition and incompatible references. Open **Direct this shot** to edit an idea, choose references, mark a motif, lock the concept or ask for a different interpretation. Changing the concept clears that clip's generated text. Run **Write the prompts** to refill it. Use Clips for hand-written prompt changes.
 4. In Export, download the storyboard ZIP. The default uses H3-Image Pruned for references and first frames and FastH3 Omni for video. Review frames at the runner pause. Plain FL2VA export is also supported.
 
 The script determines when to use everyday observation, historical reconstruction, visual analogy or quiet demonstration. The planner follows each cue's meaning and keeps intentional callbacks. It treats paragraph pauses as editing suggestions. Location quotas and compulsory movement apply only to the legacy director.
@@ -125,5 +125,5 @@ Open [http://localhost:3000](http://localhost:3000) in your browser.
 ## Tech Stack & Architecture
 
 - **Frontend**: React 19, TypeScript, Vite, Tailwind CSS v4, Lucide icons, JSZip
-- **Backend Proxy**: Express + `@google/genai` SDK (`server.ts`) enforcing server-side API key isolation, structured JSON response schemas (`narrative`, `beats`, `library`, `directedShots`, `directedShotsFull`, `critique`, `alternative` and the legacy schemas), and clean 429/503 error classification
+- **Backend Proxy**: Express + `@google/genai` SDK (`server.ts`) enforcing server-side API key isolation, structured JSON response schemas (`narrative`, `beats`, `storyReview`, `library`, `directedShots`, `directedShotsFull`, `critique`, `alternative` and the legacy schemas), and clean 429/503 error classification
 - **Persistence**: Client-side IndexedDB (`settings`, `runs`, `clipSets`) with non-destructive schema migrations

@@ -26,11 +26,14 @@ export function selectSample(storyboard, manifest, cues) {
     task.params.seed = seed ?? [...task.key].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 2147483647, 100);
   }
   for (const n of cues) {
-    const row = manifest.clips.find(c => c.cue <= n && c.cue_last >= n);
-    const video = row && videos.find(v => v.queue_id === row.queue_id);
-    if (!video) throw new Error(`Cue ${n} not present in this storyboard.`);
-    include(video, 100000 + n);
-    matches.push({ cue: n, video: video.key, seed: video.params.seed, narration: row.narration });
+    const rows = manifest.clips.filter(c => c.cue <= n && c.cue_last >= n);
+    if (!rows.length) throw new Error(`Cue ${n} not present in this storyboard.`);
+    for (const [part, row] of rows.entries()) {
+      const video = videos.find(v => v.queue_id === row.queue_id);
+      if (!video) throw new Error(`Missing video for cue ${n}.`);
+      include(video, 100000 + n + part * 1000000);
+      matches.push({ cue: n, part: part + 1, video: video.key, seed: video.params.seed, narration: row.narration });
+    }
   }
   for (const stage of result.stages) {
     stage.tasks = stage.tasks.filter(t => required.has(t.key)).map(t => byKey.get(t.key));

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import type { ClipRecord, RunRecord, ShotPlan, VisualAsset } from '../types';
 import { REF2VA_MAX_IMAGES } from '../constants';
 import { formatTimecode } from '../utils/frameGrid';
+import { auditClips, compiledProblems } from '../utils/storyAudit';
 import { buildStoryboard } from '../utils/storyboard';
 import { detailRange, lowScore, motionWords } from '../services/directedShots';
 
@@ -36,7 +37,13 @@ function Shot({ clip, assets, video, onShot, busy }: {
       {shot.callback && <span className="rounded bg-[#C5A059]/15 px-2 py-1">Intentional motif</span>}
       {shot.locked && <span className="py-1">Idea locked</span>}
     </div>
-    {score && (score.problem || score.blocker || lowScore(score)) &&
+    {!!shot.evidence?.length && <p className="text-xs opacity-80">Visible evidence · {shot.evidence.join(' ')}</p>}
+    {clip.issues.length > 0 && <ul className="space-y-1 text-sm">
+      {clip.issues.map((issue, i) => <li key={i} className={issue.severity === 'error' ? 'text-red-600 dark:text-red-300' : 'text-amber-800 dark:text-amber-300'}>
+        {issue.message}
+      </li>)}
+    </ul>}
+    {score && !clip.issues.length && (score.problem || score.blocker || lowScore(score)) &&
       <p className="text-sm text-amber-800 dark:text-amber-300">{score.blocker || score.problem || 'Check the connection to the spoken line.'}</p>}
     {!manual && <details>
       <summary className="cursor-pointer text-sm font-medium">Direct this shot</summary>
@@ -99,14 +106,44 @@ export function VisualStoryboard({ run, clips, onShot, busy }: {
 }) {
   const [filter, setFilter] = useState('all');
   const plan = run.treatment!.narrative!;
-  const tasks = useMemo(() => run.exportSettings && buildStoryboard(run, clips, run.exportSettings, run.style)
-    .storyboard.stages.find(s => s.name === 'video')?.tasks, [run, clips]);
+  const board = useMemo(() => run.exportSettings && buildStoryboard(run, clips, run.exportSettings, run.style).storyboard, [run, clips]);
+  const tasks = board?.stages.find(s => s.name === 'video')?.tasks;
+  const audit = useMemo(() => auditClips(clips, plan).filter(c => c.shot), [clips, plan]);
+  const compiled = useMemo(() => board && audit.every(c => c.prompt) ? compiledProblems(board, clips) : [], [board, audit, clips]);
+  const lights = new Map<string, number>();
+  for (const c of audit) {
+    const light = c.shot?.lighting?.trim().toLowerCase();
+    if (light) lights.set(light, (lights.get(light) ?? 0) + 1);
+  }
+  const filters: Record<string, (c: ClipRecord) => boolean> = {
+    conflicts: c => c.issues.some(i => i.severity === 'error' || /timing|staging|continuity/.test(i.rule)),
+    weak: c => !!c.review && (c.review.relevance < 4 || (c.review.coverage ?? 5) < 3) || c.issues.some(i => /meaning/.test(i.rule)),
+    references: c => c.issues.some(i => /identity|location|binding|reference/.test(i.rule)),
+    continuity: c => c.issues.some(i => i.rule.includes('continuity')),
+    variety: c => c.issues.some(i => /variety|lighting/.test(i.rule)),
+    review: c => !!c.issues.length,
+  };
   const [minWords, maxWords] = detailRange[plan.detail];
   const outsideTarget = (c: ClipRecord) => c.prompt && (motionWords(c) < minWords || motionWords(c) > maxWords);
-  const visible = clips.filter(c => c.shot && (filter === 'all' ||
-    (filter === 'length' ? outsideTarget(c) : filter === 'review' ? c.issues.length : c.review && c.review.relevance < 4)));
+  const visible = audit.filter(c => filter === 'all' || (filter === 'length' ? outsideTarget(c) : filters[filter](c)));
   return <section className="rounded-xl border border-[#DDD7CB] dark:border-[#2A2730] bg-white dark:bg-[#19171D] p-5 sm:p-6">
     <h2 className="text-xl font-semibold">Visual storyboard</h2>
+    <div className="my-3 rounded-lg bg-stone-500/5 p-3 text-sm space-y-2">
+      <h3 className="font-semibold">Narrative quality</h3>
+      <p>{audit.filter(c => (c.review?.coverage ?? 0) >= 3).length} of {audit.filter(c => c.review?.coverage != null).length} assessed shots cover their evidence · {audit.filter(c => c.shot?.callback).length} callbacks · {audit.filter(c => c.shot?.cut).length} timed cuts</p>
+      <div className="flex flex-wrap gap-2">
+        {Object.entries(filters).map(([key, matches]) => <button key={key} className={button} onClick={() => setFilter(key)}>
+          {key === 'weak' ? 'Weak interpretation' : key === 'review' ? 'All flags' : key[0].toUpperCase() + key.slice(1)} · {audit.filter(matches).length}
+        </button>)}
+      </div>
+      {!!lights.size && <details><summary>Planned lighting</summary>
+        <p>{[...lights].sort((a,b) => b[1]-a[1]).map(([name,count]) => name + ' ×' + count).join(' · ')}</p></details>}
+      {plan.storyReview && <details><summary>Whole-story review · {plan.storyReview.repaired.length} cues revised</summary>
+        {plan.storyReview.findings.map((f,i) => <p key={i}>Cue {f.cue} · {f.severity} · {f.reason} {f.correction}</p>)}</details>}
+      {!!compiled.length && <details open><summary>Export checks · {compiled.length}</summary>
+        {compiled.map(msg => <p key={msg}>{msg}</p>)}</details>}
+      <p className="text-xs opacity-75">Use Direct this shot for the concept, continuity or references. Repair flagged clips retries AI wording. Hand edits stay protected.</p>
+    </div>
     <h3 className="mt-3 font-medium">{plan.outline.title}</h3>
     <p className="mt-1 text-sm">{plan.outline.argument}</p>
     <details className="mt-3 text-sm">
@@ -117,7 +154,9 @@ export function VisualStoryboard({ run, clips, onShot, busy }: {
     </details>
     <div className="my-4 flex items-center gap-3 text-sm">
       <select className={field} aria-label="Filter visual storyboard" value={filter} onChange={e => setFilter(e.target.value)}>
-        <option value="all">All shots</option><option value="review">Review flags</option><option value="weak">Low relevance</option>
+        <option value="all">All shots</option><option value="review">Review flags</option><option value="weak">Weak interpretation</option>
+        <option value="conflicts">Logical conflicts</option><option value="references">Reference problems</option>
+        <option value="continuity">Continuity</option><option value="variety">Repetition and lighting</option>
         <option value="length">Outside {minWords}–{maxWords} words</option>
       </select>
       <span>{visible.length} shots</span>

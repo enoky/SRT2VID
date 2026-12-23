@@ -4,6 +4,14 @@ import { REF2VA_MAX_IMAGES } from '../constants';
 const sentence = (s: string) => clean(s).replace(/([^.!?])$/, '$1.');
 const quiet = 'Quiet natural ambience of the setting, no speech, no dialogue.';
 const clean = (s: string) => s.replace(/\s+/g, ' ').trim();
+// Supply variant details even when Gemini keeps them separate from the common likeness.
+export function assetDescription(a: VisualAsset) {
+  const fields = a.kind === 'character' ? [a.ageStage, a.wardrobe] :
+    a.kind === 'location' ? [a.environment, a.period, a.constraints] : [a.constraints];
+  return [a.description, ...fields.filter(value => value?.trim() && !/^(?:none|n\/a)$/i.test(value) &&
+    !a.description.toLowerCase().includes(value.toLowerCase()))].map(s => sentence(s!)).join(' ');
+}
+
 export const token = (asset: VisualAsset) => `{${asset.id}}`;
 export const assetKey = (a: VisualAsset) =>
   `${{ character: 'char', location: 'loc', object: 'obj' }[a.kind]}_${a.id}`;
@@ -25,8 +33,18 @@ export function shotTimeline(first: string, clip?: ClipRecord, second = '') {
   return `[Shot 1] ${clean(first)} [Shot 2] At ${at}, ${clean(second)}`;
 }
 
+// A character sheet specifies likeness. Action-specific footwear wins.
+function adapted(clip: ClipRecord, assets: VisualAsset[]) {
+  const description = [clip.framePrompt, clip.prompt, clip.secondPrompt].join(' ');
+  return assets.map(original => {
+    const a = { ...original, description: assetDescription(original) };
+    if (a.kind !== 'character' || !/\b(?:barefoot|bare feet|without shoes)\b/i.test(description)) return a;
+    return { ...a, description: a.description.replace(/(?:,? and |, | with | wears )?(?:(?:simple|dark|light|brown|black|leather|white|worn|polished|canvas) ){0,5}\b(?:shoes|sandals|boots|sneakers)\b/gi, '') };
+  });
+}
+
 export function compileBase(clip: ClipRecord, first: string, audio = '') {
-  const bind = (s: string) => bindAssets(s, clip.shot?.references ?? []);
+  const bind = (s: string) => bindAssets(s, adapted(clip, clip.shot?.references ?? []));
   return [
     'integrated_multimodal_description: ' + shotTimeline(bind(first), clip, bind(clip.secondPrompt ?? '')),
     'overall_soundscape: ' + (clean(audio) || quiet),
@@ -59,7 +77,8 @@ export function compileReference(input: {
 }
 
 export function directedVideo(clip: ClipRecord, refs: VisualAsset[], start: boolean, style: string) {
-  const all = clip.shot!.references;
+  const all = adapted(clip, clip.shot!.references);
+  refs = adapted(clip, refs);
   const bind = (s: string) => bindAssets(s, all, refs);
   const first = (start ? '' : (clip.framePrompt ?? '') + ' ') + clip.prompt;
   const second = clip.secondPrompt ?? '';
@@ -68,8 +87,8 @@ export function directedVideo(clip: ClipRecord, refs: VisualAsset[], start: bool
     `${subjects[i]} is the ${a.kind} from <Picture ${i + 1 + Number(start)}>, ${a.name}. ${a.description}`);
   const retention = refs.map((a, i) => {
     const shots = [first.includes(token(a)) && '[Shot 1]', second.includes(token(a)) && '[Shot 2]'].filter(Boolean);
-    const how = a.kind === 'location' ? 'partially_preserved - architecture and materials, with new framing' :
-      'fully_preserved - keep identifying visible features while allowing the requested action';
+    const how = a.kind === 'character' ? 'partially_preserved - match face, age and build. Follow the requested pose, clothing and footwear' :
+      a.kind === 'object' ? 'partially_preserved - match design and materials. Follow the requested physical state' : 'partially_preserved - match geography and materials with new framing and lighting';
     return `${subjects[i]} (appears in ${shots.join(', ')}): ${how}.`;
   });
   // The concept is an editing brief. Only summarize the reviewed render directions.
@@ -79,10 +98,11 @@ export function directedVideo(clip: ClipRecord, refs: VisualAsset[], start: bool
 }
 
 export function directedFrame(clip: ClipRecord, refs: VisualAsset[], carry: boolean, style: string) {
-  const composition = bindAssets(clip.framePrompt ?? '', clip.shot!.references, refs)
+  refs = adapted(clip, refs);
+  const composition = bindAssets(clip.framePrompt ?? '', adapted(clip, clip.shot!.references), refs)
     .replace(/<Subject (\d+)>/g, (_, n) => refs[Number(n) - 1]?.name ?? '');
   const pictures = refs.map((a, i) =>
-    `<Picture ${i + 1}> supplies the ${a.kind} ${a.name}. Preserve ${a.description}`);
+    `<Picture ${i + 1}> supplies the ${a.kind} ${a.name}. Preserve identifying features. ${a.description} Follow the requested pose and physical state.`);
   if (carry) pictures.push(`<Picture ${refs.length + 1}> supplies the preceding shot's physical state. Follow the new composition.`);
   return [
     pictures.length ? 'Using <Picture 1> as a reference, compose this opening still.' : 'Compose one opening still.',
@@ -101,8 +121,13 @@ export function bindingErrors(clip: ClipRecord): string[] {
     errors.push('Invalid or duplicate reference IDs.');
   }
   if (references.length > REF2VA_MAX_IMAGES - 1) errors.push('Too many references for a start frame.');
+  for (const id of clip.shot.secondOnly ?? []) {
+    if (cut && (clip.prompt.includes('{' + id + '}') || clip.framePrompt?.includes('{' + id + '}'))) {
+      errors.push('Premature reveal of second-shot asset ' + id);
+    }
+  }
   const motion = [clip.prompt, clip.secondPrompt].join(' ');
-  const text = [motion, clip.ambience, clip.framePrompt, clip.shot.concept, ...references.map(a => a.name + ' ' + a.description)].join(' ');
+  const text = [motion, clip.ambience, clip.framePrompt, clip.shot.concept, ...references.map(a => a.name + ' ' + assetDescription(a))].join(' ');
   for (const a of references) {
     if (cut && clip.framePrompt?.includes(token(a)) && !clip.prompt.includes(token(a)) && clip.secondPrompt?.includes(token(a))) {
       errors.push('Second-shot reference appears in opening frame: ' + token(a));

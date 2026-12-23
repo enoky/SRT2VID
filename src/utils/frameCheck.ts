@@ -177,6 +177,8 @@ export const FRAME_CHECK_SYSTEM = [
   'Report each problem you can see, with one of these kinds:',
   '- identity: a person does not match their reference picture (face, age, hair, build, clothes), a person is',
   '  missing or doubled, or someone who is not asked for appears as a main figure.',
+  '  Respect intentional age variants, changed footwear and wardrobe specified by the shot. A sheet supplies likeness.',
+  '  Check only the opening instant. A subject reserved for a later reveal must be absent.',
   '- layout: something is physically impossible or misplaced: a steering wheel on the passenger side or on a door,',
   '  a person sitting in mid-air or merged into furniture, a person standing, sitting or kneeling in water the',
   '  prompt does not put them in (on top of it as on a floor is right when the prompt says so), objects floating,',

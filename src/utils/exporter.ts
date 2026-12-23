@@ -222,6 +222,7 @@ export function buildBrandingOnlyQueueJson(
 
 export interface ManifestClipRow {
   shot_plan?: ClipRecord['shot'];
+  states?: ClipRecord['states'];
   review?: ClipRecord['review'];
   concept?: string;
   purpose?: string;
@@ -282,7 +283,7 @@ export function buildManifestJson(
 
   const rows: ManifestClipRow[] = clips.map((clip, i) => ({
     ...(clip.shot ? {
-      shot_plan: clip.shot, review: clip.review,
+      shot_plan: clip.shot, states: clip.states, review: clip.review,
       concept: clip.shot.concept, purpose: clip.shot.purpose,
       second_prompt: clip.secondPrompt ?? '', cut_at_seconds: String(clip.shot.cut?.seconds ?? ''),
       review_score: String(clip.review?.score ?? ''), references: clip.shot.references.map(a => a.id).join(' '),
@@ -352,7 +353,7 @@ function escapeCsvCell(value: string | number): string {
 }
 
 export function buildManifestCsv(rows: ManifestClipRow[]): string {
-  const headers: Array<Exclude<keyof ManifestClipRow, 'shot_plan' | 'review'>> = [
+  const headers: Array<Exclude<keyof ManifestClipRow, 'shot_plan' | 'review' | 'states'>> = [
     'render_order',
     'queue_id',
     'cue',

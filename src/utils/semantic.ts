@@ -1,3 +1,4 @@
+import { wrongCoast } from './staging';
 import type { ClipRecord, NarrativeDraft, StoryFinding, StyleSettings, VisualAsset, VisualBeat } from '../types';
 import { DEFAULT_CHANNEL_BRIEF, DEFAULT_STYLE_SETTINGS, REF2VA_MAX_IMAGES } from '../constants';
 
@@ -129,12 +130,15 @@ export function referenceProblems(c: ClipRecord) {
     for (const a of c.shot.references) {
       const token = '{' + a.id + '}';
       if (!text.includes(token)) continue;
-      if (a.kind === 'location' && /\b(shoreline|beach|dunes)\b/i.test([a.environment, a.description].join(' ')) &&
-          /\b(open ocean|open sea|ship.s hull|wooden hull|ship.s hold|at sea)\b/i.test(text) &&
-          !/\b(coastal|offshore|harbou?r|beached|standing on the beach|from the beach|looking out to sea)\b/i.test(text)) {
+      if (wrongCoast(a, text)) {
         conflicts.push('Open water conflicts with the shoreline sheet ' + a.id + '. Choose open ocean or omit the location sheet.');
       }
       if (a.kind !== 'character') continue;
+      if (/\b(?:unborn|prenatal)\b/i.test(text) && /\b(?:departed|deceased|elderly|elder)\b/i.test(text) &&
+          /\b(?:ages|selves|silhouettes|incarnations)\b/i.test(text) &&
+          c.shot.references.filter(r => r.kind === 'character' && text.includes('{' + r.id + '}')).length === 1) {
+        conflicts.push('Use distinct age references for ' + a.id + '.');
+      }
       const stages = new Set<string>();
       if (c.shot.references.filter(r => r.kind === 'character').length === 1 &&
           /\b(?:child self|childhood self|small child)\b/i.test(text) && /\b(?:elderly self|elderly man|elderly woman|elderly figure)\b/i.test(text)) {

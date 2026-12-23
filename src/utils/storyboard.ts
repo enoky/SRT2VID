@@ -915,6 +915,7 @@ export function buildStoryboard(
   const usedLocations = new Map<string, TreatmentLocation>();
   const usedViews = new Map<string, { location: TreatmentLocation; view: LocationView }>();
   let withRefs = 0;
+  const continuityNotes: string[] = [];
   let continuityFrames = 0;
   let placeFrames = 0;
 
@@ -1025,6 +1026,11 @@ export function buildStoryboard(
         const previous = clips[i - 1];
         const carry = Boolean(settings.continuityFrames && clip.shot.continuity === 'continue' &&
           previous?.shot && !carryConflict(previous, clip) && images.length < REF2VA_MAX_IMAGES && frameTasks.at(-1)?.key === frameKey(queueId - 1));
+        if (!carry && clip.shot.continuity === 'continue') {
+          const why = !settings.continuityFrames ? 'Previous pictures disabled.' :
+            carryConflict(previous, clip) || 'No previous frame available within the image limit.';
+          continuityNotes.push('Clip ' + clip.index + ' starts fresh. ' + why);
+        }
         if (carry) {
           images.push('@' + frameKey(queueId - 1));
           continuityFrames++;
@@ -1150,7 +1156,9 @@ export function buildStoryboard(
   const referenceTasks: StoryboardTask[] = [
     ...assets.map(a => {
       const setup = {
-        character: 'Single full-length character against a plain background, neutral posture.',
+        character: /\b(?:unborn|prenatal|departed|curled|dissolving|fading figure)\b/i.test([a.ageStage, a.description].join(' '))
+          ? 'One isolated figure on a plain background. Preserve the described form, silhouette and pose.'
+          : 'Single full-length character against a plain background, neutral posture.',
         location: 'Wide establishing view of the empty place, clear spatial layout, no people.',
         object: 'Single isolated object on a neutral background, its form and materials clearly visible.',
       }[a.kind];
@@ -1229,7 +1237,7 @@ export function buildStoryboard(
       firstFrames: frameTasks.length,
       continuityFrames,
       placeFrames,
-      consistencyNotes: treatment.narrative ? [] : [...consistencyNotes(clips, plans, settings), ...swappedSideNotes(swappedSides), ...offViewNotes(offViewFrames)],
+      consistencyNotes: treatment.narrative ? continuityNotes : [...consistencyNotes(clips, plans, settings), ...swappedSideNotes(swappedSides), ...offViewNotes(offViewFrames)],
       viewReferences: viewTasks.length,
     },
   };

@@ -1,3 +1,4 @@
+import { calendarMarks, motionRisks, reconcileSheets, sequenceRisks, wrongCoast } from './staging';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -204,6 +205,7 @@ test('First frames use only explicit continuation, and never continue from a spl
   assert.deepEqual(build().storyboard.stages[1].tasks[1].params.image_refs, ['@frame_clip0001']);
   frames[0].shot!.cut = { cue: 1, seconds: 3, phrase: 'pen', source: 'word' };
   assert.equal(build().summary.continuityFrames, 0);
+  assert.match(build().summary.consistencyNotes.join(' '), /Clip 2 starts fresh.*preceding/);
 });
 
 test('Unrelated scripts keep their own subject and a one-cue passage can stand alone', async () => {
@@ -501,7 +503,7 @@ test('One review targets weak demonstrations, keeps good motifs, resumes after a
 test('Critical semantic omissions override numerical praise, length alone does not', async () => {
   const { clips } = await runWriteTreatment(prepare());
   const c = { ...clips[1], prompt: 'A person thinks.', framePrompt: 'A quiet face.', review: rate({ ...high, coverage: 1 }) };
-  assert.equal(c.review.score, 100);
+  assert.ok(c.review.score < 100);
   assert.ok(checkDirected(c).issues.some(i => i.severity === 'error'));
   assert.throws(() => rate({ ...high, temporalAccuracy: 6 }));
   assert.deepEqual(checkDirected({ ...c, review: rate(high) }).issues, []);
@@ -598,4 +600,108 @@ test('Historical, scientific, conditional and meditative scripts keep their clai
   assert.equal(batches,1);
   assert.equal(result.clips.at(-1)?.shot?.findings?.[0].severity, 'advisory');
   assert.deepEqual(result.treatment.narrative!.beats.map(b => b.image), lines);
+});
+
+test('H3 waterline cutaway excludes beach sheets even under coastal light, but permits a grounded ship', async () => {
+  const shore: VisualAsset = { id: 'L3', kind: 'location', name: 'Ocean shore', description: 'Coastal beach with wet sand.' };
+  const hold: VisualAsset = { id: 'L4', kind: 'location', name: 'Hold', description: 'A sealed timber hold.' };
+  const image = 'The open ocean shore just outside the hull in coastal daylight.';
+  const b = { ...beat(sample[0]), image, mustShow: image, references: ['L4','L3'], essentialRefs: ['L4','L3'] };
+  const [fixed] = reconcileSheets([b], [shore, hold]);
+  assert.deepEqual(fixed.references, ['L4']);
+  assert.deepEqual(fixed.essentialRefs, ['L4']);
+  assert.doesNotMatch(fixed.image, /shore/);
+  assert.deepEqual(b.references, ['L4','L3']);
+  assert.equal(wrongCoast(shore, 'The beached wooden hull rests on sand.'), false);
+  assert.equal(wrongCoast(shore, 'The open ocean from the shore.'), false);
+  assert.equal(wrongCoast(shore, 'The open ocean rolls outside the hull in coastal daylight.'), true);
+  const { clips } = await runWriteTreatment(prepare());
+  const bad = checkDirected({ ...clips[1], shot: { ...clips[1].shot!, references: [hold, shore] },
+    prompt: '{L4} and {L3}. ' + image, framePrompt: '{L4} under the hatch.', review: rate(high) });
+  assert.ok(bad.issues.some(i => i.rule === 'reference' && i.severity === 'error'));
+  assert.ok(bad.review!.score < 75);
+});
+
+test('Age tableaux reuse visible variants of one identity, never an unrelated cast member', async () => {
+  const assets = ['adult','unborn','elder','departed','elder'].map((ageStage,i): VisualAsset => ({
+    kind: 'character', name: 'Actor', description: ageStage, ageStage, id: 'C' + (i+1), identity: i === 4 ? 'Teacher' : 'Student',
+  }));
+  const prev = { ...beat(sample[0]), references: assets.map(a => a.id) };
+  const next = { ...beat(sample[1]), boundary: 'continue' as const, image: 'All life-stage silhouettes remain.', references: ['C1'] };
+  assert.deepEqual(reconcileSheets([prev,next], assets)[1].references, ['C1','C2','C3','C4']);
+  const narration = 'See yourself unborn, old, and dead all at once.';
+  assert.ok(sequenceRisks({ ...next, image: 'A child and elder.' }, narration).length);
+  const { clips } = await runWriteTreatment(prepare());
+  const c = { ...clips[1], narration, shot: { ...clips[1].shot!, references: assets },
+    prompt: '{C1} stands alongside {C2}, {C3} and {C4}.' };
+  assert.deepEqual(motionRisks(c), []);
+  assert.ok(motionRisks({ ...c, prompt: 'A child beside an elder.' }).length);
+  assert.ok(referenceProblems({ ...c, prompt: '{C1} amid silhouettes from unborn to departed.' }).length);
+});
+
+test('A returning object stays in an unchanged setup through an insert, never across a change', () => {
+  const book: VisualAsset = { id: 'O1', kind: 'object', name: 'Open notebook', description: 'Clothbound' };
+  const row = (image: string, ...references: string[]) => ({ ...beat(sample[0]), boundary: 'continue' as const, image, references });
+  const beats = [row('Open notebook','L1','O1'),row('Calendar','L1'),row('Same desk','L1'),row('Reader','L1','O1')];
+  const result = reconcileSheets(beats, [book]);
+  assert.deepEqual(result[2].references,['L1','O1']);
+  assert.match(result[2].image, /Open notebook/);
+  beats[2].references = ['L2'];
+  assert.deepEqual(reconcileSheets(beats, [book])[2].references,['L2']);
+});
+
+test('Opening reveal and duplicated person enter targeted repair even with perfect model ratings', async () => {
+  const p = prepare([cue(1, 0, 6, 'A vast library surrounds her.')]);
+  const { clips, treatment } = await runWriteTreatment(p);
+  const c = { ...clips[0], framePrompt: 'A wide view of the bookshelf.', prompt: 'The camera pulls back revealing the bookshelf.',
+    review: rate(high), source: 'ai' as const };
+  const flagged = checkDirected(c);
+  assert.ok(flagged.review!.score < 100);
+  assert.ok(flagged.issues.some(i => i.rule === 'visual_risk'));
+  const result = await writeDirected({ ...p, clips: [flagged], treatment });
+  assert.equal(result.improved, 1);
+  assert.equal(result.clips[0].review?.score, 100);
+  const double = checkDirected({ ...c, shot: { ...c.shot!, references: [character('C1','adult')] },
+    framePrompt: '{C1} sits at a desk.', prompt: '{C1} sits inside while a double-exposure silhouette of {C1} stands on a shore.' });
+  assert.ok(double.issues.some(i => i.rule === 'visual_risk'));
+  assert.ok(double.review!.score < 100);
+});
+
+test('Calendar prose preserves the mark without weekday lettering and scores account for all axes', () => {
+  assert.equal(calendarMarks('A red-circled Friday calendar.'), 'A blank calendar grid with one square circled in red.');
+  assert.doesNotMatch(cleanDirection('A paper calendar with a red circle around Monday.'), /Monday/);
+  assert.equal(cleanDirection('They arrived last Sunday.'), 'They arrived last Sunday.');
+  for (const key of ['coverage','temporalAccuracy','referenceFit','plausibility','passageProgression']) {
+    assert.ok(rate({ ...high, [key]: 2 }).score < 100);
+  }
+  assert.ok(rate({ ...high, blocker: 'Wrong subject.' }).score < 75);
+});
+
+test('The writer receives reconciled geography even if the reviewer and staging repair both miss it', async () => {
+  const p = prepare([cue(1,0,6,'The ocean moves beyond the hull.')]);
+  const b = { ...beat(p.run.cues[0]), image: 'The open ocean shore just outside the hull in coastal daylight.',
+    references: ['L1','L2'], essentialRefs: ['L1','L2'] };
+  const askJson: AskJsonFn = async <T>(...args: Parameters<AskJsonFn>) => {
+    if (args[2] === 'beats') return { beats: [b] } as T;
+    if (args[2] === 'library') return { assets: [
+      { id: 'L1', kind: 'location', name: 'Timber hold', description: 'Oak hull.' },
+      { id: 'L2', kind: 'location', name: 'Beach', description: 'Shoreline.' },
+    ] } as T;
+    return p.askJson<T>(...args);
+  };
+  const { treatment, clips } = await runWriteTreatment({ ...p, askJson });
+  assert.deepEqual(treatment.narrative!.beats[0].references,['L1']);
+  assert.deepEqual(clips[0].shot!.references.map(a => a.id),['L1']);
+  assert.doesNotMatch(clips[0].shot!.concept, /shore/);
+});
+
+test('Special character sheets keep their described form in the compiled storyboard', async () => {
+  const p = prepare([cue(1, 0, 6, 'A fleeting silhouette.')]);
+  const { treatment, clips } = await runWriteTreatment(p);
+  clips[0].shot!.references = [character('C1','elderly departed')];
+  clips[0].framePrompt = clips[0].prompt = '{C1} fades in soft light.';
+  const { storyboard } = buildStoryboard({ ...p.run, treatment }, clips, DEFAULT_EXPORT_SETTINGS, DEFAULT_STYLE_SETTINGS);
+  const prompt = String(storyboard.stages[0].tasks[0].params.prompt);
+  assert.match(prompt, /described form/);
+  assert.doesNotMatch(prompt, /neutral posture/);
 });

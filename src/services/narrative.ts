@@ -1,3 +1,4 @@
+import { calendarMarks, reconcileSheets, sequenceRisks } from '../utils/staging';
 import type {
   AskJsonFn, ClipRecord, NarrativeDraft, NarrativePlan, Outline, RunRecord, ShotPlan,
   StoryFinding, Treatment, VisualAsset, VisualBeat, ModelSettings,
@@ -26,6 +27,9 @@ Reserve 'reveal' for a major discovery and 'quiet' for a reflective hold.`;
 
 const visualize = `For each requested cue, return one beat, in order. Use the entire outline, earlier images and following words.
 State the visualClaim, requiredElements, visualEvidence and emotionalIntent concisely. Pick a depictionMode.
+For a camera reveal describe the starting crop separately from the destination. Keep earlier foreground props.
+Do not depict one person twice in a double exposure to convey imagination. Prefer one embodied point of view.
+Keep recurring props through intervening shots in the same setup. Depict dates with one marked blank grid cell.
 Show what the idea DOES, not a face thinking about it. A reaction needs visible context. Show all indispensable
 elements of comparisons, causes and effects, preserving uncertainty and negation. Preserve motif details on return.
 Pick temporalMode by meaning. Several life stages at once are simultaneous. Visiting one age THEN another
@@ -156,7 +160,8 @@ export async function planNarrative({ run, clips, askJson, modelSettings, onLog,
     }
     return problems;
   };
-  const local = (b: VisualBeat) => [...stagingRisks(b), ...checks(b).map(f => f.correction)];
+  const byCue = new Map(plan.beats.map(b => [b.cue, b]));
+  const local = (b: VisualBeat) => [...stagingRisks(b), ...sequenceRisks(b, run.cues[b.cue - 1].text, byCue.get(b.cue - 1)), ...checks(b).map(f => f.correction)];
   if (!plan.storyReview && !plan.stagingReviewed) {
     const provisional = freeze ? clips : partition().clips;
     const groups = provisional.filter(c => !c.brandSlot).map(c => [c.firstCue, c.lastCue, c.partIndex, c.frames]);
@@ -208,7 +213,8 @@ Return one complete replacement beat per requested cue in the given order.`,
         JSON.stringify({ outline, style: context.style,
           registry: Object.fromEntries(registry),
           requested: group.map(b => ({ ...run.cues[b.cue - 1], beat: b, risks: risksFor(b),
-            previousImage: plan.beats.find(p => p.cue === b.cue - 1)?.image })) }),
+            previousImage: byCue.get(b.cue - 1)?.image, previousRefs: byCue.get(b.cue - 1)?.references,
+            nextImage: byCue.get(b.cue + 1)?.image, nextRefs: byCue.get(b.cue + 1)?.references })) }),
         'beats', { thinking, maxOutputTokens: 40000, label, signal });
       for (const old of group) {
         const matches = Array.isArray(beats) ? beats.filter(b => b?.cue === old.cue) : [];
@@ -228,6 +234,7 @@ Return one complete replacement beat per requested cue in the given order.`,
           review.repaired.push(old.cue);
         }
         plan.beats[plan.beats.indexOf(old)] = revised;
+        byCue.set(old.cue, revised);
       }
       review.processed.push(...group.map(b => b.cue));
       await onCheckpoint?.(structuredClone(plan));
@@ -244,6 +251,14 @@ Return one complete replacement beat per requested cue in the given order.`,
     assets.some(a => !ids.has(a.id) || a.id[0] !== a.kind[0].toUpperCase() || !a.name.trim() || !a.description.trim())) {
     throw new Error('The reference library did not match the planned IDs. Retry to resume from the saved beats.');
   }
+  for (const asset of assets) {
+    asset.description = calendarMarks(asset.description);
+    asset.name = calendarMarks(asset.name);
+    if (asset.constraints) asset.constraints = calendarMarks(asset.constraints);
+  }
+  const reconciled = reconcileSheets(plan.beats, assets);
+  plan.beats = reconciled.map((b, i) => clips.some(c => c.firstCue <= b.cue && c.lastCue >= b.cue &&
+    (c.shot?.locked || c.prompt || c.source === 'manual')) ? plan.beats[i] : b);
   const narrative: NarrativePlan = { ...plan, assets, detail: run.cutSettings.h3Detail ?? 'full' };
   const treatment: Treatment = {
     narrative, title: outline.title, direction, styleFixed: style.look, sound: run.style.sound,

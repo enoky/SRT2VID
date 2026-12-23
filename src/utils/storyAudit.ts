@@ -1,3 +1,4 @@
+import { motionRisks } from './staging';
 import type { ClipIssue, ClipRecord, NarrativePlan } from '../types';
 import type { Storyboard } from './storyboard';
 import { REF2VA_MAX_IMAGES } from '../constants';
@@ -59,6 +60,7 @@ export function auditClips(clips: ClipRecord[], plan: NarrativePlan) {
     };
     const conflict = carryConflict(clips[i - 1], c);
     if (conflict) add('continuity', conflict + ' Previous picture omitted. Use identity or fresh composition.');
+    for (const msg of motionRisks(c)) add('visual_risk', msg);
     for (const msg of referenceProblems(c)) add('reference', msg);
     for (const f of [...suggestions.filter(f => f.cue >= c.firstCue && f.cue <= c.lastCue), ...c.shot.findings ?? []]) {
       add('plan_' + f.category, f.reason + ' ' + f.correction);

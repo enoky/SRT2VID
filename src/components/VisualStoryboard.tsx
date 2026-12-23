@@ -116,7 +116,7 @@ export function VisualStoryboard({ run, clips, onShot, busy }: {
     if (light) lights.set(light, (lights.get(light) ?? 0) + 1);
   }
   const filters: Record<string, (c: ClipRecord) => boolean> = {
-    conflicts: c => c.issues.some(i => i.severity === 'error' || /timing|staging|continuity/.test(i.rule)),
+    conflicts: c => c.issues.some(i => i.severity === 'error' || /timing|staging|continuity|visual_risk/.test(i.rule)),
     weak: c => !!c.review && (c.review.relevance < 4 || (c.review.coverage ?? 5) < 3) || c.issues.some(i => /meaning/.test(i.rule)),
     references: c => c.issues.some(i => /identity|location|binding|reference/.test(i.rule)),
     continuity: c => c.issues.some(i => i.rule.includes('continuity')),
